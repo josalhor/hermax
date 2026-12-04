@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import gcd
+from heapq import heapify, heappop, heappush
 
 from hermax.formula import CNFPlus
 
@@ -46,7 +47,7 @@ def _normalize_groups(groups):
     return [[int(lit) for lit in group] for group in groups]
 
 
-def _normalize_candidate_groups(groups: Iterable[Iterable[int]] | None):
+def _normalize_candidate_groups(groups: Iterable[Iterable[int]] | None, *, keep_empty=False):
     if not groups:
         return []
     out = []
@@ -54,12 +55,14 @@ def _normalize_candidate_groups(groups: Iterable[Iterable[int]] | None):
         uniq = []
         seen = set()
         for lit in group:
-            lit_i = int(lit)
+            if isinstance(lit, bool) or not isinstance(lit, int) or lit == 0:
+                raise ValueError("AMO/EO candidate literals must be non-zero integers.")
+            lit_i = lit
             if lit_i in seen:
                 continue
             seen.add(lit_i)
             uniq.append(lit_i)
-        if uniq:
+        if uniq or keep_empty:
             out.append(uniq)
     return out
 
@@ -138,6 +141,56 @@ def _disjoint_candidate_partition(lits, weights, amo_groups, eo_groups, policy):
     return [sorted(group) for group in sorted(counts, key=priority)]
 
 
+def _nested_candidate_partition(lits, weights, amo_groups, eo_groups, policy):
+    """Recognize disjoint maximal cliques with arbitrary contained candidates.
+
+    Nested candidates change support degrees, but not the clique graph. The
+    dynamic policy starts each clique in the order of its best initial literal.
+    """
+    positions = {lit: i for i, lit in enumerate(lits)}
+    if len(positions) != len(lits):
+        return None
+    candidates = {}
+    for is_eo, groups in ((False, amo_groups), (True, eo_groups)):
+        for group in groups:
+            if len(group) < 2:
+                continue
+            members = frozenset(group)
+            counts = candidates.setdefault(members, [0, 0])
+            counts[0] += 1
+            counts[1] += is_eo
+    owners = {}
+    maximal = []
+    pair_degree, eo_degree = Counter(), Counter()
+    for members in sorted(candidates, key=len, reverse=True):
+        if not members <= positions.keys():
+            return None
+        owner = owners.get(next(iter(members)))
+        if owner is None:
+            if any(lit in owners for lit in members):
+                return None
+            owner = len(maximal)
+            maximal.append(members)
+            owners.update((lit, owner) for lit in members)
+        elif any(owners.get(lit) != owner for lit in members):
+            return None
+        pair_count, eo_count = candidates[members]
+        degree = len(members) - 1
+        if policy != OverlapPolicy.baseline_paper:
+            for lit in members:
+                pair_degree[lit] += pair_count * degree
+                eo_degree[lit] += eo_count * degree
+    maximal.extend((lit,) for lit in lits if lit not in owners)
+
+    def priority(members):
+        if policy == OverlapPolicy.baseline_paper:
+            return min(positions[lit] for lit in members)
+        return min((-eo_degree[lit], -pair_degree[lit], 1-len(members), -weights[lit], lit)
+                   for lit in members)
+
+    return [sorted(group) for group in sorted(maximal, key=priority)]
+
+
 def choose_overlap_partition(
     lits,
     weights,
@@ -153,6 +206,9 @@ def choose_overlap_partition(
     if policy not in {OverlapPolicy.baseline_paper, OverlapPolicy.paper_best_fit_dynamic_future}:
         raise ValueError(f"Unknown overlap policy: {policy!r}")
     partition = _disjoint_candidate_partition(lits, weight_by_lit, amo_groups, eo_groups, policy)
+    if partition is not None:
+        return partition
+    partition = _nested_candidate_partition(lits, weight_by_lit, amo_groups, eo_groups, policy)
     if partition is not None:
         return partition
     pair_support, eo_pair_support, mutex_neighbors = _pair_support_maps(lits, amo_groups, eo_groups)
@@ -188,14 +244,13 @@ class _DynamicOverlapPartition:
         self.neighbors = neighbors
         self.groups: list[list[int]] = []
         self.remaining = set(lits)
-        self.bits = {lit: 1 << i for i, lit in enumerate(dict.fromkeys(lits))}
-        self.neighbor_masks = {
-            lit: sum(self.bits[other] for other in neighbors[lit]) for lit in self.remaining
-        }
-        self.compatible_masks = {}
+        # Sparse live compatibility in both directions. Each membership
+        # corresponds to an edge to the first literal of a distinct group.
+        # Unlike one-hot big integers, space is bounded by the graph size.
+        self.compatible_members: list[set[int]] = []
+        self.group_indices: dict[int, int] = {}
+        self.compatible_groups: dict[int, set[int]] = {}
         self.compatible_counts = dict.fromkeys(self.remaining, 0)
-        self.bit_lits = list(self.bits)
-        self.remaining_mask = sum(self.bits.values())
         # These degrees never depend on the evolving groups or remaining set.
         # Multiplicity preserves the old score even for repeated input literals.
         counts = Counter(lits)
@@ -208,17 +263,6 @@ class _DynamicOverlapPartition:
             for lit in self.remaining
         }
 
-    def _update_group_mask(self, group, mask):
-        # Only inputs entering or leaving this group's support change their count.
-        previous = self.compatible_masks.get(id(group), 0)
-        for changed, delta in ((mask & ~previous, 1), (previous & ~mask, -1)):
-            changed &= self.remaining_mask
-            while changed:
-                bit = changed & -changed
-                self.compatible_counts[self.bit_lits[bit.bit_length() - 1]] += delta
-                changed ^= bit
-        self.compatible_masks[id(group)] = mask
-
     def _priority(self, lit):
         compatible_count = self.compatible_counts[lit]
         return (
@@ -227,8 +271,10 @@ class _DynamicOverlapPartition:
         )
 
     def _future_compatibility(self, lit, group):
-        return (self.compatible_masks[id(group)] & self.neighbor_masks[lit]
-                & self.remaining_mask).bit_count()
+        candidates = self.compatible_members[self.group_indices[id(group)]]
+        neighbors = self.neighbors[lit]
+        # Set intersection runs in C and visits the smaller set.
+        return len(candidates.intersection(neighbors))
 
     def _group_score(self, lit, group):
         candidate_weights = [self.weights[member] for member in group] + [self.weights[lit]]
@@ -243,24 +289,54 @@ class _DynamicOverlapPartition:
         )
 
     def partition(self):
+        # Only the compatibility count is dynamic. Lazy heap updates preserve
+        # the full original priority tuple; periodic compaction bounds space.
+        queue = [self._priority(lit) for lit in self.remaining]
+        heapify(queue)
         while self.remaining:
-            lit = min(self.remaining, key=self._priority)
-            compatible = []
-            if self.neighbors[lit]:
-                compatible = [
-                    group for group in self.groups
-                    if self.compatible_masks[id(group)] & self.bits[lit]
-                ]
+            priority = heappop(queue)
+            lit = priority[-1]
+            if lit not in self.remaining or priority[0] != self.compatible_counts[lit]:
+                continue
+
+            compatible = self.compatible_groups.pop(lit, ())
             if compatible:
-                best = max(compatible, key=lambda group: self._group_score(lit, group))
-                best.append(lit)
-                self._update_group_mask(best, self.compatible_masks[id(best)] & self.neighbor_masks[lit])
+                # Match max() over the original group insertion order on ties.
+                index = max(compatible, key=lambda i: (self._group_score(lit, self.groups[i]), -i))
+            self.remaining.remove(lit)
+            for i in compatible:
+                self.compatible_members[i].remove(lit)
+            changed = []
+            if compatible:
+                self.groups[index].append(lit)
+                members = self.compatible_members[index]
+                removed = members.difference(self.neighbors[lit])
+                members.difference_update(removed)
+                for other in removed:
+                    memberships = self.compatible_groups[other]
+                    memberships.remove(index)
+                    if not memberships:
+                        del self.compatible_groups[other]
+                    self.compatible_counts[other] -= 1
+                changed = removed
             else:
                 group = [lit]
+                index = len(self.groups)
                 self.groups.append(group)
-                self._update_group_mask(group, self.neighbor_masks[lit])
-            self.remaining.remove(lit)
-            self.remaining_mask ^= self.bits[lit]
+                self.group_indices[id(group)] = index
+                members = self.neighbors[lit].intersection(self.remaining)
+                self.compatible_members.append(members)
+                for other in members:
+                    self.compatible_groups.setdefault(other, set()).add(index)
+                    self.compatible_counts[other] += 1
+                changed = members
+
+            if len(queue) + len(changed) > 2 * len(self.remaining) + 32:
+                queue = [self._priority(other) for other in self.remaining]
+                heapify(queue)
+            else:
+                for other in changed:
+                    heappush(queue, self._priority(other))
         return [sorted(group) for group in self.groups]
 
 
@@ -318,7 +394,7 @@ def choose_portfolio(lits, weights, groups, bound):
     if n_terms <= 11:
         return "pblib"
     amo_cap = amo_upper_bound(weights, groups, lits=lits) if groups else 0
-    if amo_cap > 3596:
+    if amo_cap > 3596 * (gcd(*weights) or 1):
         return "pblib"
     return "pbamo"
 
@@ -351,25 +427,29 @@ def choose_cardinality_portfolio(lits, groups, bound):
 
 
 def choose_encoding(lits, weights, groups, bound):
-    """Select an encoder with a fitted, propagation-weighted depth-three tree.
+    """Select an encoder using the propagation-weighted tree.
 
-    The fit counts GGPW's sizes twice to favor the stronger propagation of
-    MDD, GSWC and RGGT. Every leaf selects an encoder directly.
+    The original fit counts GGPW's sizes twice. Use GCD-reduced features
+    and prefer GSWC over RGGT/GGPW for reduced bounds up to three.
     """
     weights = [int(weight) for weight in weights]
     groups = _normalize_groups(groups)
-    reduced_bound = int(bound) // (gcd(*weights) or 1)
+    divisor = gcd(*weights) or 1
+    reduced_bound = int(bound) // divisor
 
     if len(groups) <= 24:
         if reduced_bound <= 2:
             return EncType.gswc
         if sum(len(group) > 1 for group in groups) <= 11:
             return EncType.mdd
-        return EncType.rggt
+        return EncType.gswc if reduced_bound <= 3 else EncType.rggt
 
-    # Compare the mean with the fitted threshold 15.171875 (= 971/64)
-    # using integer arithmetic, including at the exact boundary.
-    if 64 * sum(weights) <= 971 * len(weights):
+    if reduced_bound <= 3:
+        return EncType.gswc
+
+    # Compare the reduced mean with the fitted threshold 971/64.
+    # Integer arithmetic preserves the exact boundary and scale invariance.
+    if 64 * sum(weights) <= 971 * len(weights) * divisor:
         return EncType.rggt if reduced_bound <= 95 else EncType.mdd
     return EncType.ggpw
 
@@ -388,15 +468,43 @@ class _PreparedStructure:
                     or any(len(group) > 1 for group in self.groups))
 
     def append_candidate_clauses(self, cnf: CNFPlus) -> None:
-        for groups, equality in ((self.amo_groups, False), (self.eo_groups, True)):
-            for group in groups:
+        candidates = [(group, equality) for groups, equality in
+                      ((self.amo_groups, False), (self.eo_groups, True)) for group in groups]
+        if len(candidates) <= 1:
+            for group, equality in candidates:
                 _append_amo(cnf, sorted(set(group)), equality=equality)
+            return
+        # Detect disjoint maximal cliques. Contained candidates need only
+        # their ALO (if EO); preserve the original order of emitted facts.
+        # Fall back to the original path for genuinely overlapping maxima.
+        keep = set()
+        owners = {}
+        for i in sorted(range(len(candidates)), key=lambda i: -len(candidates[i][0])):
+            group, equality = candidates[i]
+            if len(group) < 2:
+                continue
+            owner = owners.get(group[0])
+            if owner is None:
+                if any(lit in owners for lit in group):
+                    keep = None
+                    break
+                keep.add(i)
+                owners.update((lit, i) for lit in group)
+            elif any(owners.get(lit) != owner for lit in group):
+                keep = None
+                break
+        for i, (group, equality) in enumerate(candidates):
+            if keep is None or i in keep:
+                _append_amo(cnf, sorted(set(group)), equality=equality)
+            elif equality:
+                members = set(group)
+                if not any(-lit in members for lit in members):
+                    cnf.clauses.append(sorted(members))
 
     def append_eo_clauses(self, cnf: CNFPlus) -> None:
         for group in self.eo_groups:
             ordered = sorted(set(group))
-            if ordered:
-                cnf.clauses.append(ordered)
+            cnf.clauses.append(ordered)
 
 
 class PBAMOEnc:
@@ -460,25 +568,29 @@ class PBAMOEnc:
                 raise ValueError(f"Unsupported PB comparison: {stub.op!r}")
         
         cnf = cls._new_cnf()
-        cnf.nv = int(top_id)
+        cnf.nv = cls._auto_top(lits, top_id)
 
-        # A constant PB constraint must be resolved before building the shared
-        # basis.  In particular, ``max([])`` is undefined and PBLib rejects a
-        # negative bound on an empty sum even when that simply means UNSAT.
+        # Resolve trivial constraints before building a shared circuit.
+        # Retain nonzero redundant weights in basis selection when other
+        # constraints remain, so this shortcut does not change their basis.
         active_stubs = []
+        basis_stubs = []
         for stub in stubs:
-            if any(stub.weights):
-                active_stubs.append(stub)
-                continue
-            satisfied = 0 <= int(stub.bound) if stub.op == "<=" else 0 == int(stub.bound)
-            if not satisfied:
+            total = sum(stub.weights)
+            bound = stub.bound
+            if bound < 0 or (stub.op == "==" and bound > total):
                 cnf.clauses.append([])
                 return cnf
+            if total:
+                basis_stubs.append(stub)
+            if (stub.op == "<=" and bound >= total) or total == 0:
+                continue
+            active_stubs.append(stub)
         if not active_stubs:
             return cnf
 
         stubs = active_stubs
-        weights_list = [s.weights for s in stubs]
+        weights_list = [s.weights for s in basis_stubs]
         basis = get_basis(weights_list, config=kmerge_config)
         
         # 1. Decompose basis into bit columns and encode with Totalizers
@@ -678,11 +790,11 @@ class PBAMOEnc:
 
     @classmethod
     def _normalize_structure(cls, lits, groups, amo_groups, eo_groups) -> _PreparedStructure:
-        partition = _normalize_groups(groups) if groups is not None else None
+        partition = [list(group) for group in groups] if groups is not None else None
         if partition is not None:
             cls._validate_partition_groups(lits, partition)
         amo = _normalize_candidate_groups(amo_groups)
-        eo = _normalize_candidate_groups(eo_groups)
+        eo = _normalize_candidate_groups(eo_groups, keep_empty=True)
         if partition is not None and (amo or eo):
             raise ValueError("Provide either disjoint groups or overlapping AMO/EO candidates, not both.")
         available = set(lits)
@@ -714,6 +826,56 @@ class PBAMOEnc:
         cnf.nv = max(cnf.nv, top_id)
         return cnf
 
+    @staticmethod
+    def _auto_top(lits, top_id):
+        if top_id is not None and (isinstance(top_id, bool) or not isinstance(top_id, int) or top_id < 0):
+            raise ValueError("top_id must be a non-negative integer.")
+        top = max(max(map(abs, lits), default=0), top_id or 0)
+        if top >= (1 << 31) - 1:
+            raise ValueError("literal or top_id is outside the supported variable ID range.")
+        return top
+
+    @classmethod
+    def _constant_result(cls, top_id, structure, *, impossible=False):
+        cnf = cls._new_cnf()
+        cnf.nv = top_id
+        if impossible:
+            cnf.clauses.append([])
+        elif cls._emit_candidate_facts:
+            structure.append_candidate_clauses(cnf)
+        return cnf
+
+    @staticmethod
+    def _grouped_capacity(lits, weights, groups):
+        total = sum(weights)
+        if total == 0 or len(groups) == len(lits):
+            return total
+        by_lit = dict(zip(lits, weights))
+        if len(by_lit) != len(lits):
+            return total
+        return sum(max(by_lit[lit] for lit in group) for group in groups)
+
+    @staticmethod
+    def _wide_pb(weights, bound):
+        return max(sum(weights), bound) > (1 << 63) - 1
+
+    @classmethod
+    def _wide_encode(cls, lits, weights, bound, top_id, structure, *, equality):
+        # Normalize in Python before the native unsigned conversion. A wide
+        # equality uses the direct sum tree, avoiding an overflowing complement.
+        divisor = gcd(*weights) or 1
+        if equality and bound % divisor:
+            return cls._constant_result(top_id, structure, impossible=True)
+        weights = [weight // divisor for weight in weights]
+        bound //= divisor
+        method = cls.equals if equality else cls.leq
+        cnf = method(lits=lits, weights=weights, groups=structure.groups, bound=bound,
+                     top_id=top_id, encoding=EncType.rggt if equality else EncType.mdd,
+                     emit_amo=False)
+        if cls._emit_candidate_facts:
+            structure.append_candidate_clauses(cnf)
+        return cnf
+
     @classmethod
     def auto_leq(
         cls,
@@ -732,7 +894,9 @@ class PBAMOEnc:
         lits = [int(lit) for lit in lits]
         weights = [int(weight) for weight in weights]
         structure = cls._normalize_structure(lits, groups, amo_groups, eo_groups)
-        top_id = int(top_id) if top_id is not None else max(map(abs, lits), default=0)
+        top_id = cls._auto_top(lits, top_id)
+        if bound < 0 or any(not group for group in structure.eo_groups):
+            return cls._constant_result(top_id, structure, impossible=True)
         if bound == 1 and all(weight == 1 for weight in weights):
             return cls._encode_amo(lits, top_id, structure)
         structure = cls._prepare_structure(lits, weights, structure, overlap_policy)
@@ -746,6 +910,10 @@ class PBAMOEnc:
                 lits, bound, top_id, structure, structured_encoding, CARD_FLAT_ENCODING,
             )
 
+        if bound >= cls._grouped_capacity(lits, weights, structure.groups):
+            return cls._constant_result(top_id, structure)
+        if cls._wide_pb(weights, bound):
+            return cls._wide_encode(lits, weights, bound, top_id, structure, equality=False)
         if choose_portfolio(lits, weights, structure.groups, bound) == "pblib":
             cnf = cls._pb_encoder.leq(lits=lits, weights=weights, bound=bound, top_id=top_id, encoding=PBEncType.best)
         else:
@@ -779,10 +947,10 @@ class PBAMOEnc:
         lits = [int(lit) for lit in lits]
         weights = [int(weight) for weight in weights]
         structure = cls._normalize_structure(lits, groups, amo_groups, eo_groups)
-        top_id = int(top_id) if top_id is not None else max(map(abs, lits), default=0)
+        top_id = cls._auto_top(lits, top_id)
 
         total_weight = sum(weights)
-        if bound < 0 or bound > total_weight:
+        if bound < 0 or bound > total_weight or any(not group for group in structure.eo_groups):
             cnf = cls._new_cnf()
             cnf.nv = top_id
             cnf.clauses.append([])
@@ -791,6 +959,37 @@ class PBAMOEnc:
         if bound == 1 and all(weight == 1 for weight in weights):
             return cls._encode_amo(lits, top_id, structure, equality=True)
         structure = cls._prepare_structure(lits, weights, structure, overlap_policy)
+
+        capacity = cls._grouped_capacity(lits, weights, structure.groups)
+        if bound > capacity:
+            return cls._constant_result(top_id, structure, impossible=True)
+        if bound == capacity:
+            # At the grouped maximum, every positive-capacity group must
+            # attain its own maximum. A flat maximum also handles repeated
+            # occurrences without collapsing their weights into a dict.
+            cnf = cls._new_cnf()
+            cnf.nv = top_id
+            if capacity == total_weight:
+                for lit, weight in zip(lits, weights):
+                    if weight:
+                        cnf.clauses.append([lit])
+            else:
+                by_lit = dict(zip(lits, weights))
+                for group in structure.groups:
+                    maximum = max(by_lit[lit] for lit in group)
+                    if maximum:
+                        allowed = []
+                        for lit in group:
+                            if by_lit[lit] == maximum:
+                                allowed.append(lit)
+                            else:
+                                cnf.clauses.append([-lit])
+                        cnf.clauses.append(allowed)
+            if cls._emit_candidate_facts:
+                structure.append_candidate_clauses(cnf)
+            return cnf
+        if cls._wide_pb(weights, bound):
+            return cls._wide_encode(lits, weights, bound, top_id, structure, equality=True)
 
         # No structural signal: keep the stronger dedicated equals backend.
         if structure.is_flat:
@@ -849,8 +1048,10 @@ class PBAMOEnc:
     ):
         lits = [int(lit) for lit in lits]
         structure = cls._normalize_structure(lits, groups, amo_groups, eo_groups)
-        top_id = int(top_id) if top_id is not None else max(map(abs, lits), default=0)
+        top_id = cls._auto_top(lits, top_id)
         bound = int(bound)
+        if bound < 0 or any(not group for group in structure.eo_groups):
+            return cls._constant_result(top_id, structure, impossible=True)
         if bound == 1:
             return cls._encode_amo(lits, top_id, structure)
         structure = cls._prepare_structure(lits, [1] * len(lits), structure, overlap_policy)
@@ -858,6 +1059,8 @@ class PBAMOEnc:
 
     @classmethod
     def _encode_atmost_prepared(cls, lits, bound, top_id, structure, structured_encoding, flat_encoding):
+        if bound >= len(lits) or (len(set(lits)) == len(lits) and bound >= len(structure.groups)):
+            return cls._constant_result(top_id, structure)
         flat = structure.is_flat
         if flat or choose_cardinality_portfolio(lits, structure.groups, bound) == "card":
             if (flat and flat_encoding == CardEncType.kmtotalizer

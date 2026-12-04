@@ -17,6 +17,8 @@ class IntegerSum:
 
 def extract_integer_sum(model: "Model", expr: "PBExpr") -> IntegerSum | None:
     """Recover integer counts and residual literals from a flattened PB sum."""
+    if expr.int_terms:
+        raise RuntimeError("Integer affine extraction requires lowered integer terms.")
     terms: dict[int, tuple["Literal", int]] = {}
     constant = expr.constant
     for term in expr.terms:

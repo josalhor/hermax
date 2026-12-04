@@ -1,3 +1,4 @@
+import math
 from typing import TYPE_CHECKING
 
 from .expressions import (
@@ -83,20 +84,20 @@ def prepare_soft_preference(model: "Model", constraint, weight) -> tuple[int | f
     return coerce_preference_weight(model, weight)
 
 
-def prepare_objective(model: "Model", constraint, *, lower=True) -> PBExpr:
+def prepare_objective(model: "Model", constraint) -> PBExpr | IntVar:
     validate_numeric_objective(model, constraint)
     if isinstance(constraint, bool):
         constraint = int(constraint)
+    if isinstance(constraint, IntVar):
+        return constraint
     try:
-        expr = constraint if lower and isinstance(constraint, IntVar) else PBExpr.from_item(constraint)
+        expr = PBExpr.from_item(constraint)
     except TypeError as exc:
         raise TypeError(
             "Objective terms must be numeric expressions; reify Boolean constraints with iff() and minimize the resulting literal."
         ) from exc
     if expr._model is not None and expr._model is not model:
         raise ValueError("Variables belong to different models.")
-    if lower:
-        expr = lower_integer_objective(expr, model)
     return PBExpr(
         model, list(expr.terms), expr.constant, int_terms=list(expr.int_terms)
     )
@@ -108,59 +109,62 @@ def normalize_objective(model: "Model", constraint, *, weight):
     )
 
 
-def normalize_prepared_objective(model: "Model", expr: PBExpr, *, weight):
-    lit_weights: dict[int, int | float] = {}
-    offset_raw: int | float = weight * int(expr.constant)
-    for t in expr.terms:
-        coeff_raw = t.coefficient
-        coeff_abs: int | float
-        if isinstance(coeff_raw, float):
-            if abs(coeff_raw) <= FLOAT_ZERO_TOL:
-                continue
-            coeff_abs = abs(coeff_raw)
-        else:
-            if coeff_raw == 0:
-                continue
-            coeff_abs = abs(int(coeff_raw))
+def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weight):
+    if model._objective_precision_decimals is not None:
+        def quantize(coefficient):
+            if not coefficient:
+                return 0
+            scaled, _ = model._coerce_soft_weight(abs(coefficient * weight))
+            return scaled if coefficient > 0 else -scaled
 
-        if coeff_raw > 0:
-            lit = ~t.literal
-            term_raw: int | float = (
-                float(weight) * float(coeff_abs)
-                if isinstance(weight, float) or isinstance(coeff_abs, float)
-                else weight * int(coeff_abs)
-            )
+        if isinstance(expr, IntVar):
+            expr = lower_integer_objective(expr, model) * quantize(1)
         else:
-            lit = t.literal
-            term_raw = (
-                float(weight) * float(coeff_abs)
-                if isinstance(weight, float) or isinstance(coeff_abs, float)
-                else weight * int(coeff_abs)
-            )
-            offset_raw -= term_raw
-        w, _rw = model._coerce_soft_weight(term_raw, allow_zero=False)
-        dim = model._lit_to_dimacs(lit)
-        lit_weights[dim] = lit_weights.get(dim, 0) + w
-    if float(offset_raw) < 0 and not bool(model._allow_negative_objective_offsets):
+            integer_coefficients = {}
+            for coefficient, integer in expr.int_terms:
+                old, _ = integer_coefficients.get(id(integer), (0, integer))
+                integer_coefficients[id(integer)] = (old + coefficient, integer)
+            expr = lower_integer_objective(PBExpr(
+                model,
+                [Term(quantize(t.coefficient), t.literal) for t in expr.terms
+                 if abs(t.coefficient) > (FLOAT_ZERO_TOL if isinstance(t.coefficient, float) else 0)],
+                quantize(expr.constant),
+                int_terms=[(quantize(c), x) for c, x in integer_coefficients.values()],
+            ), model)
+        weight = 1
+    else:
+        expr = lower_integer_objective(expr, model)
+
+    lit_weights: dict[int, int | float] = {}
+    offset = weight * expr.constant
+    for term in expr.terms:
+        coefficient = term.coefficient
+        if abs(coefficient) <= (FLOAT_ZERO_TOL if isinstance(coefficient, float) else 0):
+            continue
+        amount = weight * abs(coefficient)
+        if isinstance(amount, float) and not math.isfinite(amount):
+            raise ValueError("Objective weight must be finite.")
+        if coefficient > 0:
+            literal = ~term.literal
+        else:
+            literal = term.literal
+            offset -= amount
+        dim = model._lit_to_dimacs(literal)
+        lit_weights[dim] = lit_weights.get(dim, 0) + amount
+    if isinstance(offset, float) and not math.isfinite(offset):
+        raise ValueError("Objective weight must be finite.")
+    if offset < 0 and not model._allow_negative_objective_offsets:
         raise ValueError(
             "Negative objective offsets are not supported by current model policy."
         )
 
-    # Route positive constants to a native always-violated soft unit on
-    # __false so solver-reported cost includes the offset directly.
-    offset = 0
-    if float(offset_raw) > FLOAT_ZERO_TOL:
-        pos_w = int(offset_raw) if isinstance(offset_raw, int) else float(offset_raw)
-        pos_off, _ = model._coerce_soft_weight(pos_w, allow_zero=False)
-        false_lit = model._get_bool_constant_literal(False)
-        dim_false = model._lit_to_dimacs(false_lit)
-        lit_weights[dim_false] = lit_weights.get(dim_false, 0) + pos_off
-    elif float(offset_raw) < -FLOAT_ZERO_TOL:
-        neg_abs = -offset_raw
-        neg_w = int(neg_abs) if isinstance(neg_abs, int) else float(neg_abs)
-        neg_off, _ = model._coerce_soft_weight(neg_w, allow_zero=False)
-        offset = -neg_off
-
+    # A positive constant is represented by an always-violated soft unit.
+    if offset > FLOAT_ZERO_TOL:
+        dim_false = model._lit_to_dimacs(model._get_bool_constant_literal(False))
+        lit_weights[dim_false] = lit_weights.get(dim_false, 0) + offset
+        offset = 0
+    elif offset >= -FLOAT_ZERO_TOL:
+        offset = 0
     return lit_weights, offset
 
 

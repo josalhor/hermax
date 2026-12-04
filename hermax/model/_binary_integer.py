@@ -126,6 +126,12 @@ def compile_pb(model, lhs, op, rhs):
     from .encoders import _EncoderDispatch
     from ._integer_affine import extract_integer_sum
 
+    # Direct callers (including nonlinear definitions) can supply lifted
+    # IntVar terms. Normalize only after lowering these exact hard terms;
+    # objective precision must not affect the arithmetic constraint.
+    lhs = model._lower_hard_pb(lhs)
+    rhs = model._lower_hard_pb(rhs)
+
     # Preserve complete order-backed operands in mixed expressions: channel
     # them once to reusable binary views instead of feeding every threshold
     # into the adder. Residual predicates remain ordinary Boolean terms.

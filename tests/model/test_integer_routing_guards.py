@@ -1,3 +1,4 @@
+from tests.isolated_runner import run_isolated
 from hermax.internal import _encoding_policy as policy
 import itertools
 import operator
@@ -82,18 +83,18 @@ def test_three_term_uniform_sums_reach_selector(op, monkeypatch):
     assert calls
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product(range(3), repeat=3):
-            assert solver.solve(assumptions=fixed(xs, values)) == OPS[op](
-                sum(values), 2
-            )
+            assert solver.solve(assumptions=fixed(xs, values)) == OPS[op](sum(values), 2)
 
 
 @pytest.mark.parametrize("op", ["==", "<=", "<"])
 def test_large_adder_budget_uses_general_selector_with_correct_offsets(op, monkeypatch):
     selected = []
     original = _integer_sum.selection.choose
+
     def record(*args, **kwargs):
         selected.append(True)
         return original(*args, **kwargs)
+
     monkeypatch.setattr(_integer_sum.selection, "choose", record)
     monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1)
     m = Model()
@@ -118,30 +119,28 @@ def test_large_adder_budget_uses_general_selector_with_correct_offsets(op, monke
 
 
 def test_reported_mixed_weighted_case_has_bounded_construction():
-    import subprocess
+    run_isolated(_probe_reported_mixed_weighted_case_has_bounded_construction, timeout=5)
+
+
+def _probe_reported_mixed_weighted_case_has_bounded_construction():
     import sys
 
-    code = """
-import sys
-# RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
-if sys.platform.startswith("linux"):
-    import resource
-    _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
-    resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
-from hermax.model import Model
-m=Model()
-xs=[m.int(f'x{i}',0,512) for i in range(6)]
-b=m.bool('b')
-m &= sum(c*x for c,x in zip([5,11,17,23,31,49],xs))+b<=34816
-cnf=m.to_cnf()
-assert all(x._binary_view is not None for x in xs)
-assert len(cnf.clauses)<40000
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=5
-    )
-    assert result.returncode == 0, result.stderr
+    # RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
+    if sys.platform.startswith("linux"):
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+    from hermax.model import Model
+
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 512) for i in range(6)]
+    b = m.bool("b")
+    m &= sum(c * x for c, x in zip([5, 11, 17, 23, 31, 49], xs)) + b <= 34816
+    cnf = m.to_cnf()
+    assert all(x._binary_view is not None for x in xs)
+    assert len(cnf.clauses) < 40000
 
 
 @pytest.mark.parametrize("op", OPS)
@@ -162,9 +161,9 @@ def test_uniform_sum_with_raw_boolean_reaches_selector(op, monkeypatch):
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product(range(3), repeat=3):
             for bv in (False, True):
-                assert solver.solve(
-                    assumptions=fixed(xs, values) + [b.id if bv else -b.id]
-                ) == OPS[op](sum(values) + bv, 3)
+                assert solver.solve(assumptions=fixed(xs, values) + [b.id if bv else -b.id]) == OPS[
+                    op
+                ](sum(values) + bv, 3)
 
 
 def test_complemented_complete_threshold_chain_uses_binary_safely(monkeypatch):
@@ -177,12 +176,10 @@ def test_complemented_complete_threshold_chain_uses_binary_safely(monkeypatch):
     cnf = m.to_cnf()
     assert all(x._binary_view is not None for x in xs)
     with Solver(bootstrap_with=cnf.clauses) as solver:
-        for x, y, z, bv in itertools.product(
-            range(-2, 2), range(1, 5), range(4), [False, True]
-        ):
-            assert solver.solve(
-                assumptions=fixed(xs, [x, y, z]) + [b.id if bv else -b.id]
-            ) == ((1 - x) + 2 * y + 3 * z + 5 * bv <= 9)
+        for x, y, z, bv in itertools.product(range(-2, 2), range(1, 5), range(4), [False, True]):
+            assert solver.solve(assumptions=fixed(xs, [x, y, z]) + [b.id if bv else -b.id]) == (
+                (1 - x) + 2 * y + 3 * z + 5 * bv <= 9
+            )
 
 
 def test_unary_guard_matches_network_upper_count_and_is_inclusive(monkeypatch):
@@ -192,9 +189,13 @@ def test_unary_guard_matches_network_upper_count_and_is_inclusive(monkeypatch):
         comparisons = len(batcher_odd_even_unary_add_network(left, right))
         cost = 6 * comparisons + 2 * (left + right + 2)
         monkeypatch.setattr(policy, "CLAUSE_LIMIT", cost)
-        assert _integer_sum.addition_encoding(left, right, left + right, 0, equality=True) == "merge"
+        assert (
+            _integer_sum.addition_encoding(left, right, left + right, 0, equality=True) == "merge"
+        )
         monkeypatch.setattr(policy, "CLAUSE_LIMIT", cost - 1)
-        assert _integer_sum.addition_encoding(left, right, left + right, 0, equality=True) == "general"
+        assert (
+            _integer_sum.addition_encoding(left, right, left + right, 0, equality=True) == "general"
+        )
 
 
 @pytest.mark.parametrize("op", ["==", "<="])
@@ -225,12 +226,10 @@ def test_mixed_uniform_gcd_and_negative_boolean_are_exact(scale, op, monkeypatch
     m &= OPS[op](scale * (xs[0] - xs[1] + xs[2] - (~b)) + 2, 3)
     cnf = m.to_cnf()
     with Solver(bootstrap_with=cnf.clauses) as solver:
-        for x, y, z, bv in itertools.product(
-            range(-1, 2), range(3), range(1, 4), [False, True]
-        ):
-            assert solver.solve(
-                assumptions=fixed(xs, [x, y, z]) + [b.id if bv else -b.id]
-            ) == OPS[op](scale * (x - y + z - (not bv)) + 2, 3)
+        for x, y, z, bv in itertools.product(range(-1, 2), range(3), range(1, 4), [False, True]):
+            assert solver.solve(assumptions=fixed(xs, [x, y, z]) + [b.id if bv else -b.id]) == OPS[
+                op
+            ](scale * (x - y + z - (not bv)) + 2, 3)
 
 
 @pytest.mark.parametrize("lower", [0, -3])
@@ -242,8 +241,13 @@ def test_two_value_integers_reuse_boolean_count_encoding(lower, context):
         total = m.int("total", 32 * lower, 32 * (lower + 1))
         flag = m.bool("flag")
         condition = total == (sum(xs) if integer else sum(xs) + 32 * lower)
-        m &= (condition if context == "plain" else condition.only_if(flag)
-              if context == "gated" else condition.iff(flag))
+        m &= (
+            condition
+            if context == "plain"
+            else condition.only_if(flag)
+            if context == "gated"
+            else condition.iff(flag)
+        )
         cnf = m.to_cnf()
         return cnf.nv, len(cnf.clauses)
 

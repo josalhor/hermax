@@ -912,24 +912,24 @@ class IntVar:
         if isinstance(other, int) and not isinstance(other, bool):
             if other == 0:
                 return PBExpr(self._model, [], 0)
-            expr = self._as_pbexpr()
-            return PBExpr(self._model, [Term(other * t.coefficient, t.literal) for t in expr.terms], other * expr.constant)
+            expr = PBExpr.from_item(self)
+            return expr * other
         raise TypeError("Only integer scaling is supported for Int")
 
     def __rmul__(self, other):
         return self.__mul__(other)
 
     def __add__(self, other):
-        return self._as_pbexpr().__add__(other)
+        return PBExpr.from_item(self).__add__(other)
 
     def __radd__(self, other):
-        return PBExpr.from_item(other).__add__(self._as_pbexpr())
+        return PBExpr.from_item(other).__add__(PBExpr.from_item(self))
 
     def __sub__(self, other):
-        return self._as_pbexpr().__sub__(other)
+        return PBExpr.from_item(self).__sub__(other)
 
     def __rsub__(self, other):
-        return PBExpr.from_item(other).__sub__(self._as_pbexpr())
+        return PBExpr.from_item(other).__sub__(PBExpr.from_item(self))
 
     def __floordiv__(self, divisor: int):
         """Return a lazy derived integer expression for ``self // divisor``.
@@ -2039,15 +2039,6 @@ class IntVector(_BaseVector):
         """
         return _running_aggregate(self._model, self._items, "sum", name=name)
 
-    def _all_different_bipartite_domain(self) -> tuple[int, int]:
-        if not self._items:
-            return (0, -1)
-        lb = min(x.lb for x in self)
-        ub = max(x.ub for x in self)
-        if (ub - lb + 1) < len(self._items):
-            raise ValueError("IntVector.bipartite all_different requires domain size >= vector length.")
-        return lb, ub
-
     def _all_different_value_columns(self):
         owners = {}
         for x in self:
@@ -2083,7 +2074,6 @@ class IntVector(_BaseVector):
         if backend == "pairwise":
             builder = self._all_different_pairwise
         elif backend == "bipartite":
-            self._all_different_bipartite_domain()
             builder = self._all_different_bipartite
         else:
             raise ValueError("Unknown all_different backend.")

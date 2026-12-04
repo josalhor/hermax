@@ -4,6 +4,7 @@
 #include "structuredpb/rggt.hpp"
 
 #include "min_ratio_tree.hpp"
+#include "compressed_domain.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -25,14 +26,11 @@ struct TermRef {
     Weight weight = 0;
 };
 
-struct Interval {
-    Weight lo = 0;
-    Weight hi = 0;
-};
+using Interval = detail::DomainInterval;
 
 struct Node {
     bool leaf = false;
-    std::vector<Weight> vals;
+    detail::ReachableDomain vals;
     std::vector<Interval> intervals;
     std::vector<TermRef> terms;
     Node* left = nullptr;
@@ -53,91 +51,6 @@ Weight clip_sum(Weight lhs, Weight rhs, Weight cap) {
 void sort_unique(std::vector<Weight>& vals) {
     std::sort(vals.begin(), vals.end());
     vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
-}
-
-
-std::vector<Weight> combine_vals(const std::vector<Weight>& left, const std::vector<Weight>& right, Weight cap) {
-    // Small products sort faster in a contiguous buffer. Larger products
-    // avoid storing duplicate sums, especially the many clipped overflow sums.
-#ifndef STRUCTUREDPB_MERGE_PRODUCT_LIMIT
-#define STRUCTUREDPB_MERGE_PRODUCT_LIMIT 262144
-#endif
-    constexpr std::size_t kSmallProduct = STRUCTUREDPB_MERGE_PRODUCT_LIMIT;
-    const bool small = left.size() <= kSmallProduct / right.size();
-    std::vector<Weight> out;
-    if (small) {
-        out.reserve(left.size() * right.size());
-        for (Weight l : left) for (Weight r : right) out.push_back(clip_sum(l, r, cap));
-        sort_unique(out);
-        return out;
-    }
-#ifndef STRUCTUREDPB_MERGE_BITMAP_LIMIT
-#define STRUCTUREDPB_MERGE_BITMAP_LIMIT 2000000
-#endif
-    constexpr Weight kMaxBitmap = STRUCTUREDPB_MERGE_BITMAP_LIMIT;
-    if (cap <= kMaxBitmap) {
-        std::vector<unsigned char> present(static_cast<std::size_t>(cap) + 1, 0);
-        for (Weight l : left) {
-            if (l >= cap) { present[static_cast<std::size_t>(cap)] = 1; continue; }
-            const Weight limit = cap - l;
-            for (Weight r : right) {
-                if (r >= limit) { present[static_cast<std::size_t>(cap)] = 1; break; }
-                present[static_cast<std::size_t>(l + r)] = 1;
-            }
-        }
-        for (std::size_t i = 0; i < present.size(); ++i) {
-            if (present[i]) out.push_back(static_cast<Weight>(i));
-        }
-        return out;
-    }
-    // Even with a large absolute bound, nonzero sums can occupy a short
-    // interval (for example, coefficients clustered around one million).
-    // Handle zero rows separately and use an offset bitmap for that interval.
-    if (left.size() > 1 && right.size() > 1) {
-        const Weight low = clip_sum(left[1], right[1], cap);
-        const Weight high = clip_sum(left.back(), right.back(), cap);
-        if (high - low <= kMaxBitmap) {
-            std::vector<unsigned char> present(static_cast<std::size_t>(high - low) + 1, 0);
-            for (std::size_t i = 1; i < left.size(); ++i) {
-                const Weight l = left[i];
-                if (l >= cap) { present[static_cast<std::size_t>(cap - low)] = 1; continue; }
-                const Weight limit = cap - l;
-                for (std::size_t j = 1; j < right.size(); ++j) {
-                    const Weight r = right[j];
-                    if (r >= limit) { present[static_cast<std::size_t>(cap - low)] = 1; break; }
-                    present[static_cast<std::size_t>(l + r - low)] = 1;
-                }
-            }
-            out.insert(out.end(), left.begin(), left.end());
-            out.insert(out.end(), right.begin(), right.end());
-            for (std::size_t i = 0; i < present.size(); ++i)
-                if (present[i]) out.push_back(low + static_cast<Weight>(i));
-            sort_unique(out);
-            return out;
-        }
-    }
-    struct Entry {
-        Weight sum;
-        std::size_t row, col;
-        bool operator>(const Entry& other) const { return sum > other.sum; }
-    };
-    // Keep the heap on the smaller dimension. Each row is sorted, so
-    // duplicate values can be discarded as soon as they are produced.
-    const auto& rows = left.size() <= right.size() ? left : right;
-    const auto& cols = left.size() <= right.size() ? right : left;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> pending;
-    for (std::size_t i = 0; i < rows.size(); ++i)
-        pending.push({clip_sum(rows[i], cols.front(), cap), i, 0});
-    while (!pending.empty()) {
-        const Entry item = pending.top();
-        pending.pop();
-        if (out.empty() || out.back() != item.sum) out.push_back(item.sum);
-        if (item.sum == cap) break;  // All remaining sums clip to cap.
-        const auto next = item.col + 1;
-        if (next < cols.size())
-            pending.push({clip_sum(rows[item.row], cols[next], cap), item.row, next});
-    }
-    return out;
 }
 
 std::vector<std::vector<TermRef>> build_mutable_groups(const GroupedLeqConstraint& constraint) {
@@ -170,27 +83,28 @@ std::vector<Weight> leaf_vals(const std::vector<TermRef>& terms, Weight cap) {
     return vals;
 }
 
-Node* build_leaf(std::vector<std::unique_ptr<Node>>& storage, const std::vector<TermRef>& terms, Weight cap) {
+Node* build_leaf(std::vector<std::unique_ptr<Node>>& storage, const std::vector<TermRef>& terms,
+                 Weight cap) {
     auto node = std::make_unique<Node>();
     node->leaf = true;
     node->terms = terms;
-    node->vals = leaf_vals(terms, cap);
+    node->vals = detail::ReachableDomain::from_points(leaf_vals(terms, cap), cap);
     storage.push_back(std::move(node));
     return storage.back().get();
 }
 
-Node* merge_nodes(std::vector<std::unique_ptr<Node>>& storage, Node* left, Node* right, Weight cap) {
+Node* merge_nodes(std::vector<std::unique_ptr<Node>>& storage, Node* left, Node* right,
+                  Weight cap) {
     auto node = std::make_unique<Node>();
     node->left = left;
     node->right = right;
-    node->vals = combine_vals(left->vals, right->vals, cap);
+    node->vals = detail::domain_sum(left->vals, right->vals, cap);
     storage.push_back(std::move(node));
     return storage.back().get();
 }
 
 Node* build_min_ratio_tree(std::vector<std::vector<TermRef>> const& groups,
-                           std::vector<std::unique_ptr<Node>>& storage,
-                           Weight cap) {
+                           std::vector<std::unique_ptr<Node>>& storage, Weight cap) {
     std::vector<Node*> active;
     active.reserve(groups.size());
     for (const auto& group : groups) {
@@ -202,46 +116,34 @@ Node* build_min_ratio_tree(std::vector<std::vector<TermRef>> const& groups,
     Node* root = detail::merge_min_ratio_tree(
         std::move(active),
         [cap](const Node* left, const Node* right) {
-            return combine_vals(left->vals, right->vals, cap).size();
+            return detail::domain_sum_size(left->vals, right->vals, cap);
         },
-        [&](Node* left, Node* right) { return merge_nodes(storage, left, right, cap); });
+        [&](Node* left, Node* right) { return merge_nodes(storage, left, right, cap); },
+        [&](Node* left, Node* right) {
+            auto node = std::make_unique<Node>();
+            node->left = left;
+            node->right = right;
+            // Only the root's overflow predicate matters, not its sumset.
+            storage.push_back(std::move(node));
+            return storage.back().get();
+        });
     root->is_root = true;
     return root;
-
 }
 
 std::size_t interval_index(const std::vector<Interval>& intervals, Weight value) {
-    const auto it = std::lower_bound(intervals.begin(), intervals.end(), value,
-                                    [](const Interval& interval, Weight v) { return interval.hi < v; });
+    const auto it =
+        std::lower_bound(intervals.begin(), intervals.end(), value,
+                         [](const Interval& interval, Weight v) { return interval.hi < v; });
     if (it != intervals.end() && it->lo <= value) {
         return static_cast<std::size_t>(it - intervals.begin());
     }
     throw std::logic_error("structuredpb: interval lookup failed");
 }
 
-void merge_adjacent_child_intervals(const Node* parent, Node* child, const Node* sibling, Weight cap) {
-    child->intervals.clear();
-    for (Weight value : child->vals) {
-        bool can_merge = !child->intervals.empty();
-        if (can_merge) {
-            for (Weight other : sibling->vals) {
-                const Weight sum_first = clip_sum(child->intervals.back().hi, other, cap);
-                const Weight sum_second = clip_sum(value, other, cap);
-                if (interval_index(parent->intervals, sum_first) != interval_index(parent->intervals, sum_second)) {
-                    can_merge = false;
-                    break;
-                }
-            }
-        }
-        // Mergeability depends only on this boundary, the fixed sibling
-        // values and the parent's fixed intervals. Earlier merges cannot
-        // change a failed boundary, so no restart or vector erasure is needed.
-        if (can_merge) {
-            child->intervals.back().hi = value;
-        } else {
-            child->intervals.push_back(Interval{value, value});
-        }
-    }
+void merge_adjacent_child_intervals(const Node* parent, Node* child, const Node* sibling,
+                                    Weight cap) {
+    detail::partition_by_sum(parent->intervals, child->vals, sibling->vals, cap, child->intervals);
 }
 
 void make_child_intervals(Node* node, Weight cap) {
@@ -259,21 +161,21 @@ void initialize_root_intervals(Node* root, Weight cap) {
     if (root == nullptr) {
         return;
     }
-    Weight max_non_overflow = 0;
-    for (Weight value : root->vals) {
-        if (value < cap) {
-            max_non_overflow = std::max(max_non_overflow, value);
-        }
+    if (!root->leaf) {
+        // All reachable non-overflow sums belong to the same interval.
+        // Its unreachable gaps and endpoint have no effect on the encoding.
+        root->intervals.push_back({0, cap - 1});
+        if (clip_sum(root->left->vals.back(), root->right->vals.back(), cap) == cap)
+            root->intervals.push_back({cap, cap});
+        return;
     }
-    root->intervals.push_back(Interval{0, max_non_overflow});
-    if (std::find(root->vals.begin(), root->vals.end(), cap) != root->vals.end()) {
-        root->intervals.push_back(Interval{cap, cap});
-    }
+    root->intervals.push_back({0, *root->vals.predecessor(cap - 1)});
+    if (root->vals.back() == cap)
+        root->intervals.push_back({cap, cap});
 }
 
 bool reduce_leaf_terms(std::vector<std::vector<TermRef>>& groups,
-                       const std::vector<std::unique_ptr<Node>>& storage,
-                       Weight cap) {
+                       const std::vector<std::unique_ptr<Node>>& storage, Weight cap) {
     bool changed = false;
     std::size_t group_index = 0;
     for (const auto& node_ptr : storage) {
@@ -282,25 +184,24 @@ bool reduce_leaf_terms(std::vector<std::vector<TermRef>>& groups,
             continue;
         }
         auto& group = groups[group_index++];
-        for (const auto& interval : node.intervals) {
-            if (interval.lo >= interval.hi) {
-                continue;
-            }
+        // A clipped term belongs to exactly one interval. No need to
+        // scan the entire group once per interval that was merged.
+        if (std::any_of(node.intervals.begin(), node.intervals.end(),
+                        [](const Interval& i) { return i.lo < i.hi; })) {
             for (auto& term : group) {
                 const Weight clipped = std::min(term.weight, cap);
-                if (interval.lo < clipped && clipped <= interval.hi) {
+                const auto& interval = node.intervals[interval_index(node.intervals, clipped)];
+                if (interval.lo < clipped) {
                     term.weight = interval.lo;
                     changed = true;
                 }
             }
         }
-        group.erase(std::remove_if(group.begin(),
-                                   group.end(),
+        group.erase(std::remove_if(group.begin(), group.end(),
                                    [](const TermRef& term) { return term.weight == 0; }),
                     group.end());
     }
-    groups.erase(std::remove_if(groups.begin(),
-                                groups.end(),
+    groups.erase(std::remove_if(groups.begin(), groups.end(),
                                 [](const std::vector<TermRef>& group) { return group.empty(); }),
                  groups.end());
     return changed;
@@ -336,9 +237,7 @@ struct EncodedNodeInfo {
     std::vector<int> interval_vars;
 };
 
-int parent_interval_var(const Node* node,
-                        std::size_t idx,
-                        Weight cap,
+int parent_interval_var(const Node* node, std::size_t idx, Weight cap,
                         const std::unordered_map<const Node*, EncodedNodeInfo>& info) {
     if (node->is_root) {
         const auto& interval = node->intervals[idx];
@@ -351,10 +250,7 @@ int parent_interval_var(const Node* node,
     return info.at(node).interval_vars[idx];
 }
 
-void encode_internal(Node* node,
-                     Weight cap,
-                     VariableManager& vm,
-                     CnfFormula& cnf,
+void encode_internal(Node* node, Weight cap, VariableManager& vm, CnfFormula& cnf,
                      std::unordered_map<const Node*, EncodedNodeInfo>& info) {
     if (node == nullptr) {
         return;
@@ -362,27 +258,55 @@ void encode_internal(Node* node,
     if (node->leaf) {
         EncodedNodeInfo leaf_info;
         leaf_info.interval_vars.resize(node->intervals.size(), 0);
-        for (std::size_t idx = 0; idx < node->intervals.size(); ++idx) {
-            const Interval interval = node->intervals[idx];
-            if (interval.lo == 0) {
-                continue;
-            }
-            std::vector<int> linked;
+        // Bucket terms in a compact linked index. Reverse insertion
+        // retains the original clause order without per-interval vectors.
+        if (node->intervals.size() == 2 && node->intervals.front().lo == 0) {
+            const auto lo = node->intervals[1].lo;
+            int first = 0, aux = 0;
             for (const auto& term : node->terms) {
-                if (std::min(term.weight, cap) == interval.lo) {
-                    linked.push_back(term.lit);
+                if (std::min(term.weight, cap) != lo)
+                    continue;
+                if (!first)
+                    first = term.lit;
+                else {
+                    if (!aux) {
+                        aux = vm.new_var();
+                        cnf.add_clause({-first, aux});
+                    }
+                    cnf.add_clause({-term.lit, aux});
                 }
             }
-            if (linked.empty()) {
+            if (!first)
                 throw std::logic_error("structuredpb: missing linked term for leaf interval");
+            leaf_info.interval_vars[1] = aux ? aux : first;
+        } else if (node->intervals.size() > 1 || node->intervals.front().lo != 0) {
+            const auto missing = std::numeric_limits<std::size_t>::max();
+            std::vector<std::size_t> heads(node->intervals.size(), missing);
+            std::vector<std::size_t> next(node->terms.size(), missing);
+            for (std::size_t i = node->terms.size(); i-- > 0;) {
+                const Weight clipped = std::min(node->terms[i].weight, cap);
+                const auto idx = interval_index(node->intervals, clipped);
+                const auto lo = node->intervals[idx].lo;
+                if (lo == 0)
+                    continue;
+                if (clipped != lo)
+                    throw std::logic_error("structuredpb: unreduced leaf term");
+                next[i] = heads[idx];
+                heads[idx] = i;
             }
-            if (linked.size() == 1) {
-                leaf_info.interval_vars[idx] = linked.front();
-            } else {
-                const int aux = vm.new_var();
-                leaf_info.interval_vars[idx] = aux;
-                for (int lit : linked) {
-                    cnf.add_clause({-lit, aux});
+            for (std::size_t idx = 0; idx < node->intervals.size(); ++idx) {
+                if (node->intervals[idx].lo == 0)
+                    continue;
+                const auto first = heads[idx];
+                if (first == missing)
+                    throw std::logic_error("structuredpb: missing linked term for leaf interval");
+                if (next[first] == missing) {
+                    leaf_info.interval_vars[idx] = node->terms[first].lit;
+                } else {
+                    const int aux = vm.new_var();
+                    leaf_info.interval_vars[idx] = aux;
+                    for (auto i = first; i != missing; i = next[i])
+                        cnf.add_clause({-node->terms[i].lit, aux});
                 }
             }
         }
@@ -415,16 +339,12 @@ void encode_internal(Node* node,
             if (child_var == 0) {
                 continue;
             }
-            for (std::size_t parent_idx = 0; parent_idx < node->intervals.size(); ++parent_idx) {
-                const Interval parent_interval = node->intervals[parent_idx];
-                if (parent_interval.lo <= child_interval.lo && child_interval.hi <= parent_interval.hi) {
-                    const int parent_var = parent_interval_var(node, parent_idx, cap, info);
-                    if (parent_var != 0) {
-                        cnf.add_clause({-child_var, parent_var});
-                    }
-                    break;
-                }
-            }
+            const auto parent_idx = interval_index(node->intervals, child_interval.lo);
+            if (child_interval.hi > node->intervals[parent_idx].hi)
+                throw std::logic_error("structuredpb: child interval crosses parent boundary");
+            const int parent_var = parent_interval_var(node, parent_idx, cap, info);
+            if (parent_var != 0)
+                cnf.add_clause({-child_var, parent_var});
         }
     };
     add_pass_clause(node->left);
@@ -432,13 +352,20 @@ void encode_internal(Node* node,
 
     const auto& left_vars = info.at(node->left).interval_vars;
     const auto& right_vars = info.at(node->right).interval_vars;
+    std::size_t first_right = node->is_root ? node->right->intervals.size() : 0;
     for (std::size_t li = 0; li < node->left->intervals.size(); ++li) {
         const int lvar = left_vars[li];
         if (lvar == 0) {
             continue;
         }
         const Interval lint = node->left->intervals[li];
-        for (std::size_t ri = 0; ri < node->right->intervals.size(); ++ri) {
+        if (node->is_root) {
+            // Safe pairs emit no root clause. Skip that entire prefix;
+            // the first overflowing interval moves monotonically left.
+            while (first_right && node->right->intervals[first_right - 1].lo >= cap - lint.lo)
+                --first_right;
+        }
+        for (std::size_t ri = first_right; ri < node->right->intervals.size(); ++ri) {
             const int rvar = right_vars[ri];
             if (rvar == 0) {
                 continue;
@@ -446,26 +373,23 @@ void encode_internal(Node* node,
             const Interval rint = node->right->intervals[ri];
             const Weight sum_lo = clip_sum(lint.lo, rint.lo, cap);
             const Weight sum_hi = clip_sum(lint.hi, rint.hi, cap);
-            for (std::size_t parent_idx = 0; parent_idx < node->intervals.size(); ++parent_idx) {
-                const Interval parent_interval = node->intervals[parent_idx];
-                if (parent_interval.lo <= sum_lo && sum_hi <= parent_interval.hi) {
-                    const int parent_var = parent_interval_var(node, parent_idx, cap, info);
-                    if (parent_var != 0) {
-                        cnf.add_clause({-lvar, -rvar, parent_var});
-                    }
-                    break;
-                }
-            }
+            const auto parent_idx = interval_index(node->intervals, sum_lo);
+            if (sum_hi > node->intervals[parent_idx].hi)
+                throw std::logic_error("structuredpb: sum interval crosses parent boundary");
+            const int parent_var = parent_interval_var(node, parent_idx, cap, info);
+            if (parent_var != 0)
+                cnf.add_clause({-lvar, -rvar, parent_var});
         }
     }
 }
 
-}  // namespace
+} // namespace
 
 EncodeResult RggtEncoder::encode(const GroupedLeqConstraint& constraint,
                                  const EncodeOptions& options) const {
     constraint.validate();
-    if (constraint.bound == std::numeric_limits<Weight>::max()) return MddEncoder().encode(constraint, options);
+    if (constraint.bound == std::numeric_limits<Weight>::max())
+        return MddEncoder().encode(constraint, options);
     const int top_id = constraint.effective_top_id(options.top_id);
 
     EncodeResult result(options.clause_memory);
@@ -523,4 +447,4 @@ EncodeResult RggtEncoder::encode(const GroupedLeqConstraint& constraint,
     return result;
 }
 
-}  // namespace structuredpb
+} // namespace structuredpb

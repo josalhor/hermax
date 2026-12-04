@@ -18,7 +18,9 @@ def _lit_value(lit, assignment: dict[int, bool]) -> int:
 
 
 def _eval_pbexpr(expr, assignment: dict[int, bool]) -> int:
-    return int(expr.constant) + sum(int(t.coefficient) * _lit_value(t.literal, assignment) for t in expr.terms)
+    return int(expr.constant) + sum(
+        int(t.coefficient) * _lit_value(t.literal, assignment) for t in expr.terms
+    )
 
 
 def _eval_clause(c: Clause, assignment: dict[int, bool]) -> bool:
@@ -68,13 +70,16 @@ def test_private_normalize_pb_delegates_to_shared_core(monkeypatch):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("op,const,expected", [
-    ("<=", 3, ("<=", -3)),
-    ("<", 3, ("<=", -4)),
-    (">=", 3, (">=", -3)),
-    (">", 3, (">=", -2)),
-    ("==", 3, ("==", -3)),
-])
+@pytest.mark.parametrize(
+    "op,const,expected",
+    [
+        ("<=", 3, ("<=", -3)),
+        ("<", 3, ("<=", -4)),
+        (">=", 3, (">=", -3)),
+        (">", 3, (">=", -2)),
+        ("==", 3, ("==", -3)),
+    ],
+)
 def test_private_bound_from_zero_compare(op, const, expected):
     assert _EncoderDispatch._bound_from_zero_compare(op, const) == expected
 
@@ -84,7 +89,8 @@ def test_private_extract_multi_int_affine_accepts_full_lift_and_rejects_partial_
     x = m.int("x", 2, 6)
     y = m.int("y", 0, 4)
 
-    ok = _EncoderDispatch._extract_multi_int_affine(m, (2 * x) + (3 * y) + 7)
+    expression = (2 * x) + (3 * y) + 7
+    ok = _EncoderDispatch._extract_multi_int_affine(m, expression._realize_int_terms(m))
     assert ok is not None
     coeffs, offset = ok
     by_name = {v.name: c for v, c in coeffs}
@@ -102,13 +108,26 @@ def test_private_extract_multi_int_affine_accepts_full_lift_and_rejects_partial_
     assert _EncoderDispatch._extract_multi_int_affine(m, neg) is None
 
 
-@pytest.mark.parametrize("op,k", [
-    ("<=", -1), ("<=", 1), ("<=", 20),
-    ("<", 0), ("<", 2), ("<", 20),
-    (">=", -5), (">=", 3), (">=", 15),
-    (">", -5), (">", 3), (">", 15),
-    ("==", -2), ("==", 4), ("==", 30),
-])
+@pytest.mark.parametrize(
+    "op,k",
+    [
+        ("<=", -1),
+        ("<=", 1),
+        ("<=", 20),
+        ("<", 0),
+        ("<", 2),
+        ("<", 20),
+        (">=", -5),
+        (">=", 3),
+        (">=", 15),
+        (">", -5),
+        (">", 3),
+        (">", 15),
+        ("==", -2),
+        ("==", 4),
+        ("==", 30),
+    ],
+)
 def test_private_int_cmp_constraint_matches_semantics(op, k):
     m = Model()
     x = m.int("x", 1, 8)
@@ -117,26 +136,26 @@ def test_private_int_cmp_constraint_matches_semantics(op, k):
     for xv in range(x.lb, x.ub + 1):
         mm = Model()
         xx = mm.int("x", 1, 8)
-        mm &= (xx == xv)
+        mm &= xx == xv
         if isinstance(out, bool):
             expected = out
         else:
             # Rebuild comparable literal on mirror model.
             if op == "<=":
-                expected = (xv <= k)
-                lit = (xx <= k)
+                expected = xv <= k
+                lit = xx <= k
             elif op == "<":
-                expected = (xv < k)
-                lit = (xx < k)
+                expected = xv < k
+                lit = xx < k
             elif op == ">=":
-                expected = (xv >= k)
-                lit = (xx >= k)
+                expected = xv >= k
+                lit = xx >= k
             elif op == ">":
-                expected = (xv > k)
-                lit = (xx > k)
+                expected = xv > k
+                lit = xx > k
             else:
-                expected = (xv == k)
-                lit = (xx == k)
+                expected = xv == k
+                lit = xx == k
             mm &= lit
             assert (mm.solve().status != "unsat") == expected
             continue
@@ -149,16 +168,16 @@ def test_private_lit_implies_constant_folding_semantics():
     b = m.bool("b")
     clauses: list[Clause] = []
 
-    _EncoderDispatch._lit_implies(clauses, m, True, b)   # b
+    _EncoderDispatch._lit_implies(clauses, m, True, b)  # b
     _EncoderDispatch._lit_implies(clauses, m, False, b)  # tautology
-    _EncoderDispatch._lit_implies(clauses, m, a, True)   # tautology
+    _EncoderDispatch._lit_implies(clauses, m, a, True)  # tautology
     _EncoderDispatch._lit_implies(clauses, m, a, False)  # ~a
-    _EncoderDispatch._lit_implies(clauses, m, a, b)      # ~a v b
+    _EncoderDispatch._lit_implies(clauses, m, a, b)  # ~a v b
 
     for av, bv in itertools.product([False, True], repeat=2):
         asg = {a.id: av, b.id: bv}
         got = all(_eval_clause(c, asg) for c in clauses)
-        expected = (bv and (not av) and ((not av) or bv))
+        expected = bv and (not av) and ((not av) or bv)
         assert got == expected
 
 

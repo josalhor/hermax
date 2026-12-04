@@ -433,3 +433,5 @@ build.ninja
 
 # Local comparison checkout
 /pindakaas/
+/urmaxsat-comp-py
+/experiments

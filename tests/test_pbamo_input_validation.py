@@ -53,3 +53,56 @@ def test_pbamo_multi_leq_rejects_misaligned_stub_literals():
             stubs=[PBConstraintStub(lits=(1, 3), weights=(2, 2), bound=2, op="<=")],
             top_id=2,
         )
+
+
+@pytest.mark.parametrize("encoder", ["mdd", "gswc", "ggpw", "glpw", "gmto", "rggt"])
+@pytest.mark.parametrize("emit_amo", [False, True])
+@pytest.mark.parametrize("weights,bound", [([0, 3, 5, 0], 4), ([0, 0, 0, 0], 0)])
+def test_zero_weight_terms_preserve_original_amo(encoder, emit_amo, weights, bound):
+    from itertools import product
+    from pysat.solvers import Solver
+
+    groups = [[1, 2], [3, 4]]
+    cnf = PBAMOEnc.leq(
+        lits=[1, 2, 3, 4],
+        weights=weights,
+        groups=groups,
+        bound=bound,
+        encoding=encoder,
+        emit_amo=emit_amo,
+        top_id=10,
+    )
+    assert cnf.nv >= 10
+    clauses = list(cnf.clauses)
+    if not emit_amo:
+        clauses += [[-1, -2], [-3, -4]]
+    with Solver(bootstrap_with=clauses) as solver:
+        for values in product([False, True], repeat=4):
+            expected = sum(w for w, v in zip(weights, values) if v) <= bound
+            expected &= not (values[0] and values[1] or values[2] and values[3])
+            assert (
+                solver.solve(assumptions=[i if v else -i for i, v in enumerate(values, 1)])
+                == expected
+            )
+
+
+@pytest.mark.parametrize("weights,bound", [([0, 3, 5, 0], 3), ([0, 0, 0, 0], 0), ([0, 0, 0, 0], 1)])
+@pytest.mark.parametrize("emit_amo", [False, True])
+def test_zero_weight_equality_preserves_original_amo(weights, bound, emit_amo):
+    from itertools import product
+    from pysat.solvers import Solver
+
+    cnf = PBAMOEnc.equals(
+        lits=[1, 2, 3, 4], weights=weights, groups=[[1, 2], [3, 4]], bound=bound, emit_amo=emit_amo
+    )
+    clauses = list(cnf.clauses)
+    if not emit_amo:
+        clauses += [[-1, -2], [-3, -4]]
+    with Solver(bootstrap_with=clauses) as solver:
+        for values in product([False, True], repeat=4):
+            expected = sum(w for w, v in zip(weights, values) if v) == bound
+            expected &= not (values[0] and values[1] or values[2] and values[3])
+            assert (
+                solver.solve(assumptions=[i if v else -i for i, v in enumerate(values, 1)])
+                == expected
+            )

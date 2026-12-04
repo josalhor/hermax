@@ -300,7 +300,9 @@ def evaluate_expectations(
                 failures.append(f"solver '{solver}' max.{key} must be an integer")
                 continue
             if counts[key] > limit:
-                failures.append(f"solver '{solver}' max.{key}={limit} violated (actual={counts[key]})")
+                failures.append(
+                    f"solver '{solver}' max.{key}={limit} violated (actual={counts[key]})"
+                )
         for key, limit in min_rules.items():
             if key not in counts:
                 failures.append(f"solver '{solver}' has unknown status key in min: {key}")
@@ -309,15 +311,19 @@ def evaluate_expectations(
                 failures.append(f"solver '{solver}' min.{key} must be an integer")
                 continue
             if counts[key] < limit:
-                failures.append(f"solver '{solver}' min.{key}={limit} violated (actual={counts[key]})")
+                failures.append(
+                    f"solver '{solver}' min.{key}={limit} violated (actual={counts[key]})"
+                )
 
     return len(failures) == 0, failures
 
 
 def collect_case_tests(case: SolverCase, extra_pytest_args: list[str]) -> list[str]:
-    import_mode = ["--import-mode=importlib"] if os.environ.get(
-        "HERMAX_TEST_INSTALLED", ""
-    ).strip().lower() in {"1", "true", "yes", "on"} else []
+    import_mode = (
+        ["--import-mode=importlib"]
+        if os.environ.get("HERMAX_TEST_INSTALLED", "").strip().lower() in {"1", "true", "yes", "on"}
+        else []
+    )
     cmd = [
         sys.executable,
         "-m",
@@ -419,7 +425,12 @@ def run_case(
             "--tb=long",
             "-s",
         ]
-        if os.environ.get("HERMAX_TEST_INSTALLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        if os.environ.get("HERMAX_TEST_INSTALLED", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
             detail_flags.append("--import-mode=importlib")
         detail_cmd = [
             sys.executable,
@@ -431,7 +442,9 @@ def run_case(
             *case.selectors,
             *extra_pytest_args,
         ]
-        detail = _run_diag(detail_cmd, cwd=TESTS_DIR, env=_pytest_env(), timeout_s=max(timeout_s, 120))
+        detail = _run_diag(
+            detail_cmd, cwd=TESTS_DIR, env=_pytest_env(), timeout_s=max(timeout_s, 120)
+        )
         detail_path = log_dir / f"{safe}.failure_detail.log"
         detail_path.write_text(detail, encoding="utf-8")
         out += f"\nDetailed reproduction log: {detail_path}\n"
@@ -473,20 +486,12 @@ def _collect_crash_diagnostics(case: SolverCase, log_dir: Path, safe: str) -> No
                 sys.executable,
                 "-X",
                 "faulthandler",
-                "-c",
-                (
-                    "import sys,platform; "
-                    "print('python=', sys.version); "
-                    "print('executable=', sys.executable); "
-                    "print('platform=', platform.platform()); "
-                    "print('machine=', platform.machine())"
-                ),
+                str(TESTS_DIR / "runtime_diagnostics.py"),
             ],
             cwd=TESTS_DIR,
             env=env,
         )
     )
-
 
     diag.append(
         _run_diag(

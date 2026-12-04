@@ -69,3 +69,23 @@ def test_sum_expr_collapses_repeated_literals_and_preserves_lazy_terms() -> None
     assert expr.terms[0].literal is a
     assert expr.terms[0].coefficient == 2
     assert expr.int_terms == [(1, scaled)]
+
+
+@pytest.mark.parametrize("prefix", [0.5, -0.5, 1.5, 2.0])
+@pytest.mark.parametrize("use_start", [False, True])
+def test_sum_expr_rejects_noninteger_numeric_prefix(prefix, use_start):
+    m = Model()
+    x = m.bool("x")
+    with pytest.raises(TypeError):
+        sum_expr([x], start=prefix) if use_start else sum_expr([prefix, x])
+
+
+def test_sum_expr_still_supports_numeric_only_float_sums():
+    assert sum_expr([0.25, 0.5], start=1.5) == 2.25
+
+
+def test_sum_expr_keeps_integer_prefix_and_sign():
+    m = Model()
+    x = m.bool("x")
+    m &= sum_expr([-2, 1, x], start=3) <= 1
+    assert m.solve().status == "unsat"

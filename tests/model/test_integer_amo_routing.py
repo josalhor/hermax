@@ -1,3 +1,4 @@
+from tests.isolated_runner import run_isolated
 import itertools
 import operator
 
@@ -32,9 +33,7 @@ def no_threshold_attempt(*args, **kwargs):
 @pytest.mark.parametrize("group", ["amo", "eo"])
 @pytest.mark.parametrize("negated", [False, True])
 @pytest.mark.parametrize("op", OPS)
-def test_amo_weighted_integer_route_is_direct_and_exact(
-    group, negated, op, monkeypatch
-):
+def test_amo_weighted_integer_route_is_direct_and_exact(group, negated, op, monkeypatch):
     m = Model()
     xs = [m.int("x", -1, 1), m.int("y", 0, 2), m.int("z", 1, 3)]
     bs = m.bool_vector("b", 2)
@@ -44,9 +43,7 @@ def test_amo_weighted_integer_route_is_direct_and_exact(
     m.to_cnf()
     assert m._known_eo_groups if group == "eo" else m._known_amo_groups
     monkeypatch.setattr(weighted, "encode_thresholds", no_threshold_attempt)
-    expression = (
-        4 * xs[0] - 6 * xs[1] + 10 * xs[2] + 2 * literals[0] + 4 * literals[1] + 3
-    )
+    expression = 4 * xs[0] - 6 * xs[1] + 10 * xs[2] + 2 * literals[0] + 4 * literals[1] + 3
     m &= OPS[op](expression, 11).only_if(g).iff(r)
     cnf = m.to_cnf()
     assert all(x._binary_view is not None for x in xs)
@@ -74,7 +71,9 @@ def test_amo_weighted_integer_route_is_direct_and_exact(
 @pytest.mark.parametrize("strategy", ["whole", "binary"])
 def test_uniform_integer_amo_sums_keep_the_existing_selector(strategy, monkeypatch):
     # Force this test's selected native backend rather than an outer alternative.
-    monkeypatch.setattr("hermax.model._integer_sum.choose_sum_encoding", lambda *args: ("current", None))
+    monkeypatch.setattr(
+        "hermax.model._integer_sum.choose_sum_encoding", lambda *args: ("current", None)
+    )
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     bs = m.bool_vector("b", 2)
@@ -126,13 +125,10 @@ def test_pure_boolean_weighted_amo_keeps_pbamo_routing(monkeypatch):
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product([False, True], repeat=4):
             expected = (
-                sum(values[:2]) <= 1
-                and sum(c * v for c, v in zip([2, 3, 5, 7], values)) <= 8
+                sum(values[:2]) <= 1 and sum(c * v for c, v in zip([2, 3, 5, 7], values)) <= 8
             )
             assert (
-                solver.solve(
-                    assumptions=[b.id if v else -b.id for b, v in zip(bs, values)]
-                )
+                solver.solve(assumptions=[b.id if v else -b.id for b, v in zip(bs, values)])
                 == expected
             )
 
@@ -157,35 +153,37 @@ def test_amo_binary_route_reuses_views_and_works_after_incremental_binding(monke
 
 
 def test_reported_amo_case_builds_without_a_speculative_attempt():
-    import subprocess
+    run_isolated(_probe_reported_amo_case_builds_without_a_speculative_attempt, timeout=5)
+
+
+def _probe_reported_amo_case_builds_without_a_speculative_attempt():
     import sys
 
-    code = """
-import sys
-# RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
-if sys.platform.startswith("linux"):
-    import resource
-    _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
-    resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
-from hermax.model import Model
-from hermax.encoder._integer_sum import weighted
-m=Model();xs=[m.int(f'x{i}',0,512) for i in range(6)];bs=m.bool_vector('b',2)
-m &= bs.at_most_one()
-m.to_cnf()
-def fail(*args,**kwargs):
-    raise AssertionError('must not attempt the threshold encoding')
-weighted.encode_thresholds=fail
-m &= sum(c*x for c,x in zip([5,11,17,23,31,49],xs))+sum(bs)<=34816
-cnf=m.to_cnf()
-assert all(x._binary_view is not None for x in xs)
-assert len(cnf.clauses)<35000
-assert frozenset([-bs[0].id,-bs[1].id]) in [frozenset(c) for c in cnf.clauses]
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=5
-    )
-    assert result.returncode == 0, result.stderr
+    # RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
+    if sys.platform.startswith("linux"):
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+    from hermax.model import Model
+    from hermax.encoder._integer_sum import weighted
+
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 512) for i in range(6)]
+    bs = m.bool_vector("b", 2)
+    m &= bs.at_most_one()
+    m.to_cnf()
+
+    def fail(*args, **kwargs):
+        raise AssertionError("must not attempt the threshold encoding")
+
+    weighted.encode_thresholds = fail
+    m &= sum(c * x for c, x in zip([5, 11, 17, 23, 31, 49], xs)) + sum(bs) <= 34816
+    cnf = m.to_cnf()
+    assert all(x._binary_view is not None for x in xs)
+    assert len(cnf.clauses) < 35000
+    assert frozenset([-bs[0].id, -bs[1].id]) in [frozenset(c) for c in cnf.clauses]
 
 
 def test_amo_binary_ids_clear_incremental_backend_reserved_range(monkeypatch):

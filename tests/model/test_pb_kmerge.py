@@ -43,8 +43,6 @@ def test_multi_leq_with_no_constraints_is_a_noop():
         assert solver.solve()
 
 
-
-
 def test_multi_leq_drains_all_carries(monkeypatch):
     """A carry chain must continue past the old fixed ten-column allowance."""
 
@@ -67,10 +65,10 @@ def test_multi_leq_drains_all_carries(monkeypatch):
     stub = PBConstraintStub(
         lits=tuple(lits),
         weights=(2048,) * term_count,
-        bound=term_count * 2048,
+        bound=term_count * 2048 - 1,
         op="<=",
     )
-    monkeypatch.setattr(card_module, "ITotalizer", FakeTotalizer)
+    monkeypatch.setattr(PBAMOEnc, "_totalizer", FakeTotalizer)
     monkeypatch.setattr(pb_enc_module.PBEnc, "leq", staticmethod(capture_leq))
 
     PBAMOEnc.multi_leq(lits, [stub], top_id=term_count)
@@ -138,10 +136,7 @@ def test_multi_leq_mixed_equality_and_upper_bound_is_exact():
 
     with Solver(name="g3", bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product((False, True), repeat=3):
-            expected = (
-                sum(values) == 2
-                and (2 * values[0] + values[1] + values[2]) <= 3
-            )
+            expected = sum(values) == 2 and (2 * values[0] + values[1] + values[2]) <= 3
             assumptions = [lit if value else -lit for lit, value in zip(lits, values)]
             assert solver.solve(assumptions=assumptions) is expected
 
@@ -175,7 +170,7 @@ def test_multi_leq_reported_exact_bound_case_rejects_only_the_real_violation():
 
     with Solver(name="g3", bootstrap_with=cnf.clauses) as solver:
         assert solver.solve(assumptions=[1, -2])  # value 2048
-        assert solver.solve(assumptions=[1, 2])   # value 4096, at the bound
+        assert solver.solve(assumptions=[1, 2])  # value 4096, at the bound
         assert solver.solve(assumptions=[-1, -2])  # value 0
 
 
@@ -199,12 +194,13 @@ def _kmerge_model() -> Model:
     m.set_merge_pb_optimization(False)
     return m
 
+
 def test_kmerge_clause_reduction():
     # Test correlation: 3 constraints with a heavy shared basis
     # C1: 100x1 + 10x2 + 20x3 <= 300
     # C2: 100x1 + 12x2 + 18x3 <= 300
     # Basis: 100x1 + 10x2 + 18x3
-    
+
     def verify_model(res, core, stubs):
         # res[lit] returns the value of the literal in the model
         for stub in stubs:
@@ -217,17 +213,17 @@ def test_kmerge_clause_reduction():
     def get_model_and_stats(shared):
         m = _kmerge_model()
         x = [m.bool(f"x{i}") for i in range(20)]
-        
+
         # Correlated weights
         w1 = [100 + (i % 5) for i in range(20)]
         w2 = [100 + (i % 7) for i in range(20)]
-        
+
         core = x
         stubs = [
             PBConstraintStub(lits=tuple(range(20)), weights=tuple(w1), bound=1000, op="<="),
-            PBConstraintStub(lits=tuple(range(20)), weights=tuple(w2), bound=1000, op="<=")
+            PBConstraintStub(lits=tuple(range(20)), weights=tuple(w2), bound=1000, op="<="),
         ]
-        
+
         if shared:
             m &= sum(w1[i] * x[i] for i in range(20)) <= 1000
             m &= sum(w2[i] * x[i] for i in range(20)) <= 1000
@@ -238,7 +234,7 @@ def test_kmerge_clause_reduction():
             m._commit_pb()
             m &= sum(w2[i] * x[i] for i in range(20)) <= 1000
             m._commit_pb()
-            
+
         res = m.solve()
         assert res.ok
         verify_model(res, core, stubs)
@@ -246,13 +242,14 @@ def test_kmerge_clause_reduction():
 
     size_ind = get_model_and_stats(False)
     size_shr = get_model_and_stats(True)
-    
+
     print(f"Independent: clauses={size_ind}")
     print(f"Shared:      clauses={size_shr}")
-    
+
     # With merge optimization disabled in model tests, the shared commit path
     # must still preserve semantics even if it is not smaller.
     assert size_shr >= size_ind
+
 
 def test_kmerge_unsat():
     # Verify that K-MERGE correctly handles UNSAT instances
@@ -261,7 +258,7 @@ def test_kmerge_unsat():
     x = [m.bool(f"x{i}") for i in range(5)]
     w1 = [10, 10, 10, 10, 10]
     w2 = [11, 11, 11, 11, 11]
-    
+
     # sum(w1) <= 20 and sum(w2) >= 30 is easy to check
     # But K-MERGE only does leq/eq. Let's do:
     # sum(w1) >= 45 (needs 5) and sum(w2) <= 40 (needs max 3)
@@ -269,10 +266,11 @@ def test_kmerge_unsat():
     # Easier: x[0] + x[1] == 2 and x[0] + x[1] == 1
     m &= x[0] + x[1] == 2
     m &= x[0] + x[1] == 1
-    
+
     m._commit_pb()
     res = m.solve()
     assert not res.ok
+
 
 def test_kmerge_assumptions():
     # Verify that K-MERGE works correctly when solving under assumptions
@@ -281,15 +279,16 @@ def test_kmerge_assumptions():
     x = [m.bool(f"x{i}") for i in range(10)]
     w1 = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
     w2 = [11, 11, 11, 11, 11, 11, 11, 11, 11, 11]
-    
+
     m &= sum(w1[i] * x[i] for i in range(10)) <= 50
     m &= sum(w2[i] * x[i] for i in range(10)) <= 50
     m._commit_pb()
-    
+
     # Assuming the first 5 are true already violates the tighter 11-weight
     # constraint: 5 * 11 = 55 > 50.
     res = m.solve(assumptions=[x[i] for i in range(5)])
     assert not res.ok
+
 
 def test_kmerge_partitioning():
     # C1, C2 are similar. C3 is an outlier.
@@ -297,14 +296,14 @@ def test_kmerge_partitioning():
     m = Model()
     m.set_merge_pb_optimization(False)
     x = [m.bool(f"x{i}") for i in range(50)]
-    
+
     # Group A
     m &= sum(100 * x[i] for i in range(10)) <= 500
     m &= sum(101 * x[i] for i in range(10)) <= 500
-    
+
     # Outlier
     m &= sum(1 * x[i] for i in range(10)) <= 5
-    
+
     m._commit_pb()
     # Check that it solved/encoded without error with the optimization disabled.
     assert len(m._hard) > 0
@@ -317,11 +316,11 @@ def test_kmerge_partitioning_helper_groups_similar_constraints():
         tuple(1 for _ in range(10)),
     ]
     stubs = [
-        PBConstraintStub(lits=tuple(range(10)), weights=w, bound=500, op="<=")
-        for w in weights
+        PBConstraintStub(lits=tuple(range(10)), weights=w, bound=500, op="<=") for w in weights
     ]
     parts = partition_constraints(stubs)
     assert any(set(part) == {0, 1} for part in parts)
+
 
 if __name__ == "__main__":
     test_kmerge_clause_reduction()

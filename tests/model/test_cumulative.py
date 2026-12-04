@@ -3,26 +3,28 @@ import random
 import itertools
 from hermax.model import Model
 
+
 def _solve_ok(m: Model):
     r = m.solve()
     assert r.ok, f"expected satisfiable/optimal model, got status={r.status}"
     return r
+
 
 @pytest.mark.parametrize("backend", ["auto", "time", "task"])
 def test_cumulative_rejects_overload_and_allows_feasible_schedule(backend):
     m_unsat = Model()
     s1u = m_unsat.int("s1", 0, 5)
     s2u = m_unsat.int("s2", 0, 5)
-    m_unsat &= (s1u == 0)
-    m_unsat &= (s2u == 0)
+    m_unsat &= s1u == 0
+    m_unsat &= s2u == 0
     m_unsat &= m_unsat.cumulative([s1u, s2u], [2, 2], [2, 2], 3, backend=backend)
     assert m_unsat.solve().status == "unsat"
 
     m_sat = Model()
     s1 = m_sat.int("s1", 0, 5)
     s2 = m_sat.int("s2", 0, 5)
-    m_sat &= (s1 == 0)
-    m_sat &= (s2 == 2)
+    m_sat &= s1 == 0
+    m_sat &= s2 == 2
     m_sat &= m_sat.cumulative([s1, s2], [2, 2], [2, 2], 3, backend=backend)
     r = _solve_ok(m_sat)
     assert r[s1] == 0
@@ -54,7 +56,7 @@ def test_cumulative_random_fixed_schedules_match_direct_capacity_check():
             m = Model()
             vars_ = [m.int(f"s_{backend}_{case}_{i}", 0, 6) for i in range(3)]
             for v, start in zip(vars_, starts):
-                m &= (v == start)
+                m &= v == start
             m &= m.cumulative(vars_, durations, demands, capacity, backend=backend)
             status = m.solve().status
             assert status == ("unsat" if overload else "sat")
@@ -81,38 +83,46 @@ def test_cumulative_task_backend_exhaustive_small_overlap_cases_match_direct_che
         m = Model()
         vars_ = [m.int(f"s_task_exh_{i}", 0, 2) for i in range(3)]
         for v, start in zip(vars_, starts):
-            m &= (v == start)
+            m &= v == start
         m &= m.cumulative(vars_, durations, demands, capacity, backend="task")
         status = m.solve().status
         assert status == ("unsat" if overload else "sat")
 
 
-def test_cumulative_auto_matches_time_when_domain_work_exceeds_horizon():
-    def stats(backend: str):
-        m = Model()
-        starts = [m.int(f"s_{backend}_{i}", 0, 49) for i in range(3)]
-        m &= m.cumulative(starts, [2, 2, 2], [1, 1, 1], 2, backend=backend)
-        return m._top_id(), len(m._hard)
-
-    auto_stats = stats("auto")
-    time_stats = stats("time")
-    task_stats = stats("task")
-    assert auto_stats == time_stats
-    assert auto_stats != task_stats
+def test_cumulative_auto_prefers_time_for_dense_start_windows():
+    m = Model()
+    starts = m.int_vector("s", 3, 0, 49)
+    constraint = m.cumulative(starts, [2] * 3, [1] * 3, 2)
+    assert constraint._encoding.backend == "time"
 
 
-def test_cumulative_auto_matches_task_when_domain_work_is_smaller_than_horizon():
-    def stats(backend: str):
-        m = Model()
-        starts = [
-            m.int(f"s_{backend}_0", 0, 0),
-            m.int(f"s_{backend}_1", 100, 100),
-        ]
-        m &= m.cumulative(starts, [2, 2], [1, 1], 2, backend=backend)
-        return m._top_id(), len(m._hard)
+def test_cumulative_auto_prefers_task_for_sparse_start_windows():
+    m = Model()
+    starts = [m.int("first", 0, 1), m.int("second", 100, 101)]
+    constraint = m.cumulative(starts, [101, 2], [1, 1], 1)
+    assert constraint._encoding.backend == "task"
 
-    auto_stats = stats("auto")
-    time_stats = stats("time")
-    task_stats = stats("task")
-    assert auto_stats == task_stats
-    assert auto_stats != time_stats
+
+@pytest.mark.parametrize("backend", ["auto", "time", "task"])
+def test_disjoint_activity_envelopes_make_cumulative_tautological(backend):
+    m = Model()
+    starts = [m.int("early", 0, 2), m.int("late", 4, 7)]
+    constraint = m.cumulative(starts, [2, 3], [2, 2], 2, backend=backend)
+    before = m.to_cnf()
+    m &= constraint
+    after = m.to_cnf()
+    assert (after.nv, after.clauses) == (before.nv, before.clauses)
+
+    flag = m.bool("flag")
+    m &= constraint.iff(flag)
+    assert m.solve(assumptions=[flag]).status == "sat"
+    assert m.solve(assumptions=[~flag]).status == "unsat"
+
+
+def test_fixed_cumulative_time_horizon_ends_at_last_possible_start():
+    m = Model()
+    x = m.int("x", 0, 10)
+    constraint = m.cumulative([x], [1_000_000], [2], 1, backend="time")
+    assert list(constraint._encoding._events()) == list(range(11))
+    m &= constraint
+    assert m.solve().status == "unsat"

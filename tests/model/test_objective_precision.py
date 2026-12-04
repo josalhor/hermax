@@ -82,7 +82,7 @@ def test_precision_change_rerounds_from_original_weights():
     m.set_objective_precision(decimals=2)
     a = m.bool("a")
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
-        m.obj.add_soft(a, 1.25)   # 125
+        m.obj.add_soft(a, 1.25)  # 125
     assert m._soft[0][0] == 125
     m.set_objective_precision(decimals=1)  # re-round 1.25 -> 1.2
     assert m._soft[0][0] == 12
@@ -123,7 +123,7 @@ def test_float_term_builds_but_pb_compare_fails_on_compile():
     m = Model()
     b = m.bool("b")
     x = m.int("x", 0, 5)
-    pb = (3.5 * b + x <= 2)
+    pb = 3.5 * b + x <= 2
     # Construction should succeed; compile should fail.
     with pytest.raises(ValueError, match="integer coefficients"):
         m &= pb
@@ -132,13 +132,13 @@ def test_float_term_builds_but_pb_compare_fails_on_compile():
 def test_float_objective_expr_accepts_native_weights_and_precision():
     m = Model()
     b = m.bool("b")
-    m.obj = (3.5 * b)
+    m.obj = 3.5 * b
     assert m.to_wcnf().wght == [3.5]
 
     m2 = Model()
     m2.set_objective_precision(decimals=2)
     b2 = m2.bool("b")
-    m2.obj = (3.5 * b2)
+    m2.obj = 3.5 * b2
     r = _solve_ok(m2)
     assert r[b2] is False
     assert r.cost == pytest.approx(0.0, abs=1e-9)
@@ -154,7 +154,6 @@ def test_objective_expression_precision_scaling_soundness():
     assert res.ok
     assert res[x] is True
     assert res.cost == pytest.approx(1.25, abs=1e-9)
-
 
 
 @pytest.mark.parametrize("incremental", [False, True])
@@ -210,3 +209,74 @@ def test_native_float_weights_choose_and_update_the_optimum(backend, incremental
     check(False, 0)
     m.obj.update(ty, weight=0.375)
     check(False, 0.375)
+
+
+def test_fractional_negated_threshold_objective():
+    m = Model()
+    m.set_objective_precision(decimals=2)
+    x = m.int("x", 0, 33)
+    m &= x == 17
+    m.obj += sum(0.5 * (x < k) for k in range(1, 34))
+    assert m.solve().cost == 8
+
+
+def test_threshold_compression_uses_quantized_weights():
+    m = Model()
+    m.set_objective_precision(decimals=2)
+    x = m.int("x", 0, 33)
+    alternative = m.bool("alternative")
+    m &= (x == 0).only_if(alternative)
+    m &= (x == 6).only_if(~alternative)
+    m.obj += sum(0.014 * (x >= k) for k in range(1, 34)) + 0.07 * alternative
+    result = m.solve()
+    assert result.status == "optimum"
+    assert result[x] == 6
+    assert result.cost == 0.06
+
+
+def test_negative_objective_offset_matches_quantized_terms():
+    m = Model()
+    m.set_objective_precision(decimals=2)
+    a, b = m.bool("a"), m.bool("b")
+    m &= ~a
+    m &= ~b
+    m.obj += -0.014 * a - 0.014 * b
+    assert m.solve().cost == 0
+
+
+def test_decimal_precision_preserves_large_integer_weights():
+    m = Model()
+    m.set_objective_precision(decimals=0)
+    a = m.bool("a")
+    m.obj += (2**53 + 1) * a + 2**53 * ~a
+    assert sorted(m.to_wcnf().wght) == [2**53, 2**53 + 1]
+    m &= a
+    assert m.solve().cost == 2**53 + 1
+
+
+def test_reweighting_threshold_objective_uses_original_terms():
+    m = Model()
+    m.set_objective_precision(decimals=2)
+    x = m.int("x", 0, 33)
+    m &= x == 6
+    handle = m.obj.add(sum(x >= k for k in range(1, 34)))
+    assert m.solve().cost == 6
+    m.obj.update(handle, weight=0.014)
+    assert m.solve().cost == 0.06
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_weighted_integer_objective_rounds_before_encoding(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    m.set_objective_precision(decimals=2)
+    x = m.int("x", 0, 33)
+    alternative = m.bool("alternative")
+    m &= (x == 0).only_if(alternative)
+    m &= (x == 6).only_if(~alternative)
+    m.obj.add(2 * x, weight=0.007)
+    m.obj += 0.07 * alternative
+    result = m.solve()
+    assert result.status == "optimum"
+    assert result[x] == 6
+    assert result.cost == 0.06

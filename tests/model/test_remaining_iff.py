@@ -31,7 +31,9 @@ def test_binary_global_iff_checks_relation_not_comparison_auxiliaries(kind, seco
     assert model.solve(assumptions=[~expected]).status == "unsat"
 
 
-@pytest.mark.parametrize("kind", ["and", "gated", "distance", "increasing", "lex", "vector_ne", "element"])
+@pytest.mark.parametrize(
+    "kind", ["and", "gated", "distance", "increasing", "lex", "vector_ne", "element"]
+)
 def test_integer_and_composite_iff(kind):
     for xv, yv, zv, bv in itertools.product(range(2), range(2), range(2), (False, True)):
         m = Model()
@@ -48,29 +50,37 @@ def test_integer_and_composite_iff(kind):
         elif kind == "increasing":
             values = m.int_vector("v", 2, 0, 1)
             formula = values.increasing()
-            m &= values[0] == xv; m &= values[1] == yv
+            m &= values[0] == xv
+            m &= values[1] == yv
             expected = xv <= yv
         elif kind == "lex":
             left = m.int_vector("l", 2, 0, 1)
             right = m.int_vector("r", 2, 0, 1)
             formula = left.lexicographic_less_than(right)
-            m &= left[0] == xv; m &= left[1] == yv
-            m &= right[0] == yv; m &= right[1] == zv
+            m &= left[0] == xv
+            m &= left[1] == yv
+            m &= right[0] == yv
+            m &= right[1] == zv
             expected = (xv, yv) < (yv, zv)
         elif kind == "vector_ne":
             left = m.int_vector("l", 2, 0, 1)
             right = m.int_vector("r", 2, 0, 1)
             formula = left != right
-            m &= left[0] == xv; m &= left[1] == yv
-            m &= right[0] == yv; m &= right[1] == zv
+            m &= left[0] == xv
+            m &= left[1] == yv
+            m &= right[0] == yv
+            m &= right[1] == zv
             expected = (xv, yv) != (yv, zv)
         else:
             values = m.int_vector("v", 2, 0, 1)
             formula = values[z] == x
-            m &= values[0] == xv; m &= values[1] == yv
+            m &= values[0] == xv
+            m &= values[1] == yv
             expected = (xv, yv)[zv] == xv
         m &= formula.iff(b)
-        m &= x == xv; m &= y == yv; m &= z == zv
+        m &= x == xv
+        m &= y == yv
+        m &= z == zv
         m &= b if bv else ~b
         assert m.solve().ok is (bv == expected)
 
@@ -82,10 +92,15 @@ def test_set_iff(kind):
         a, c, flag = m.int_set("a", values=[0, 1]), m.int_set("c", values=[0, 1]), m.bool("b")
         avalue = {i for i in range(2) if av & (1 << i)}
         cvalue = {i for i in range(2) if cv & (1 << i)}
-        formula = {"eq": lambda: a == c, "ne": lambda: a != c, "subset": lambda: a.subset_of(c)}[kind]()
-        expected = {"eq": avalue == cvalue, "ne": avalue != cvalue, "subset": avalue <= cvalue}[kind]
+        formula = {"eq": lambda: a == c, "ne": lambda: a != c, "subset": lambda: a.subset_of(c)}[
+            kind
+        ]()
+        expected = {"eq": avalue == cvalue, "ne": avalue != cvalue, "subset": avalue <= cvalue}[
+            kind
+        ]
         m &= formula.iff(flag)
-        m &= a == avalue; m &= c == cvalue
+        m &= a == avalue
+        m &= c == cvalue
         m &= flag if bv else ~flag
         assert m.solve().ok is (bv == expected)
 
@@ -112,11 +127,14 @@ def test_composed_global_preserves_semantics(mode):
         xs = m.int_vector("xs", 2, 0, 1)
         g, b = m.bool("g"), m.bool("b")
         global_constraint = m.table(xs, allowed=[(0, 1), (1, 0)])
-        formula = {"gated": lambda: global_constraint.only_if(g),
-                   "left_and": lambda: global_constraint & g,
-                   "right_and": lambda: g & global_constraint}[mode]()
+        formula = {
+            "gated": lambda: global_constraint.only_if(g),
+            "left_and": lambda: global_constraint & g,
+            "right_and": lambda: g & global_constraint,
+        }[mode]()
         m &= formula.iff(b)
-        m &= xs[0] == xv; m &= xs[1] == yv
+        m &= xs[0] == xv
+        m &= xs[1] == yv
         m &= g if gate else ~g
         m &= b if flag else ~b
         expected = (not gate or xv != yv) if mode == "gated" else (gate and xv != yv)
@@ -134,7 +152,8 @@ def test_no_overlap_iff(gated):
         if gated:
             constraint = constraint.only_if(gate)
         m &= constraint.iff(flag)
-        m &= a.start == av; m &= c.start == cv
+        m &= a.start == av
+        m &= c.start == cv
         m &= gate if gv else ~gate
         m &= flag if bv else ~flag
         expected = av != cv
@@ -154,7 +173,8 @@ def test_composed_set_disequality_iff(mode):
         relation = a != c
         constraint = relation & gate if mode == "left_and" else gate & relation
         m &= constraint.iff(flag)
-        m &= a == avalue; m &= c == cvalue
+        m &= a == avalue
+        m &= c == cvalue
         m &= gate if gv else ~gate
         m &= flag if bv else ~flag
         assert m.solve().ok is (bv == (gv and avalue != cvalue))
@@ -169,12 +189,15 @@ def test_set_table_iff():
         cvalue = {i for i in range(2) if cv & (1 << i)}
         rows = [(set(), {0}), ({1}, {0, 1})]
         m &= sets.is_in(rows).iff(flag)
-        m &= sets[0] == avalue; m &= sets[1] == cvalue
+        m &= sets[0] == avalue
+        m &= sets[1] == cvalue
         m &= flag if bv else ~flag
         assert m.solve().ok is (bv == ((avalue, cvalue) in rows))
 
 
-@pytest.mark.parametrize("method, expected", [("at_most_one", True), ("exactly_one", False), ("at_least_one", False)])
+@pytest.mark.parametrize(
+    "method, expected", [("at_most_one", True), ("exactly_one", False), ("at_least_one", False)]
+)
 def test_empty_boolean_cardinality_iff(method, expected):
     for value in (False, True):
         m = Model()
@@ -235,7 +258,8 @@ def test_nested_global_reification():
         values = m.int_vector("v", 2, 0, 1)
         b, d = m.bool("b"), m.bool("d")
         m &= values.all_different().iff(b).iff(d)
-        m &= values[0] == av; m &= values[1] == cv
+        m &= values[0] == av
+        m &= values[1] == cv
         m &= b if bv else ~b
         m &= d if dv else ~d
         assert m.solve().ok is (dv == (bv == (av != cv)))
@@ -246,11 +270,13 @@ def test_clause_group_iff(kind):
     for av, cv, bv in itertools.product((False, True), repeat=3):
         m = Model()
         a, c, flag = m.bool("a"), m.bool("c"), m.bool("flag")
-        clauses = {"empty": [], "false": [Clause(m, [])],
-                   "units": [Clause(m, [a]), Clause(m, [~c])],
-                   "clauses": [a | c, ~a | c]}[kind]
-        expected = {"empty": True, "false": False,
-                    "units": av and not cv, "clauses": cv}[kind]
+        clauses = {
+            "empty": [],
+            "false": [Clause(m, [])],
+            "units": [Clause(m, [a]), Clause(m, [~c])],
+            "clauses": [a | c, ~a | c],
+        }[kind]
+        expected = {"empty": True, "false": False, "units": av and not cv, "clauses": cv}[kind]
         group = ClauseGroup(m, clauses)
         top = m._next_id
         reified = group.iff(flag)
@@ -258,19 +284,23 @@ def test_clause_group_iff(kind):
         m &= reified
         if kind != "clauses":
             assert m._next_id == top
-        m &= a if av else ~a; m &= c if cv else ~c
+        m &= a if av else ~a
+        m &= c if cv else ~c
         m &= flag if bv else ~flag
         assert m.solve().ok is (bv == expected)
 
 
-@pytest.mark.parametrize("op", [operator.le, operator.lt, operator.ge, operator.gt, operator.eq, operator.ne])
+@pytest.mark.parametrize(
+    "op", [operator.le, operator.lt, operator.ge, operator.gt, operator.eq, operator.ne]
+)
 def test_indexed_constant_array_comparison_iff(op):
     for index, rhs, flag in itertools.product(range(2), range(3), (False, True)):
         m = Model()
         i, x, b = m.int("i", 0, 1), m.int("x", 0, 2), m.bool("b")
         formula = op([2, 0] @ i, x)
         m &= formula.iff(b)
-        m &= i == index; m &= x == rhs
+        m &= i == index
+        m &= x == rhs
         m &= b if flag else ~b
         assert m.solve().ok is (flag == op([2, 0][index], rhs))
 
@@ -285,3 +315,37 @@ def test_nullable_enum_membership_iff():
             m &= (enum == choice) if choice == value else (enum != choice)
         m &= b if flag else ~b
         assert m.solve().ok is (flag == (value in (None, "r")))
+
+
+@pytest.mark.parametrize("reify", [False, True])
+def test_long_conjunction_of_integer_relations_solves(reify):
+    model = Model()
+    xs = model.int_vector("xs", 650, 0, 1)
+    y = model.int("y", 0, 1)
+    constraint = xs[0] <= y
+    for x in xs[1:]:
+        constraint &= x <= y
+
+    flag = model.bool()
+    model &= constraint.iff(flag) if reify else constraint
+    valid = [y == 0, *(x == 0 for x in xs)]
+    invalid = [y == 0, xs[325] == 1]
+    enabled = [flag] if reify else []
+    assert model.solve(assumptions=[*valid, *enabled]).status == "sat"
+    assert model.solve(assumptions=[*invalid, *enabled]).status == "unsat"
+    if reify:
+        assert model.solve(assumptions=[*valid, ~flag]).status == "unsat"
+        assert model.solve(assumptions=[*invalid, ~flag]).status == "sat"
+
+
+def test_materialized_conjunction_keeps_clauses_when_composed_again():
+    model = Model()
+    x, y = model.int_vector("xs", 2, 0, 1)
+    left = x <= y
+    original, added, extra = [model.bool() for _ in range(3)]
+    conjunction = left & original
+    len(conjunction)
+    left.extend(added, inplace=True)
+
+    model &= conjunction & extra
+    assert model.solve(assumptions=[~added]).status == "sat"
