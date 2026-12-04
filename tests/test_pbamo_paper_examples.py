@@ -62,14 +62,16 @@ def test_paper_intro_example_mdd_matches_oracle_and_shrinks_formula(
     )
     PBEnc, PBEncType = pb_baseline
     CardEnc, CardEncType = card_baseline
-    baseline = PBEnc.leq(lits=lits, weights=weights, bound=bound, top_id=max(lits), encoding=PBEncType.bdd)
+    baseline = PBEnc.leq(
+        lits=lits, weights=weights, bound=bound, top_id=max(lits), encoding=PBEncType.bdd
+    )
     for group in groups:
         amo = CardEnc.atmost(lits=group, bound=1, encoding=CardEncType.pairwise)
         baseline.clauses.extend(amo.clauses)
         baseline.nv = max(baseline.nv, amo.nv)
 
-    assert len(cnf.clauses) == 8
-    assert sum(len(c) for c in cnf.clauses) == 16
+    assert len(cnf.clauses) == 7
+    assert sum(len(c) for c in cnf.clauses) == 14
     assert len(cnf.clauses) < len(baseline.clauses)
     assert sum(len(c) for c in cnf.clauses) < sum(len(c) for c in baseline.clauses)
 
@@ -216,8 +218,8 @@ def test_paper_example1_mdd_matches_oracle_and_reduces_against_flat_baseline(
         encoding=pbamo_module.EncType.mdd,
         emit_amo=True,
     )
-    assert len(cnf.clauses) == 6
-    assert sum(len(c) for c in cnf.clauses) == 12
+    assert len(cnf.clauses) == 5
+    assert sum(len(c) for c in cnf.clauses) == 10
 
 
 def test_paper_example1_rggt_matches_oracle_and_is_smallest_of_tested(

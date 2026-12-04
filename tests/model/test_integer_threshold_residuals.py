@@ -1,3 +1,4 @@
+from tests.isolated_runner import run_isolated
 from hermax.internal import _encoding_policy as policy
 import itertools
 import operator
@@ -30,9 +31,7 @@ def fixed(xs, values):
 @pytest.mark.parametrize("limit", ["states", "clauses"])
 @pytest.mark.parametrize("op", OPS)
 @pytest.mark.parametrize("same_owner", [False, True])
-def test_threshold_residual_budget_fallback_is_exact(
-    limit, op, same_owner, monkeypatch
-):
+def test_threshold_residual_budget_fallback_is_exact(limit, op, same_owner, monkeypatch):
     monkeypatch.setattr(policy, "STATE_LIMIT", 1 if limit == "states" else 0)
     monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1 if limit == "clauses" else 0)
     m = Model()
@@ -40,9 +39,7 @@ def test_threshold_residual_budget_fallback_is_exact(
     extra = xs[0] if same_owner else m.int("extra", -1, 2)
     inputs = xs if same_owner else xs + [extra]
     b, g = m.bool("b"), m.bool("g")
-    expression = (
-        5 * xs[0] - 3 * xs[1] + 7 * xs[2] - 2 * (extra >= 1) + 3 * (extra < 1) + 4
-    )
+    expression = 5 * xs[0] - 3 * xs[1] + 7 * xs[2] - 2 * (extra >= 1) + 3 * (extra < 1) + 4
     m &= OPS[op](expression, 11).only_if(g).iff(b)
     cnf = m.to_cnf()
     assert all(x._binary_view is not None for x in xs)
@@ -71,9 +68,7 @@ def test_unit_coefficient_aliases_use_bounded_weighted_adapter(kind, monkeypatch
     assert all(x._binary_view is not None for x in xs)
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product(range(4), repeat=3):
-            expected = (
-                sum(values) + (1 if kind == "added" else -1) * (values[0] >= 2) <= 4
-            )
+            expected = sum(values) + (1 if kind == "added" else -1) * (values[0] >= 2) <= 4
             assert solver.solve(assumptions=fixed(xs, values)) == expected
 
 
@@ -81,36 +76,35 @@ def test_partial_threshold_expression_alone_does_not_invent_integer_sum():
     m = Model()
     x = m.int("x", 0, 10)
     expression = (x >= 2) + 3 * (x >= 7)
-    assert (
-        encoders._EncoderDispatch._extract_integer_sum_with_bools(m, expression) is None
-    )
+    assert encoders._EncoderDispatch._extract_integer_sum_with_bools(m, expression) is None
 
 
 @pytest.mark.parametrize("same_owner", [False, True])
 def test_reported_threshold_case_builds_within_memory_and_time_caps(same_owner):
-    import subprocess
+    run_isolated(
+        _probe_reported_threshold_case_builds_within_memory_and_time_caps, same_owner, timeout=5
+    )
+
+
+def _probe_reported_threshold_case_builds_within_memory_and_time_caps(same_owner):
     import sys
 
-    code = f"""
-import sys
-# RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
-if sys.platform.startswith("linux"):
-    import resource
-    _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
-    resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
-from hermax.model import Model
-m=Model();xs=[m.int(f'x{{i}}',0,512) for i in range(6)]
-extra=xs[0] if {same_owner} else m.int('extra',0,512)
-m &= sum(c*x for c,x in zip([5,11,17,23,31,49],xs))+(extra>=3)<=34816
-cnf=m.to_cnf()
-assert all(x._binary_view is not None for x in xs)
-assert len(cnf.clauses)<35000
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=5
-    )
-    assert result.returncode == 0, result.stderr
+    # RLIMIT_AS is reliable on Linux; macOS can reject it before model code runs.
+    if sys.platform.startswith("linux"):
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        cap = 1024**3 if hard == resource.RLIM_INFINITY else min(1024**3, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+    from hermax.model import Model
+
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 512) for i in range(6)]
+    extra = xs[0] if same_owner else m.int("extra", 0, 512)
+    m &= sum(c * x for c, x in zip([5, 11, 17, 23, 31, 49], xs)) + (extra >= 3) <= 34816
+    cnf = m.to_cnf()
+    assert all(x._binary_view is not None for x in xs)
+    assert len(cnf.clauses) < 35000
 
 
 def test_recognizer_decomposition_matches_original_expression_without_model_mutation():
@@ -150,12 +144,9 @@ def test_recognizer_decomposition_matches_original_expression_without_model_muta
                 def truth(lit):
                     return (lit.id in true_ids) == lit.polarity
 
-                original = expr.constant + sum(
-                    t.coefficient * truth(t.literal) for t in expr.terms
-                )
+                original = expr.constant + sum(t.coefficient * truth(t.literal) for t in expr.terms)
                 recovered = plan.constant + sum(
-                    c * sum(truth(lit) for lit in x._threshold_lits)
-                    for x, c in plan.items
+                    c * sum(truth(lit) for lit in x._threshold_lits) for x, c in plan.items
                 )
                 assert recovered == original
     assert recognized > 20

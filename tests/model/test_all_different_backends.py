@@ -22,6 +22,7 @@ def _solve_unsat(m: Model):
 # EnumVector backend contracts
 # -----------------------------
 
+
 def test_enumvector_all_different_default_auto_matches_bipartite_type():
     m = Model()
     ev = m.enum_vector("e", length=3, choices=["a", "b", "c"])
@@ -70,8 +71,8 @@ def test_enumvector_auto_and_pairwise_are_semantically_equivalent_on_forced_dupl
         m = Model()
         ev = m.enum_vector("e", length=2, choices=["a", "b"])
         m &= ev.all_different(backend=backend)
-        m &= (ev[0] == "a")
-        m &= (ev[1] == "a")
+        m &= ev[0] == "a"
+        m &= ev[1] == "a"
         _solve_unsat(m)
 
 
@@ -80,7 +81,7 @@ def test_enumvector_auto_and_pairwise_are_semantically_equivalent_on_feasible_ca
         m = Model()
         ev = m.enum_vector("e", length=3, choices=["a", "b", "c"])
         m &= ev.all_different(backend=backend)
-        m &= (ev[0] == "a")
+        m &= ev[0] == "a"
         r = _solve_ok(m)
         vals = r[ev]
         assert len(set(vals)) == 3
@@ -100,6 +101,7 @@ def test_enumvector_nullable_bipartite_all_different_treats_none_as_value():
 # -----------------------------
 # IntVector backend contracts
 # -----------------------------
+
 
 def test_intvector_all_different_default_auto_supported():
     m = Model()
@@ -141,8 +143,8 @@ def test_intvector_backends_equivalent_on_forced_duplicate_unsat():
         m = Model()
         iv = m.int_vector("x", length=2, lb=0, ub=3)
         m &= iv.all_different(backend=backend)
-        m &= (iv[0] == 1)
-        m &= (iv[1] == 1)
+        m &= iv[0] == 1
+        m &= iv[1] == 1
         _solve_unsat(m)
 
 
@@ -151,29 +153,31 @@ def test_intvector_backends_equivalent_on_feasible_partial_assignment():
         m = Model()
         iv = m.int_vector("x", length=4, lb=0, ub=4)
         m &= iv.all_different(backend=backend)
-        m &= (iv[0] == 0)
-        m &= (iv[1] == 2)
+        m &= iv[0] == 0
+        m &= iv[1] == 2
         r = _solve_ok(m)
         vals = r[iv]
         assert len(set(vals)) == 4
         assert vals[0] == 0 and vals[1] == 2
 
 
-def test_intvector_bipartite_rejects_domain_smaller_than_vector_length():
+def test_intvector_bipartite_reifies_impossible_domain():
     m = Model()
     iv = m.int_vector("x", length=4, lb=0, ub=2)
-    with pytest.raises(ValueError, match="domain|all_different|bipartite"):
-        iv.all_different(backend="bipartite")
+    flag = m.bool("possible")
+    m &= iv.all_different(backend="bipartite").iff(flag)
+    assert m.solve(assumptions=[~flag]).status == "sat"
+    assert m.solve(assumptions=[flag]).status == "unsat"
 
 
 def test_intvector_bipartite_accepts_exact_domain_size_boundary():
     m = Model()
     iv = m.int_vector("x", length=4, lb=0, ub=3)
     m &= iv.all_different(backend="bipartite")
-    m &= (iv[0] == 0)
-    m &= (iv[1] == 1)
-    m &= (iv[2] == 2)
-    m &= (iv[3] == 3)
+    m &= iv[0] == 0
+    m &= iv[1] == 1
+    m &= iv[2] == 2
+    m &= iv[3] == 3
 
     r = _solve_ok(m)
     assert r[iv] == [0, 1, 2, 3]
@@ -192,7 +196,7 @@ def test_intvector_bipartite_accepts_distinct_fixed_assignments_across_random_ca
         iv = m.int_vector(f"x_{case}", length=length, lb=domain[0], ub=domain[-1])
         m &= iv.all_different(backend="bipartite")
         for x, value in zip(iv, chosen):
-            m &= (x == value)
+            m &= x == value
 
         r = _solve_ok(m)
         assert r[iv] == chosen
@@ -214,7 +218,7 @@ def test_intvector_bipartite_rejects_duplicate_fixed_assignments_across_random_c
         iv = m.int_vector(f"xdup_{case}", length=length, lb=domain[0], ub=domain[-1])
         m &= iv.all_different(backend="bipartite")
         for x, value in zip(iv, chosen):
-            m &= (x == value)
+            m &= x == value
 
         _solve_unsat(m)
 
@@ -251,12 +255,23 @@ def test_large_enum_all_different_collision_semantics(mode, nullable):
         for values in itertools.product(domain, repeat=3):
             truth = len(set(values)) == 3
             for enabled in (False, True):
-                atoms = [item._none_indicator() if value is None else item == value
-                         for item, value in zip(items, values)]
+                atoms = [
+                    item._none_indicator() if value is None else item == value
+                    for item, value in zip(items, values)
+                ]
                 atoms.append(flag if enabled else ~flag)
-                expected = (truth if mode == "plain" else enabled == truth if mode == "iff"
-                            else not truth or enabled if mode == "implies" else not enabled or truth)
-                assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                expected = (
+                    truth
+                    if mode == "plain"
+                    else enabled == truth
+                    if mode == "iff"
+                    else not truth or enabled
+                    if mode == "implies"
+                    else not enabled or truth
+                )
+                assert (
+                    solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                )
 
 
 @pytest.mark.parametrize("mode", ["plain", "iff", "implies", "only_if"])
@@ -276,12 +291,24 @@ def test_mixed_integer_all_different_truth_table(mode):
         for values in itertools.product(range(29, 32), range(30, 33), range(29, 33)):
             truth = len(set(values)) == 3
             for enabled in (False, True):
-                atoms = [atom for x, value in zip(varying, values)
-                         for atom in x._exact_value_atoms(value)]
+                atoms = [
+                    atom
+                    for x, value in zip(varying, values)
+                    for atom in x._exact_value_atoms(value)
+                ]
                 atoms.append(flag if enabled else ~flag)
-                expected = (truth if mode == "plain" else truth == enabled if mode == "iff"
-                            else not truth or enabled if mode == "implies" else not enabled or truth)
-                assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                expected = (
+                    truth
+                    if mode == "plain"
+                    else truth == enabled
+                    if mode == "iff"
+                    else not truth or enabled
+                    if mode == "implies"
+                    else not enabled or truth
+                )
+                assert (
+                    solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                )
 
 
 def test_mixed_integer_all_different_skips_domain_gaps(monkeypatch):
@@ -289,8 +316,9 @@ def test_mixed_integer_all_different_skips_domain_gaps(monkeypatch):
     from hermax.model import variables
 
     m = Model()
-    xs = IntVector(m, "xs", [m.int(f"x{i}", (i // 2) * 10**9, (i // 2) * 10**9 + 1)
-                             for i in range(32)])
+    xs = IntVector(
+        m, "xs", [m.int(f"x{i}", (i // 2) * 10**9, (i // 2) * 10**9 + 1) for i in range(32)]
+    )
 
     def short_range(*args):
         values = range(*args)
@@ -319,8 +347,7 @@ def test_mixed_integer_all_different_avoids_pairwise_growth(reified):
 
 def test_integer_all_different_two_owner_columns_need_no_auxiliaries():
     m = Model()
-    xs = m.vector([m.int(f"x{i}", (i // 2) * 10, (i // 2) * 10 + 2)
-                   for i in range(32)])
+    xs = m.vector([m.int(f"x{i}", (i // 2) * 10, (i // 2) * 10 + 2) for i in range(32)])
     baseline = m.to_cnf()
     top, clauses = baseline.nv, len(baseline.clauses)
     m &= xs.all_different()
@@ -349,9 +376,21 @@ def test_integer_all_different_two_owner_columns_truth_table(repeated, mode):
             if repeated and av != bv:
                 continue
             truth = av != bv and cv != dv
-            atoms = [m._lit_to_dimacs(atom) for x, value in zip([a, b, c, d], [av, bv, cv, dv])
-                     for atom in x._exact_value_atoms(value)]
+            atoms = [
+                m._lit_to_dimacs(atom)
+                for x, value in zip([a, b, c, d], [av, bv, cv, dv])
+                for atom in x._exact_value_atoms(value)
+            ]
             for enabled in (False, True):
-                expected = (truth if mode == "plain" else truth == enabled if mode == "iff"
-                            else not truth or enabled if mode == "implies" else not enabled or truth)
-                assert solver.solve(assumptions=atoms + [flag.id if enabled else -flag.id]) == expected
+                expected = (
+                    truth
+                    if mode == "plain"
+                    else truth == enabled
+                    if mode == "iff"
+                    else not truth or enabled
+                    if mode == "implies"
+                    else not enabled or truth
+                )
+                assert (
+                    solver.solve(assumptions=atoms + [flag.id if enabled else -flag.id]) == expected
+                )

@@ -220,6 +220,19 @@ def absolute(model, source, name=None):
         out = model.int(model._reserve_name(None), lower, max(abs(lo), abs(hi)))
         if lo >= 0 or hi <= 0:
             definition = model._compile_pb_compare(PBExpr.from_item(out), '==', expr if lo >= 0 else -expr)
+        elif isinstance(source, IntVar) and not source._binary_primary and not out._binary_primary:
+            # |x| >= k iff x >= k or x <= -k.
+            clauses = []
+            for k in range(1, out.ub + 1):
+                y = out >= k
+                matches = []
+                if k <= source.ub:
+                    matches.append(source >= k)
+                if -k >= source.lb:
+                    matches.append(source <= -k)
+                clauses.extend(Clause(model, [~x, y]) for x in matches)
+                clauses.append(Clause(model, [~y, *matches]))
+            definition = ClauseGroup(model, clauses)
         else:
             sign = source >= 0 if isinstance(source, IntVar) else model.fresh_internal_bool()
             parts = [] if isinstance(source, IntVar) else [(expr >= 0).iff(sign)]

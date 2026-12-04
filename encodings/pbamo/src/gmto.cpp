@@ -9,26 +9,19 @@
 #include <memory>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace structuredpb {
 namespace {
 
-struct DigitList {
-    std::vector<int> indices;
-    std::unordered_map<int, int> lit_by_index;
-};
+// All threshold lists contain exactly the contiguous indices 0..maximum.
+using DigitList = std::vector<int>;
 
 struct Node {
-    bool leaf = false;
-    Node* left = nullptr;
-    Node* right = nullptr;
     std::vector<DigitList> digits;
     std::vector<int> carries;
 };
-
 
 std::unordered_map<int, Weight> make_weight_map(const GroupedLeqConstraint& constraint) {
     std::unordered_map<int, Weight> out;
@@ -39,9 +32,9 @@ std::unordered_map<int, Weight> make_weight_map(const GroupedLeqConstraint& cons
     return out;
 }
 
-std::vector<std::vector<int>> preprocess_groups(const GroupedLeqConstraint& constraint,
-                                                const std::unordered_map<int, Weight>& weight_by_lit,
-                                                CnfFormula& cnf) {
+std::vector<std::vector<int>>
+preprocess_groups(const GroupedLeqConstraint& constraint,
+                  const std::unordered_map<int, Weight>& weight_by_lit, CnfFormula& cnf) {
     std::vector<std::vector<int>> groups;
     groups.reserve(constraint.groups.size());
     for (const auto& group : constraint.groups) {
@@ -50,7 +43,8 @@ std::vector<std::vector<int>> preprocess_groups(const GroupedLeqConstraint& cons
         for (int lit : group) {
             const auto it = weight_by_lit.find(lit);
             if (it == weight_by_lit.end()) {
-                throw std::invalid_argument("structuredpb: literal missing weight in gmto preprocess");
+                throw std::invalid_argument(
+                    "structuredpb: literal missing weight in gmto preprocess");
             }
             if (it->second > constraint.bound) {
                 cnf.add_clause({-lit});
@@ -107,7 +101,8 @@ int select_radix(const std::vector<Weight>& quotients) {
     for (int radix = 2; radix <= 256; ++radix) {
         std::size_t count = 0;
         for (Weight q : quotients) {
-            if (q != 0 && q % static_cast<Weight>(radix) == 0) ++count;
+            if (q != 0 && q % static_cast<Weight>(radix) == 0)
+                ++count;
         }
         if (count > best_count || (count == best_count && count > 0 && radix > best_radix)) {
             best_count = count;
@@ -128,7 +123,8 @@ std::vector<int> select_base_greedy(const GroupedLeqConstraint& constraint,
     std::vector<Weight> reduced;
     reduced.reserve(constraint.terms.size());
     for (const auto& group : groups) {
-        for (int lit : group) reduced.push_back(weights.at(lit));
+        for (int lit : group)
+            reduced.push_back(weights.at(lit));
     }
 
     Weight product = 1;
@@ -157,32 +153,18 @@ int make_true_var(CnfFormula& cnf, VariableManager& vm) {
 }
 
 int get_lit(const DigitList& list, int idx) {
-    auto it = list.lit_by_index.find(idx);
-    if (it == list.lit_by_index.end()) {
-        return 0;
-    }
-    return it->second;
+    return idx >= 0 && static_cast<std::size_t>(idx) < list.size() ? list[idx] : 0;
 }
 
-void ensure_sorted_unique(DigitList& list) {
-    std::sort(list.indices.begin(), list.indices.end());
-    list.indices.erase(std::unique(list.indices.begin(), list.indices.end()), list.indices.end());
-}
-
-Node* make_leaf(std::vector<std::unique_ptr<Node>>& storage,
-                const std::vector<int>& group,
-                const std::unordered_map<int, Weight>& weight_by_lit,
-                const std::vector<int>& base,
-                CnfFormula& cnf,
-                VariableManager& vm,
-                int true_lit) {
+std::unique_ptr<Node> make_leaf(const std::vector<int>& group,
+                                const std::unordered_map<int, Weight>& weight_by_lit,
+                                const std::vector<int>& base, CnfFormula& cnf, VariableManager& vm,
+                                int true_lit) {
     const std::size_t beta = base.size();
     auto node = std::make_unique<Node>();
-    node->leaf = true;
     node->digits.resize(beta + 1);
     for (std::size_t h = 0; h <= beta; ++h) {
-        node->digits[h].indices.push_back(0);
-        node->digits[h].lit_by_index.emplace(0, true_lit);
+        node->digits[h].push_back(true_lit);
     }
 
     std::vector<std::vector<int>> group_digits;
@@ -200,139 +182,83 @@ Node* make_leaf(std::vector<std::unique_ptr<Node>>& storage,
         for (const auto& dvec : group_digits) {
             max_digit = std::max(max_digit, dvec[h]);
         }
-        for (int sigma = 1; sigma <= max_digit; ++sigma) {
-            std::vector<int> lits;
-            lits.reserve(group.size());
-            for (std::size_t gi = 0; gi < group.size(); ++gi) {
-                if (group_digits[gi][h] >= sigma) {
-                    lits.push_back(group[gi]);
-                }
-            }
-            if (lits.empty()) {
-                continue;
-            }
-            int out_lit = 0;
-            if (lits.size() == 1) {
-                out_lit = lits[0];
-            } else {
-                out_lit = vm.new_var();
-                for (int src : lits) {
-                    cnf.add_clause({-src, out_lit});
-                }
-            }
-            node->digits[h].indices.push_back(sigma);
-            node->digits[h].lit_by_index.emplace(sigma, out_lit);
+        auto& thresholds = node->digits[h];
+        if (!max_digit)
+            continue;
+        if (group.size() == 1) {
+            thresholds.resize(static_cast<std::size_t>(max_digit) + 1, group.front());
+            continue;
         }
-        ensure_sorted_unique(node->digits[h]);
+        // Each nonzero digit contributes to exactly one exact-weight bin.
+        // Lower thresholds reuse the next threshold and add only new inputs.
+        std::vector<std::vector<int>> exact(static_cast<std::size_t>(max_digit) + 1);
+        for (std::size_t i = 0; i < group.size(); ++i) {
+            const int digit = group_digits[i][h];
+            if (digit)
+                exact[digit].push_back(group[i]);
+        }
+        thresholds.resize(static_cast<std::size_t>(max_digit) + 1);
+        int higher = 0;
+        for (int sigma = max_digit; sigma > 0; --sigma) {
+            const auto& sources = exact[sigma];
+            if (!sources.empty()) {
+                if (!higher && sources.size() == 1) {
+                    higher = sources.front();
+                } else {
+                    const int output = vm.new_var();
+                    if (higher)
+                        cnf.add_clause({-higher, output});
+                    for (int lit : sources)
+                        cnf.add_clause({-lit, output});
+                    higher = output;
+                }
+            }
+            thresholds[sigma] = higher;
+        }
     }
 
-    storage.push_back(std::move(node));
-    return storage.back().get();
+    return node;
 }
 
-Node* make_parent(std::vector<std::unique_ptr<Node>>& storage,
-                  Node* left,
-                  Node* right,
-                  const std::vector<int>& base,
-                  CnfFormula& cnf,
-                  VariableManager& vm,
-                  int true_lit) {
+std::unique_ptr<Node> make_parent(const Node* left, const Node* right, const std::vector<int>& base,
+                                  CnfFormula& cnf, VariableManager& vm, int true_lit) {
     const std::size_t beta = base.size();
     auto node = std::make_unique<Node>();
-    node->left = left;
-    node->right = right;
     node->digits.resize(beta + 1);
     node->carries.assign(beta, 0);
 
     for (std::size_t h = 0; h <= beta; ++h) {
-        node->digits[h].indices.push_back(0);
-        node->digits[h].lit_by_index.emplace(0, true_lit);
+        node->digits[h].push_back(true_lit);
     }
 
     for (std::size_t h = 0; h < beta; ++h) {
         const int lambda = base[h];
         const bool has_carry_in = (h > 0 && node->carries[h - 1] != 0);
 
-        bool need_carry = false;
-        for (int i : left->digits[h].indices) {
-            for (int j : right->digits[h].indices) {
-                if (i + j >= lambda || (has_carry_in && i + j + 1 >= lambda)) {
-                    need_carry = true;
-                    break;
-                }
-            }
-            if (need_carry) {
-                break;
-            }
-        }
-        if (need_carry) {
+        const auto maximum = left->digits[h].size() - 1 + right->digits[h].size() - 1 +
+                             static_cast<std::size_t>(has_carry_in);
+        if (maximum >= static_cast<std::size_t>(lambda))
             node->carries[h] = vm.new_var();
-        }
 
-        std::unordered_set<int> needed;
-        needed.insert(0);
-        for (int i : left->digits[h].indices) {
-            for (int j : right->digits[h].indices) {
-                const int s = i + j;
-                if (s < lambda) {
-                    needed.insert(s);
-                }
-                if (s > lambda) {
-                    needed.insert(s % lambda);
-                }
-                if (has_carry_in) {
-                    const int s1 = s + 1;
-                    if (s1 < lambda) {
-                        needed.insert(s1);
-                    }
-                    if (s1 > lambda) {
-                        needed.insert(s1 % lambda);
-                    }
-                }
-            }
-        }
-
-        int max_idx = 0;
-        for (int idx : needed) {
-            max_idx = std::max(max_idx, idx);
-        }
-        max_idx = std::min(max_idx, lambda - 1);
-        for (int idx = 1; idx <= max_idx; ++idx) {
-            if (idx == 0) {
-                continue;
-            }
-            const int lit = vm.new_var();
-            node->digits[h].indices.push_back(idx);
-            node->digits[h].lit_by_index.emplace(idx, lit);
-        }
-        ensure_sorted_unique(node->digits[h]);
+        // Every count from zero to maximum is reachable in the threshold
+        // abstraction. The modulo output never needs an index >= lambda.
+        const auto max_idx = std::min(maximum, static_cast<std::size_t>(lambda - 1));
+        for (std::size_t idx = 1; idx <= max_idx; ++idx)
+            node->digits[h].push_back(vm.new_var());
     }
 
     {
-        std::unordered_set<int> needed;
-        needed.insert(0);
         const bool has_carry_in = (beta > 0 && node->carries[beta - 1] != 0);
-        for (int i : left->digits[beta].indices) {
-            for (int j : right->digits[beta].indices) {
-                needed.insert(i + j);
-                if (has_carry_in) {
-                    needed.insert(i + j + 1);
-                }
-            }
-        }
-        int max_idx = 0;
-        for (int idx : needed) {
-            max_idx = std::max(max_idx, idx);
-        }
-        for (int idx = 1; idx <= max_idx; ++idx) {
-            if (idx == 0) {
-                continue;
-            }
-            const int lit = vm.new_var();
-            node->digits[beta].indices.push_back(idx);
-            node->digits[beta].lit_by_index.emplace(idx, lit);
-        }
-        ensure_sorted_unique(node->digits[beta]);
+        const auto left_max = left->digits[beta].size() - 1;
+        const auto right_max = right->digits[beta].size() - 1;
+        // The signed indices below must also have room for an incoming carry.
+        const auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max() - 1);
+        if (left_max > limit || right_max > limit - left_max ||
+            static_cast<std::size_t>(has_carry_in) > limit - left_max - right_max)
+            throw std::overflow_error("structuredpb: GMTO digit index range exhausted");
+        const auto max_idx = left_max + right_max + static_cast<std::size_t>(has_carry_in);
+        for (std::size_t idx = 1; idx <= max_idx; ++idx)
+            node->digits[beta].push_back(vm.new_var());
     }
 
     for (std::size_t h = 0; h < beta; ++h) {
@@ -341,9 +267,9 @@ Node* make_parent(std::vector<std::unique_ptr<Node>>& storage,
         const bool has_carry_in = (h > 0 && node->carries[h - 1] != 0);
         const int carry_in = has_carry_in ? node->carries[h - 1] : 0;
 
-        for (int i : left->digits[h].indices) {
+        for (int i = 0; static_cast<std::size_t>(i) < left->digits[h].size(); ++i) {
             const int li = get_lit(left->digits[h], i);
-            for (int j : right->digits[h].indices) {
+            for (int j = 0; static_cast<std::size_t>(j) < right->digits[h].size(); ++j) {
                 const int rj = get_lit(right->digits[h], j);
                 const int s = i + j;
 
@@ -403,9 +329,9 @@ Node* make_parent(std::vector<std::unique_ptr<Node>>& storage,
         const bool has_carry_in = (beta > 0 && node->carries[beta - 1] != 0);
         const int carry_in = has_carry_in ? node->carries[beta - 1] : 0;
 
-        for (int i : left->digits[beta].indices) {
+        for (int i = 0; static_cast<std::size_t>(i) < left->digits[beta].size(); ++i) {
             const int li = get_lit(left->digits[beta], i);
-            for (int j : right->digits[beta].indices) {
+            for (int j = 0; static_cast<std::size_t>(j) < right->digits[beta].size(); ++j) {
                 const int rj = get_lit(right->digits[beta], j);
                 const int s = i + j;
 
@@ -424,38 +350,35 @@ Node* make_parent(std::vector<std::unique_ptr<Node>>& storage,
         }
     }
 
-    storage.push_back(std::move(node));
-    return storage.back().get();
+    return node;
 }
 
-Node* build_balanced_tree(std::vector<Node*> leaves,
-                          std::vector<std::unique_ptr<Node>>& storage,
-                          const std::vector<int>& base,
-                          CnfFormula& cnf,
-                          VariableManager& vm,
-                          int true_lit) {
+std::unique_ptr<Node> build_balanced_tree(std::vector<std::unique_ptr<Node>> leaves,
+                                          const std::vector<int>& base, CnfFormula& cnf,
+                                          VariableManager& vm, int true_lit) {
     if (leaves.empty()) {
         return nullptr;
     }
     while (leaves.size() > 1) {
-        std::vector<Node*> next;
+        std::vector<std::unique_ptr<Node>> next;
         next.reserve((leaves.size() + 1) / 2);
         for (std::size_t i = 0; i < leaves.size(); i += 2) {
             if (i + 1 == leaves.size()) {
-                next.push_back(leaves[i]);
+                next.push_back(std::move(leaves[i]));
             } else {
-                next.push_back(make_parent(storage, leaves[i], leaves[i + 1], base, cnf, vm, true_lit));
+                next.push_back(
+                    make_parent(leaves[i].get(), leaves[i + 1].get(), base, cnf, vm, true_lit));
+                // The parent owns its own thresholds; children are no longer read.
+                leaves[i].reset();
+                leaves[i + 1].reset();
             }
         }
         leaves = std::move(next);
     }
-    return leaves.front();
+    return std::move(leaves.front());
 }
 
-void add_comparator(Node* root,
-                    const std::vector<int>& base,
-                    Weight bound,
-                    CnfFormula& cnf) {
+void add_comparator(Node* root, const std::vector<int>& base, Weight bound, CnfFormula& cnf) {
     if (root == nullptr) {
         return;
     }
@@ -468,8 +391,9 @@ void add_comparator(Node* root,
     const auto kdigits = weight_digits(strict_k, base);
     const std::size_t beta = base.size();
 
-    auto add_for_digit = [&](std::size_t h, int threshold, const std::vector<int>& prefix, bool include_threshold) {
-        for (int idx : root->digits[h].indices) {
+    auto add_for_digit = [&](std::size_t h, int threshold, const std::vector<int>& prefix,
+                             bool include_threshold) {
+        for (int idx = 0; static_cast<std::size_t>(idx) < root->digits[h].size(); ++idx) {
             const bool beyond = include_threshold ? (idx >= threshold) : (idx > threshold);
             if (!beyond) {
                 continue;
@@ -518,7 +442,7 @@ void add_comparator(Node* root,
     add_for_digit(0, kdigits[0], prefix, true);
 }
 
-}  // namespace
+} // namespace
 
 EncodeResult GmtoEncoder::encode(const GroupedLeqConstraint& constraint,
                                  const EncodeOptions& options) const {
@@ -553,17 +477,14 @@ EncodeResult GmtoEncoder::encode(const GroupedLeqConstraint& constraint,
 
     const int true_lit = make_true_var(result.cnf, vm);
 
-    std::vector<std::unique_ptr<Node>> storage;
-    storage.reserve(groups.size() * 2 + 1);
-
-    std::vector<Node*> leaves;
+    std::vector<std::unique_ptr<Node>> leaves;
     leaves.reserve(groups.size());
     for (const auto& group : groups) {
-        leaves.push_back(make_leaf(storage, group, weight_by_lit, base, result.cnf, vm, true_lit));
+        leaves.push_back(make_leaf(group, weight_by_lit, base, result.cnf, vm, true_lit));
     }
 
-    Node* root = build_balanced_tree(leaves, storage, base, result.cnf, vm, true_lit);
-    add_comparator(root, base, constraint.bound, result.cnf);
+    auto root = build_balanced_tree(std::move(leaves), base, result.cnf, vm, true_lit);
+    add_comparator(root.get(), base, constraint.bound, result.cnf);
 
     result.cnf.num_vars = std::max(result.cnf.num_vars, vm.max_var());
     result.stats.auxiliary_variables = static_cast<std::size_t>(result.cnf.num_vars - top_id);
@@ -571,4 +492,4 @@ EncodeResult GmtoEncoder::encode(const GroupedLeqConstraint& constraint,
     return result;
 }
 
-}  // namespace structuredpb
+} // namespace structuredpb

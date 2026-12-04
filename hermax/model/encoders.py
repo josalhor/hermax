@@ -158,8 +158,10 @@ class _EncoderDispatch:
 
     @staticmethod
     def _normalize_pb(lhs: PBExpr, rhs: PBExpr) -> tuple[list[tuple[int, Literal]], int]:
-        """Normalize a model PB difference through the shared PB core."""
+        """Normalize a fully lowered PB difference through the shared PB core."""
         diff = lhs - rhs
+        if diff.int_terms:
+            raise RuntimeError("Internal PB normalization requires lowered integer terms.")
         normalized = normalize_signed_terms(
             ((term.coefficient, term.literal) for term in diff.terms),
             diff.constant,
@@ -469,11 +471,11 @@ class _EncoderDispatch:
         clauses = []
         if z.ub + target < x.ub + y.ub:
             clauses.extend(_EncoderDispatch._try_bivariate_int_fastpath(
-                model, PBExpr.from_item(x + y), "<=", PBExpr.from_item(z.ub + target)
+                model, (x + y)._realize_int_terms(model), "<=", PBExpr.from_item(z.ub + target)
             ))
         if equality and z.lb + target > x.lb + y.lb:
             clauses.extend(_EncoderDispatch._try_bivariate_int_fastpath(
-                model, PBExpr.from_item(x + y), ">=", PBExpr.from_item(z.lb + target)
+                model, (x + y)._realize_int_terms(model), ">=", PBExpr.from_item(z.lb + target)
             ))
         return clauses
 
@@ -717,11 +719,11 @@ class _EncoderDispatch:
     def _try_reify_cardinality(model, constraint, indicator):
         if constraint._op not in ("<=", "<", ">=", ">", "=="):
             return None
-        if constraint._conditions or constraint._lhs.int_terms or constraint._rhs.int_terms:
+        if constraint._conditions:
             return None
-        model._validate_integral_pbexpr(constraint._lhs)
-        model._validate_integral_pbexpr(constraint._rhs)
-        pairs, constant = _EncoderDispatch._normalize_pb(constraint._lhs, constraint._rhs)
+        lhs = model._lower_hard_pb(constraint._lhs)
+        rhs = model._lower_hard_pb(constraint._rhs)
+        pairs, constant = _EncoderDispatch._normalize_pb(lhs, rhs)
         comparison, bound = _EncoderDispatch._bound_from_zero_compare(constraint._op, constant)
         if len(pairs) < 2 or any(weight != 1 for weight, _ in pairs):
             return None
@@ -1579,8 +1581,8 @@ class _EncoderDispatch:
     @staticmethod
     def compile(model: "Model", lhs: PBExpr, op: str, rhs: PBExpr) -> ClauseGroup:
         """Compile a PB comparison with fast paths and PB/Card fallback."""
-        lhs = lhs._realize_int_terms(model)
-        rhs = rhs._realize_int_terms(model)
+        lhs = model._lower_hard_pb(lhs)
+        rhs = model._lower_hard_pb(rhs)
         if uses_binary_integer(model, lhs, rhs):
             return compile_binary_integer_pb(model, lhs, op, rhs)
         unary_adder_eq_fast = _EncoderDispatch._try_unary_adder_eq_fastpath(model, lhs, op, rhs)

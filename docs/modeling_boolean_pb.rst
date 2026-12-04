@@ -72,7 +72,7 @@ PB Expression
 ----------------
 
 ``PBExpr`` represents a weighted sum of literals.
-The model layer normalizes these algebraically before encoding.
+The model layer normalizes these before encoding.
 
 Examples:
 

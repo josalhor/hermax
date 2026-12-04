@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <memory>
 #include <map>
+#include <limits>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -17,77 +19,147 @@ namespace {
 // above base_. Virtual nodes acquire real DIMACS IDs only when demanded.
 // This preserves shared subcircuits without emitting unused totalizer outputs.
 class SharedWatchdogs {
-public:
+  public:
     using Handle = std::int64_t;
-    using List = std::vector<Handle>;
+    // A totalizer output is a consecutive virtual range. Carry lists are
+    // strided subranges, possibly selected after a constant true prefix.
+    struct List {
+        Handle first = 0, step = 1;
+        std::size_t count = 0;
+        bool padded = false;
+
+        List() = default;
+        List(Handle start, Handle stride, std::size_t size)
+            : first(start), step(stride), count(size) {}
+
+        std::size_t size() const { return count + padded; }
+        bool empty() const { return size() == 0; }
+        Handle operator[](std::size_t i) const {
+            if (padded) {
+                if (!i)
+                    return 0;
+                --i;
+            }
+            return first + step * static_cast<Handle>(i);
+        }
+        bool operator<(const List& other) const {
+            // Merges receive only unpadded bucket and carry lists.
+            if (!count || !other.count)
+                return count < other.count;
+            if (first != other.first)
+                return first < other.first;
+            if (count == 1 || other.count == 1 || step == other.step)
+                return count < other.count;
+            return step < other.step;
+        }
+        List carries() const {
+            const auto n = size() / 2;
+            if (!n)
+                return {};
+            return List((*this)[1], n > 1 ? 2 * step : 1, n);
+        }
+    };
 
     SharedWatchdogs(VariableManager& variables, CnfFormula& cnf)
-        : variables_(variables), cnf_(cnf), base_(variables.max_var()) {}
+        : variables_(variables), cnf_(cnf), base_(variables.max_var()), last_(base_) {}
 
-    Handle group_bit(List sources) {
-        if (sources.empty()) return 0;
-        if (sources.size() == 1) return sources.front();
+    Handle group_bit(std::vector<Handle> sources) {
+        if (sources.empty())
+            return 0;
+        if (sources.size() == 1)
+            return sources.front();
         std::sort(sources.begin(), sources.end());
         const auto it = group_bits_.find(sources);
-        if (it != group_bits_.end()) return it->second;
-        Node node;
-        node.sources = sources;
-        const Handle output = add_node(std::move(node));
-        group_bits_.emplace(std::move(sources), output);
+        if (it != group_bits_.end())
+            return it->second;
+        const Handle output = allocate(1);
+        // Map keys are stable for the lifetime of the watchdog graph.
+        const auto inserted = group_bits_.emplace(std::move(sources), output);
+        ranges_.push_back({output, {}, {}, &inserted.first->first});
         return output;
     }
 
     List merge(const List& lhs, const List& rhs) {
-        if (lhs.empty()) return rhs;
-        if (rhs.empty()) return lhs;
+        if (lhs.empty())
+            return rhs;
+        if (rhs.empty())
+            return lhs;
         auto key = lhs < rhs ? std::make_pair(lhs, rhs) : std::make_pair(rhs, lhs);
         const auto found = mergers_.find(key);
-        if (found != mergers_.end()) return found->second;
-        auto inputs = std::make_shared<Merge>(Merge{lhs, rhs});
-        List output;
-        output.reserve(lhs.size() + rhs.size());
-        for (std::size_t i = 0; i < lhs.size() + rhs.size(); ++i) {
-            Node node;
-            node.merge = inputs;
-            node.index = i;
-            output.push_back(add_node(std::move(node)));
-        }
+        if (found != mergers_.end())
+            return found->second;
+        const auto count = lhs.size() + rhs.size();
+        const Handle first = allocate(count);
+        List output(first, 1, count);
+        ranges_.push_back({first, lhs, rhs, {}});
         mergers_.emplace(std::move(key), output);
         return output;
     }
 
-    List bucket(const List& leaves, std::size_t begin, std::size_t end,
-                std::size_t excluded) {
-        if (end - begin == 1) {
-            return begin == excluded || leaves[begin] == 0
-                ? List{} : List{leaves[begin]};
+    // Cache only upper subtrees, leaving small subtrees uncached. A
+    // bucket's output is consecutive, so two words suffice for a memo.
+    struct BucketMemo {
+        Handle first = 0;
+        std::size_t count = std::numeric_limits<std::size_t>::max();
+    };
+    using BucketCache = std::vector<BucketMemo>;
+
+    static std::size_t bucket_cache_size(std::size_t groups) {
+        if (groups < 32)
+            return 0;
+        std::size_t slots = 1;
+        while (groups > 16) {
+            groups = groups / 2 + groups % 2;
+            slots = 2 * slots + 1;
         }
+        return slots;
+    }
+
+    List bucket(const std::vector<Handle>& leaves, std::size_t begin, std::size_t end,
+                std::size_t excluded, BucketCache& cache, std::size_t slot = 0) {
+        if (end - begin == 1) {
+            return begin == excluded || leaves[begin] == 0 ? List{} : List(leaves[begin], 1, 1);
+        }
+        const bool cacheable = slot < cache.size() && (excluded < begin || excluded >= end);
+        if (cacheable && cache[slot].count != std::numeric_limits<std::size_t>::max())
+            return List(cache[slot].first, 1, cache[slot].count);
         const auto middle = begin + (end - begin) / 2;
-        // Explicit order makes auxiliary IDs and clause order reproducible.
-        auto left = bucket(leaves, begin, middle, excluded);
-        auto right = bucket(leaves, middle, end, excluded);
-        return merge(left, right);
+        const auto left_slot = slot < cache.size() ? 2 * slot + 1 : cache.size();
+        auto left = bucket(leaves, begin, middle, excluded, cache, left_slot);
+        auto right = bucket(leaves, middle, end, excluded, cache,
+                            left_slot < cache.size() ? left_slot + 1 : cache.size());
+        const auto output = merge(left, right);
+        if (cacheable)
+            cache[slot] = {output.first, output.count};
+        return output;
     }
 
     int materialize(Handle handle) {
-        if (handle <= base_) return static_cast<int>(handle);
-        const auto index = static_cast<std::size_t>(handle - base_ - 1);
-        if (nodes_[index].literal != 0) return nodes_[index].literal;
-        // Copy graph references before recursion: materialization adds clauses,
-        // but it does not create graph nodes.
+        if (handle <= base_)
+            return static_cast<int>(handle);
+        const auto found = literals_.find(handle);
+        if (found != literals_.end())
+            return found->second;
+        const auto range =
+            std::upper_bound(ranges_.begin(), ranges_.end(), handle,
+                             [](Handle value, const Range& r) { return value < r.first; });
+        if (range == ranges_.begin())
+            throw std::logic_error("structuredpb: invalid watchdog handle");
+        const auto& record = *std::prev(range);
         const int out = variables_.new_var();
-        nodes_[index].literal = out;
-        const auto merge_node = nodes_[index].merge;
-        if (!merge_node) {
-            for (Handle input : nodes_[index].sources)
+        literals_.emplace(handle, out);
+        if (record.sources) {
+            for (Handle input : *record.sources)
                 cnf_.add_clause({-materialize(input), out});
             return out;
         }
-        const auto k = nodes_[index].index;
-        const auto& left = merge_node->left;
-        const auto& right = merge_node->right;
-        if (k < left.size()) cnf_.add_clause({-materialize(left[k]), out});
-        if (k < right.size()) cnf_.add_clause({-materialize(right[k]), out});
+        const auto k = static_cast<std::size_t>(handle - record.first);
+        const auto& left = record.left;
+        const auto& right = record.right;
+        if (k < left.size())
+            cnf_.add_clause({-materialize(left[k]), out});
+        if (k < right.size())
+            cnf_.add_clause({-materialize(right[k]), out});
         // Only pairs whose counts imply this exact output are needed.
         const std::size_t first = k > right.size() ? k - right.size() : 0;
         for (std::size_t i = first; i < left.size() && i < k; ++i) {
@@ -98,29 +170,32 @@ public:
         return out;
     }
 
-private:
-    struct Merge { List left, right; };
-    struct Node {
-        List sources;
-        std::shared_ptr<const Merge> merge;
-        std::size_t index = 0;
-        int literal = 0;
+  private:
+    struct Range {
+        Handle first;
+        List left, right;
+        const std::vector<Handle>* sources = nullptr;
     };
 
-    Handle add_node(Node node) {
-        nodes_.push_back(std::move(node));
-        return static_cast<Handle>(base_) + static_cast<Handle>(nodes_.size());
+    Handle allocate(std::size_t count) {
+        if (count > static_cast<std::uint64_t>(std::numeric_limits<Handle>::max() - last_))
+            throw std::overflow_error("structuredpb: watchdog handle range exhausted");
+        const Handle first = last_ + 1;
+        last_ += static_cast<Handle>(count);
+        return first;
     }
 
     VariableManager& variables_;
     CnfFormula& cnf_;
     const int base_;
-    std::vector<Node> nodes_;
-    std::map<List, Handle> group_bits_;
+    Handle last_;
+    std::vector<Range> ranges_;
+    std::unordered_map<Handle, int> literals_;
+    std::map<std::vector<Handle>, Handle> group_bits_;
     std::map<std::pair<List, List>, List> mergers_;
 };
 
-}  // namespace
+} // namespace
 
 EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
                                  const EncodeOptions& options) const {
@@ -132,7 +207,8 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
     add_amo_groups(constraint, result.cnf, variables);
 
     std::unordered_map<int, Weight> weights;
-    for (const auto& term : constraint.terms) weights.emplace(term.lit, term.weight);
+    for (const auto& term : constraint.terms)
+        weights.emplace(term.lit, term.weight);
     std::vector<std::vector<WeightedLiteral>> groups(constraint.groups.size());
     std::vector<Weight> maxima(groups.size(), 0);
     Weight qmax = 0;
@@ -149,23 +225,47 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
         }
     }
 
-    if (qmax != 0) {
+    // Two limbs are enough for every leave-one-out capacity: once the
+    // total exceeds 2^65-1, removing any uint64_t group still exceeds UINT64_MAX.
+    Weight total = 0;
+    bool carry = false, exceeds_two_limbs = false;
+    for (Weight maximum : maxima) {
+        const Weight next = total + maximum;
+        if (next < total) {
+            if (carry) {
+                exceeds_two_limbs = true;
+                break;
+            }
+            carry = true;
+        }
+        total = next;
+    }
+
+    if (qmax != 0 && (exceeds_two_limbs || carry || total > constraint.bound)) {
         std::size_t p = 0;
-        for (Weight q = qmax; q > 1; q >>= 1U) ++p;
+        for (Weight q = qmax; q > 1; q >>= 1U)
+            ++p;
         const Weight scale = Weight{1} << p;
         SharedWatchdogs shared(variables, result.cnf);
-        std::vector<SharedWatchdogs::List> bits(p + 1, SharedWatchdogs::List(groups.size(), 0));
+        std::vector<std::vector<SharedWatchdogs::Handle>> bits(
+            p + 1, std::vector<SharedWatchdogs::Handle>(groups.size(), 0));
+        std::vector<SharedWatchdogs::BucketCache> bucket_cache(p + 1);
         bool bits_ready = false;
         auto prepare_bits = [&]() {
-            if (bits_ready) return;
+            if (bits_ready)
+                return;
             for (std::size_t r = 0; r <= p; ++r) {
                 for (std::size_t i = 0; i < groups.size(); ++i) {
-                    SharedWatchdogs::List sources;
+                    std::vector<SharedWatchdogs::Handle> sources;
                     for (const auto& term : groups[i])
-                        if ((term.weight >> r) & Weight{1}) sources.push_back(term.lit);
+                        if ((term.weight >> r) & Weight{1})
+                            sources.push_back(term.lit);
                     bits[r][i] = shared.group_bit(std::move(sources));
                 }
             }
+            const auto cache_size = SharedWatchdogs::bucket_cache_size(groups.size());
+            for (auto& cache : bucket_cache)
+                cache.resize(cache_size);
             bits_ready = true;
         };
 
@@ -174,24 +274,20 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
             // local watchdogs for literals in the same group.
             std::vector<SharedWatchdogs::List> buckets(p + 1);
             bool buckets_ready = false;
+            const Weight excluded_max = maxima[excluded];
+            const bool others_overflow = exceeds_two_limbs || (carry && total >= excluded_max);
+            const Weight capacity = total - excluded_max;
             for (const auto& term : groups[excluded]) {
                 const Weight remaining = constraint.bound - term.weight;
                 // If all other groups fit, this local implication is tautological.
-                Weight capacity = 0;
-                bool can_overflow = false;
-                for (std::size_t j = 0; j < groups.size(); ++j) {
-                    if (j == excluded) continue;
-                    if (maxima[j] > remaining - capacity) {
-                        can_overflow = true;
-                        break;
-                    }
-                    capacity += maxima[j];
-                }
-                if (!can_overflow) continue;
+                const bool can_overflow = others_overflow || capacity > remaining;
+                if (!can_overflow)
+                    continue;
                 if (!buckets_ready) {
                     prepare_bits();
                     for (std::size_t r = 0; r <= p; ++r)
-                        buckets[r] = shared.bucket(bits[r], 0, groups.size(), excluded);
+                        buckets[r] =
+                            shared.bucket(bits[r], 0, groups.size(), excluded, bucket_cache[r]);
                     buckets_ready = true;
                 }
 
@@ -201,19 +297,19 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
                 const Weight padding = scale - 1 - (remaining % scale);
                 SharedWatchdogs::List sum;
                 for (std::size_t r = 0; r <= p; ++r) {
-                    SharedWatchdogs::List carries;
-                    for (std::size_t j = 1; j < sum.size(); j += 2)
-                        carries.push_back(sum[j]);
-                    sum = shared.merge(buckets[r], carries);
+                    sum = shared.merge(buckets[r], sum.carries());
                     // A leading zero denotes a constant true threshold. Moving
                     // padding here shares phi and psi regardless of this bit.
-                    if ((padding >> r) & Weight{1}) sum.insert(sum.begin(), 0);
+                    if ((padding >> r) & Weight{1})
+                        sum.padded = true;
                 }
                 // m = quotient + 1; compare before converting or incrementing.
                 if (quotient < sum.size()) {
                     const auto overflow = sum[static_cast<std::size_t>(quotient)];
-                    if (overflow == 0) result.cnf.add_clause({-term.lit});
-                    else result.cnf.add_clause({-term.lit, -shared.materialize(overflow)});
+                    if (overflow == 0)
+                        result.cnf.add_clause({-term.lit});
+                    else
+                        result.cnf.add_clause({-term.lit, -shared.materialize(overflow)});
                 }
             }
         }
@@ -224,4 +320,4 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
     return result;
 }
 
-}  // namespace structuredpb
+} // namespace structuredpb

@@ -46,3 +46,76 @@ def test_late_deferred_pb_failure_does_not_leave_partial_hard_formula(monkeypatc
 
     assert model._pending_pb_constraints == before_pending
     assert model._hard == []
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("failure", ["compile", "convert"])
+def test_retry_after_deferred_pb_failure_preserves_constraints(monkeypatch, batch, failure):
+    model = Model()
+    model.set_merge_pb_optimization(batch)
+    color = model.enum("color", ["red", "blue"])
+    red, blue = color == "red", color == "blue"
+    a, b, c, d = (model.bool(name) for name in "abcd")
+    model &= red + a <= 1
+    model &= 2 * b + 3 * c + 4 * d <= 5
+
+    if failure == "compile":
+        owner, method = PBCompiler, "compile_batch_with_options"
+    else:
+        owner, method = Model, "_cnfplus_to_clausegroup"
+    original = getattr(owner, method)
+    calls = 0
+
+    def fail_on_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("synthetic deferred compilation failure")
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        replacement = staticmethod(fail_on_second) if failure == "compile" else fail_on_second
+        patch.setattr(owner, method, replacement)
+        with pytest.raises(RuntimeError, match="synthetic deferred compilation failure"):
+            model.solve()
+
+    assert model.solve(assumptions=[~red, ~blue]).status == "unsat"
+    assert model.solve(assumptions=[red, a]).status == "unsat"
+    assert model.solve(assumptions=[b, c, d]).status == "unsat"
+    assert model.solve(assumptions=[red, ~blue]).status == "sat"
+
+
+def test_posted_pb_constraint_snapshots_both_operands():
+    m = Model()
+    a, b, c = m.bool("a"), m.bool("b"), m.bool("c")
+    lhs, rhs = a + b, c + 1
+    m &= lhs <= rhs
+    lhs.add(1, inplace=True)
+    rhs.add(-1, inplace=True)
+    m &= a
+    m &= ~b
+    m &= ~c
+    assert m.solve().status == "sat"
+
+
+@pytest.mark.parametrize("materialize", [False, True])
+def test_conjunction_captures_clause_before_inplace_mutation(materialize):
+    m = Model()
+    xs = m.int_vector("x", 2, 0, 1)
+    a, b, c = (m.bool() for _ in range(3))
+    clause = a | b
+    derived = clause & xs.all_different()
+    if materialize:
+        tuple(derived)
+    clause.append(c, inplace=True)
+    m &= derived
+    assert m.solve(assumptions=[~a, ~b, c]).status == "unsat"
+
+
+def test_clause_literal_accessor_cannot_modify_implication():
+    m = Model()
+    a, b, c = (m.bool() for _ in range(3))
+    clause = a | b
+    clause.literals.clear()
+    m &= clause.implies(c)
+    assert m.solve(assumptions=[a, ~b, ~c]).status == "unsat"

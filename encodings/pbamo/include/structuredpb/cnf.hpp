@@ -30,12 +30,19 @@ struct CnfFormula {
     }
 
     void add_clause(std::initializer_list<int> clause) {
-        add_clause(Clause(clause));
+        // Append directly: short clauses need no temporary heap vector.
+        for (int lit : clause) {
+            if (lit == 0) {
+                throw std::invalid_argument("structuredpb: clause contains literal 0");
+            }
+            num_vars = std::max(num_vars, std::abs(lit));
+        }
+        clauses.append(clause.begin(), clause.size());
     }
 };
 
 class VariableManager {
-public:
+  public:
     explicit VariableManager(int top_id = 0) : max_var_(top_id) {
         if (top_id < 0) {
             throw std::invalid_argument("structuredpb: top_id must be non-negative");
@@ -51,10 +58,10 @@ public:
 
     int max_var() const { return max_var_; }
 
-private:
+  private:
     int max_var_;
 };
 
-}  // namespace structuredpb
+} // namespace structuredpb
 
 #endif

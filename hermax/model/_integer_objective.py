@@ -38,6 +38,8 @@ def lower_integer_objective(expr: "PBExpr | IntVar", model: "Model") -> PBExpr:
         width = owner.ub - owner.lb
         if not _uses_binary_objective(owner) or len(terms) != width:
             continue
+        if any(isinstance(term.coefficient, float) for term in terms):
+            continue
         if len({term.literal.id for term in terms}) != width:
             continue
         coefficient = terms[0].coefficient * (1 if terms[0].literal.polarity else -1)

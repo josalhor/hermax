@@ -89,8 +89,8 @@ def test_card_cache_atmost_reused_for_equivalent_constraints(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
-    m &= (a + b <= 1)
+    m &= a + b <= 1
+    m &= a + b <= 1
     m._commit_pb()
     assert calls["structured_auto_leq"] == 1
     assert calls["amo"] == 1
@@ -101,8 +101,8 @@ def test_card_cache_equals_reused(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b == 1)
-    m &= (a + b == 1)
+    m &= a + b == 1
+    m &= a + b == 1
     m._commit_pb()
     assert calls["structured_auto_eq"] == 1
     # Exactly-one uses the shared builder once; the repeated constraint is cached.
@@ -116,8 +116,8 @@ def test_card_cache_atleast_reused(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b >= 1)
-    m &= (a + b >= 1)
+    m &= a + b >= 1
+    m &= a + b >= 1
     m._commit_pb()
     assert calls["structured_auto_leq"] == 1
     assert calls["amo"] == 1
@@ -129,8 +129,8 @@ def test_pb_cache_leq_reused(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (2 * a + 3 * b <= 3)
-    m &= (2 * a + 3 * b <= 3)
+    m &= 2 * a + 3 * b <= 3
+    m &= 2 * a + 3 * b <= 3
     m._commit_pb()
     assert calls["pb_leq"] == 1
 
@@ -140,8 +140,8 @@ def test_pb_cache_geq_reused(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (2 * a + 3 * b >= 3)
-    m &= (2 * a + 3 * b >= 3)
+    m &= 2 * a + 3 * b >= 3
+    m &= 2 * a + 3 * b >= 3
     m._commit_pb()
     # Unified pipeline normalizes >= into a <= form over negated literals.
     assert calls["pb_leq"] == 1
@@ -153,8 +153,8 @@ def test_pb_cache_equals_reused(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (2 * a + 3 * b == 3)
-    m &= (2 * a + 3 * b == 3)
+    m &= 2 * a + 3 * b == 3
+    m &= 2 * a + 3 * b == 3
     m._commit_pb()
     assert calls["structured_auto_eq"] == 1
     assert calls["pb_equals"] == 1
@@ -165,8 +165,8 @@ def test_cache_key_distinguishes_bound(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
-    m &= (a + b <= 2)
+    m &= a + b <= 1
+    m &= a + b <= 2
     m._commit_pb()
     # second one is trivial true (sum<=2 with two unit vars), so no extra call
     assert calls["structured_auto_leq"] == 1
@@ -178,8 +178,8 @@ def test_cache_key_distinguishes_op(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
-    m &= (a + b >= 1)
+    m &= a + b <= 1
+    m &= a + b >= 1
     m._commit_pb()
     assert calls["structured_auto_leq"] == 2
     assert calls["amo"] == 2
@@ -191,8 +191,8 @@ def test_cache_key_normalizes_literal_order(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
-    m &= (b + a <= 1)
+    m &= a + b <= 1
+    m &= b + a <= 1
     m._commit_pb()
     assert calls["structured_auto_leq"] == 1
     assert calls["amo"] == 1
@@ -203,9 +203,9 @@ def test_cache_reused_when_model_grows_between_calls(monkeypatch):
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     m.bool("z")
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     m._commit_pb()
     assert calls["structured_auto_leq"] == 1
     assert calls["amo"] == 1
@@ -228,8 +228,8 @@ def test_cache_disabled_for_trivial_shortcircuit(monkeypatch):
     calls = _count_calls(monkeypatch)
     m = Model()
     a = m.bool("a")
-    m &= (1 * a >= 0)
-    m &= (1 * a >= 0)
+    m &= 1 * a >= 0
+    m &= 1 * a >= 0
     assert calls["card_atleast"] == 0
     assert calls["pb_geq"] == 0
 
@@ -238,7 +238,28 @@ def test_cache_entry_does_not_change_semantics_small_sat():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
-    m &= (a + b <= 1)
+    m &= a + b <= 1
+    m &= a + b <= 1
     r = m.solve(incremental=False)
     assert r.ok
+
+
+@pytest.mark.parametrize("post", ["deferred", "explicit", "same_constraint"])
+def test_mutating_compiled_pb_group_does_not_modify_cached_encoding(post):
+    m = Model()
+    a, b, c = (m.bool() for _ in range(3))
+    constraint = a + b <= 1
+    group = constraint.clauses()
+    group.extend(c, inplace=True)
+
+    if post == "deferred":
+        m &= a + b <= 1
+    elif post == "explicit":
+        m &= (a + b <= 1).clauses()
+    else:
+        m &= constraint.clauses()
+    assert m.solve(assumptions=[~c, a, ~b]).status == "sat"
+    assert m.solve(assumptions=[a, b]).status == "unsat"
+
+    m &= group
+    assert m.solve(assumptions=[~c]).status == "unsat"

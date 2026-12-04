@@ -206,11 +206,75 @@ def cmd_tests(args: argparse.Namespace) -> int:
     return _run(cmd)
 
 
+def cmd_format(args: argparse.Namespace) -> int:
+    """Format owned tests and native sources, never vendored solver code."""
+    uv = shutil.which("uv")
+    if uv is None:
+        print("Formatting requires uv (for pinned, isolated formatter tools).", file=sys.stderr)
+        return 2
+
+    def git_paths(*command: str) -> set[str]:
+        output = subprocess.check_output(["git", *command, "-z"], cwd=ROOT)
+        return {os.fsdecode(path) for path in output.split(b"\0") if path}
+
+    untracked = git_paths("ls-files", "--others", "--exclude-standard")
+    if args.changed:
+        paths = git_paths("diff", "--name-only", "HEAD") | untracked
+    else:
+        paths = git_paths("ls-files") | untracked
+    native_dirs = (
+        "bindings/",
+        "encodings/pbamo/",
+        "encodings/common/",
+        "encodings/integer_sum/",
+        "encodings/pblib/src/",
+        "hermax/internal/native/",
+        "tests/encoder/rggt_domain_oracles/",
+    )
+    native_suffixes = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
+    python_files, native_files = [], []
+    for path in sorted(paths):
+        if not (ROOT / path).is_file():
+            continue
+        suffix = Path(path).suffix
+        if path.startswith("tests/") and suffix == ".py":
+            python_files.append(path)
+        elif suffix in native_suffixes and (
+            path.startswith(native_dirs) or path == "tests/core/ctrlc_guard_probe.cpp"
+        ):
+            native_files.append(path)
+    commands = []
+    if args.scope in ("all", "tests") and python_files:
+        commands.append((
+            [uv, "tool", "run", "--from", "ruff==0.11.13", "ruff", "format",
+             "--line-length", "100", *(["--check"] if args.check else [])],
+            python_files,
+        ))
+    if args.scope in ("all", "cpp") and native_files:
+        commands.append((
+            [uv, "tool", "run", "--from", "clang-format==20.1.8", "clang-format",
+             *(["--dry-run", "--Werror"] if args.check else ["-i"])],
+            native_files,
+        ))
+    rc = 0
+    for cmd, files in commands:
+        # Keep argv bounded on Windows as well as POSIX.
+        for start in range(0, len(files), 80):
+            rc = _run(cmd + files[start:start + 80]) or rc
+    return rc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Cross-platform Hermax task runner.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    format_p = sub.add_parser("format", help="Format Python tests and owned C++ sources.")
+    format_p.add_argument("--scope", choices=("all", "tests", "cpp"), default="all")
+    format_p.add_argument("--check", action="store_true", help="Check without editing files.")
+    format_p.add_argument("--changed", action="store_true", help="Only staged, modified and new files.")
+    format_p.set_defaults(func=cmd_format)
 
     clean_p = sub.add_parser("clean", help="Remove local build/test artifacts.")
     clean_p.set_defaults(func=cmd_clean)

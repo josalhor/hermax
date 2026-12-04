@@ -1,5 +1,7 @@
 """Cumulative resource constraints with explicit posting and reification."""
 
+from heapq import nlargest, nsmallest
+
 from .expressions import (
     Clause,
     ClauseGroup,
@@ -34,17 +36,37 @@ class _CumulativeEncoding:
         self.jobs = jobs
         self.capacity = capacity
         self.begin = min((s.lb for s, _, _ in jobs), default=0)
-        self.end = max((s.ub + d + 1 for s, d, _ in jobs), default=0)
+        self.end = max((s.ub + 1 for s, _, _ in jobs), default=0)
         work = sum(s.ub - s.lb + 1 for s, _, _ in jobs)
         self.backend = (
             ("task" if work < self.end - self.begin else "time")
             if backend == "auto"
             else backend
         )
+        self._redundant = None
         self._positive = None
         self._negative = None
         self._variable_events = any(start._binary_primary for start, _, _ in jobs)
         self._point_loads = {}
+
+    def _cannot_overload(self):
+        if self._redundant is None:
+            if sum(demand for _, _, demand in self.jobs) <= self.capacity:
+                self._redundant = True
+            else:
+                events = {}
+                for start, duration, demand in self.jobs:
+                    end = start.ub + duration
+                    events[start.lb] = events.get(start.lb, 0) + demand
+                    events[end] = events.get(end, 0) - demand
+                load = 0
+                self._redundant = True
+                for time in sorted(events):
+                    load += events[time]
+                    if load > self.capacity:
+                        self._redundant = False
+                        break
+        return self._redundant
 
     def _load(self, time):
         if isinstance(time, IntVar):
@@ -105,7 +127,7 @@ class _CumulativeEncoding:
         if self._positive is not None:
             return self._positive
         m, parts = self.model, []
-        if not self.jobs:
+        if self._cannot_overload():
             self._positive = parts
             return parts
         m._get_bool_constant_literal(True)
@@ -113,9 +135,13 @@ class _CumulativeEncoding:
         if self.capacity == 0:
             self._positive = [False]
             return self._positive
-        for i, (si, di, ri) in enumerate(self.jobs):
-            for sj, dj, rj in self.jobs[i + 1 :]:
-                if ri + rj > self.capacity:
+        demands = [r for _, _, r in self.jobs]
+        largest = nlargest(2, demands)
+        if len(largest) == 2 and sum(largest) > self.capacity:
+            for i, (si, di, ri) in enumerate(self.jobs):
+                for sj, dj, rj in self.jobs[i + 1 :]:
+                    if ri + rj <= self.capacity:
+                        continue
                     left = si._relop_intvar(sj, "<=", di)
                     right = sj._relop_intvar(si, "<=", dj)
                     if left.is_empty() or right.is_empty():
@@ -127,10 +153,8 @@ class _CumulativeEncoding:
                     else:
                         selector = m.bool()
                         parts.extend((left.only_if(selector), right.only_if(~selector)))
-        if pairwise_only and all(r <= self.capacity for _, _, r in self.jobs) and all(
-            ri + rj > self.capacity
-            for i, (_, _, ri) in enumerate(self.jobs)
-            for _, _, rj in self.jobs[i + 1 :]
+        if pairwise_only and largest[0] <= self.capacity and (
+            len(largest) == 1 or sum(nsmallest(2, demands)) > self.capacity
         ):
             # Pairwise exclusion is sufficient when every pair overloads.
             # Do not cache this posting-only form: reification retains load
@@ -145,6 +169,9 @@ class _CumulativeEncoding:
 
     def negative_parts(self):
         if self._negative is not None:
+            return self._negative
+        if self._cannot_overload():
+            self._negative = [False]
             return self._negative
         m, parts, witnesses = self.model, [], []
         # Overload is witnessed at a time tick, or at an actual job start.

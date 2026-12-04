@@ -92,7 +92,10 @@ Output
 
 The original overlapping ``AMO`` / ``EO`` constraints are still emitted
 explicitly as clauses, so the overlap resolution policy only decides which
-partition is fed to the structured encoder.
+partition is fed to the structured encoder. When passing an explicit disjoint
+``groups`` partition to ``auto_leq(...)`` or ``auto_eq(...)`` instead, the caller
+must enforce those AMO facts separately. Use the direct ``leq(...)`` or
+``equals(...)`` API with ``emit_amo=True`` to emit partition AMOs explicitly.
 
 Overlap Policy
 --------------

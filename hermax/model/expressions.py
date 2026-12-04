@@ -1,5 +1,6 @@
 from __future__ import annotations
 import math
+from copy import copy
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 from hermax.utils import batcher_odd_even_unary_add_network
@@ -145,7 +146,10 @@ def sum_expr(iterable, start=0):
             model = item_model
             if model is None:
                 raise TypeError(f"Unsupported item for sum_expr(): {type(item)!r}")
-            constant = numeric_total
+            # Numeric-only sums retain Python's numeric semantics, but
+            # crossing into a PB expression requires an integer constant.
+            # Do not let the trusted constructor truncate a float.
+            constant = PBExpr.from_item(numeric_total).constant
             numeric_total = 0
         else:
             if item_model is not None and item_model is not model:
@@ -223,6 +227,15 @@ class ClauseGroup:
     def _copy_groups(groups: Sequence[Sequence[int]]) -> list[list[int]]:
         return [list(group) for group in groups]
 
+    def _copy(self) -> "ClauseGroup":
+        # The native clause buffer is shared until either wrapper is mutated.
+        return ClauseGroup._from_dimacs_trusted(
+            self._model,
+            self._clauses,
+            amo_groups=self._copy_groups(self._amo_groups),
+            eo_groups=self._copy_groups(self._eo_groups),
+        )
+
     def __len__(self) -> int:
         return len(self._clauses)
 
@@ -271,9 +284,10 @@ class ClauseGroup:
             raise _detection_error()
         _ensure_same_model_pair_fast(self, indicator)
 
+        source = _snapshot_formula(self)
+
         def build() -> ClauseGroup:
-            group = self._realize() if isinstance(self, DeferredClauseGroup) else self
-            clauses = tuple(group.iter_dimacs())
+            clauses = tuple(source.iter_dimacs())
             flag = self._model._lit_to_dimacs(indicator)
             if any(not clause for clause in clauses):
                 return ClauseGroup._from_dimacs_trusted(self._model, ((-flag,),))
@@ -305,7 +319,8 @@ class ClauseGroup:
             _ensure_same_model_pair_fast(self, other)
             # A pending deferred group intentionally has no clauses yet.
             # Preserve its builder rather than merging that empty storage.
-            return DeferredClauseGroup(self._model, lambda: self & other._realize())
+            left, right = map(_snapshot_formula, (self, other))
+            return DeferredClauseGroup(self._model, lambda: left & right._realize())
         if isinstance(other, Literal):
             _ensure_same_model_pair_fast(self, other)
             return ClauseGroup._from_dimacs_trusted(
@@ -425,7 +440,8 @@ class DeferredClauseGroup(ClauseGroup):
         if not isinstance(condition, Literal):
             raise _detection_error()
         _ensure_same_model_pair_fast(self, condition)
-        return DeferredClauseGroup(self._model, lambda: self._realize().only_if(condition))
+        source = _snapshot_formula(self)
+        return DeferredClauseGroup(self._model, lambda: source._realize().only_if(condition))
 
     def implies(self, target):
         raise _detection_error()
@@ -435,9 +451,11 @@ class DeferredClauseGroup(ClauseGroup):
             return _semantic_and(self, other)
         if isinstance(other, (Literal, Clause, ClauseGroup, DeferredClauseGroup)):
             _ensure_same_model_pair_fast(self, other)
-            if isinstance(other, DeferredClauseGroup):
-                return DeferredClauseGroup(self._model, lambda: self._realize() & other._realize())
-            return DeferredClauseGroup(self._model, lambda: self._realize() & other)
+            source = _snapshot_formula(self)
+            operand = _snapshot_formula(other)
+            if isinstance(operand, DeferredClauseGroup):
+                return DeferredClauseGroup(self._model, lambda: source._realize() & operand._realize())
+            return DeferredClauseGroup(self._model, lambda: source._realize() & operand)
         return NotImplemented
 
     def __iand__(self, other):
@@ -446,8 +464,9 @@ class DeferredClauseGroup(ClauseGroup):
     def extend(self, other, *, inplace: bool = False) -> "ClauseGroup":
         if not inplace:
             raise TypeError("ClauseGroup.extend() requires keyword argument inplace=True to mutate.")
-        group = self._realize()
+        group = self._realize()._copy()
         group.extend(other, inplace=True)
+        self._compiled = group
         self._clauses = group._clauses
         self._amo_groups = group._amo_groups
         self._eo_groups = group._eo_groups
@@ -543,6 +562,20 @@ class _BooleanComposition(_ReifiableClauseGroup):
     __slots__ = ()
 
 
+class _ConjoinedClauseGroup(_ReifiableClauseGroup):
+    """A conjunction whose operands can be traversed before compilation."""
+
+    __slots__ = ("_operands",)
+
+    def __init__(self, model, operands, positive_builder, negative_builder):
+        super().__init__(model, positive_builder, negative_builder)
+        self._operands = operands
+
+
+class _ExplicitConjoinedClauseGroup(_ConjoinedClauseGroup, _BooleanComposition):
+    __slots__ = ()
+
+
 def _semantic_group(source, positive, negative):
     group_type = _BooleanComposition if isinstance(source, _BooleanComposition) else _ReifiableClauseGroup
     return group_type(source._model, positive, negative)
@@ -566,25 +599,66 @@ def _negated_formula(formula):
     return formula.iff(value) & ~value
 
 
+def _snapshot_formula(formula):
+    """Capture formula operands without forcing deferred CNF generation."""
+    if isinstance(formula, Clause):
+        return Clause._from_dimacs_trusted(formula._model, formula.dimacs)
+    if type(formula) is ClauseGroup:
+        return formula._copy()
+    if isinstance(formula, (DeferredClauseGroup, IntRelation)):
+        return copy(formula)
+    return formula
+
+
 def _semantic_and(left, right) -> _ReifiableClauseGroup:
     """Conjoin formulas while retaining their semantic negations."""
     model = _ensure_same_model_pair_fast(left, right)
+    left, right = map(_snapshot_formula, (left, right))
+    operands = (left, right)
+
+    def leaves(*, negated=False):
+        stack = list(reversed(operands))
+        while stack:
+            formula = stack.pop()
+            if isinstance(formula, _ConjoinedClauseGroup):
+                # A materialized subtree can outlive mutations to its inputs.
+                source = formula._negative if negated else formula
+                if source is not None and source._compiled is None:
+                    stack.extend(reversed(formula._operands))
+                    continue
+            yield formula
 
     def positive():
-        a, b = _realized_group(left), _realized_group(right)
-        return ClauseGroup._from_dimacs_trusted(
-            model, a._clauses + b._clauses,
-            amo_groups=a._copy_groups(a._amo_groups) + b._copy_groups(b._amo_groups),
-            eo_groups=a._copy_groups(a._eo_groups) + b._copy_groups(b._eo_groups),
-        )
+        clauses = _ClauseStorage()
+        amo, eo = [], []
+        for formula in leaves():
+            group = _realized_group(formula)
+            clauses.extend(group._clauses)
+            amo.extend(group._copy_groups(group._amo_groups))
+            eo.extend(group._copy_groups(group._eo_groups))
+        return ClauseGroup._from_dimacs_trusted(model, clauses, amo_groups=amo, eo_groups=eo)
 
     def negative():
-        selector = model.bool()
-        return _negated_formula(left).only_if(selector) & _negated_formula(right).only_if(~selector)
+        formulas = list(leaves(negated=True))
+        if len(formulas) == 2:
+            selector = model.bool()
+            return _negated_formula(left).only_if(selector) & _negated_formula(right).only_if(~selector)
+        clauses = _ClauseStorage()
+        witnesses = []
+        for formula in formulas:
+            witness = model.bool()
+            witnesses.append(witness.id)
+            group = _realized_group(_negated_formula(formula).only_if(witness))
+            clauses.extend(group._clauses)
+        clauses.append(witnesses)
+        return ClauseGroup._from_dimacs_trusted(model, clauses)
 
-    if isinstance(left, _BooleanComposition) or isinstance(right, _BooleanComposition):
-        return _BooleanComposition(model, positive, negative)
-    return _ReifiableClauseGroup(model, positive, negative)
+    group_type = (
+        _ExplicitConjoinedClauseGroup
+        if isinstance(left, _BooleanComposition) or isinstance(right, _BooleanComposition)
+        else _ConjoinedClauseGroup
+    )
+    return group_type(model, operands, positive, negative)
 
 
 class IntRelation(_Reifiable, ClauseGroup):
@@ -605,6 +679,10 @@ class IntRelation(_Reifiable, ClauseGroup):
         self._reification_valid = True
 
     def extend(self, other, *, inplace: bool = False) -> ClauseGroup:
+        if inplace:
+            self._clauses = _ClauseStorage(self._clauses)
+            self._amo_groups = self._copy_groups(self._amo_groups)
+            self._eo_groups = self._copy_groups(self._eo_groups)
         super().extend(other, inplace=inplace)
         self._reification_valid = False
         return self
@@ -682,7 +760,7 @@ class Clause:
         if cache is None:
             cache = [self._model._dimacs_to_lit(int(x)) for x in self._dimacs]
             self._literals_cache = cache
-        return cache
+        return list(cache)
 
     @property
     def dimacs(self) -> tuple[int, ...]:
@@ -741,7 +819,8 @@ class Clause:
         if isinstance(other, DeferredClauseGroup):
             _ensure_same_model_pair_fast(self, other)
             # See ClauseGroup.__and__: retain pending deferred work.
-            return DeferredClauseGroup(self._model, lambda: self & other._realize())
+            left, right = map(_snapshot_formula, (self, other))
+            return DeferredClauseGroup(self._model, lambda: left & right._realize())
         if isinstance(other, Literal):
             _ensure_same_model_pair_fast(self, other)
             return ClauseGroup._from_dimacs_trusted(
@@ -779,10 +858,12 @@ class Clause:
         """
         if isinstance(target, (PBConstraint, _Reifiable)):
             _ensure_same_model_pair_fast(self, target)
+            source = _snapshot_formula(self)
+            target = _snapshot_formula(target)
 
             def positive() -> ClauseGroup:
                 result = ClauseGroup(self._model, [])
-                for lit in self.literals:
+                for lit in source.literals:
                     gated = target.only_if(lit)
                     group = gated.clauses() if isinstance(gated, PBConstraint) else gated
                     result.extend(_realized_group(group), inplace=True)
@@ -790,7 +871,7 @@ class Clause:
 
             def negative() -> ClauseGroup:
                 value = self._model.bool()
-                return target.iff(value) & ~value & self
+                return target.iff(value) & ~value & source
 
             return _ReifiableClauseGroup(self._model, positive, negative)
         # (a | b) -> X  == (a -> X) & (b -> X)
@@ -1352,7 +1433,11 @@ class MaxExpr(_LazyIntExpr):
 
 
 class PBExpr(_PBComparable):
-    """Pseudo-Boolean expression (weighted sum of literals / lifted Int variables)."""
+    """A weighted sum of Boolean literals and semantic integer operands.
+
+    Integer operands remain in int_terms until an explicit lowering step.
+    terms contains only the Boolean part of the unlowered expression.
+    """
     __slots__ = ("_model", "terms", "constant", "int_terms", "_collapsed", "_term_index", "_literal_ceiling")
 
     def __init__(
@@ -1580,8 +1665,9 @@ class PBExpr(_PBComparable):
     def from_item(cls, item) -> "PBExpr":
         """Convert a supported item into a ``PBExpr``.
 
-        Supported inputs: ``PBExpr``, ``Term``, ``Literal``, ``IntVar``, and
-        integer constants.
+        Supported inputs: ``PBExpr``, ``Term``, ``Literal``, integer variables,
+        lazy integer expressions, and integer constants. Integer operands
+        are preserved until compilation, independently of objective settings.
         """
         if isinstance(item, PBExpr):
             return item
@@ -1589,9 +1675,10 @@ class PBExpr(_PBComparable):
             return cls._from_terms_trusted(item.literal._model, [item], 0, collapsed=True)
         if isinstance(item, Literal):
             return cls._from_terms_trusted(item._model, [Term(1, item)], 0, collapsed=True)
-        if isinstance(item, IntVar):
-            return item._as_pbexpr()
-        if isinstance(item, _LazyIntExpr):
+        # Keep arithmetic operands independent of objective configuration.
+        # Hard compilation lowers these exactly; objective compilation first
+        # quantizes the original coefficients, not representation bits.
+        if isinstance(item, (IntVar, _LazyIntExpr)):
             return cls._from_terms_trusted(item._model, [], 0, int_terms=[(1, item)], collapsed=True)
         if isinstance(item, int) and not isinstance(item, bool):
             # PB constraints use integer constants. Do not accept floats here:
@@ -1632,7 +1719,7 @@ class PBExpr(_PBComparable):
         _ensure_model(model, self)
         base = PBExpr._from_terms_trusted(model, self.terms, self.constant, collapsed=self._collapsed)
         return sum_expr(
-            (coeff * (item._realize() if isinstance(item, _LazyIntExpr) else item)
+            (coeff * (item._realize() if isinstance(item, _LazyIntExpr) else item)._as_pbexpr()
              for coeff, item in self.int_terms),
             start=base,
         )
@@ -1783,9 +1870,15 @@ class PBConstraint:
         conditions: Sequence[Literal] | None = None,
     ):
         self._model = model
-        self._lhs = lhs
+        self._lhs = PBExpr._from_terms_trusted(
+            model, lhs.terms, lhs.constant, int_terms=lhs.int_terms,
+            collapsed=lhs._collapsed, literal_ceiling=lhs._literal_ceiling,
+        )
         self._op = op
-        self._rhs = rhs
+        self._rhs = PBExpr._from_terms_trusted(
+            model, rhs.terms, rhs.constant, int_terms=rhs.int_terms,
+            collapsed=rhs._collapsed, literal_ceiling=rhs._literal_ceiling,
+        )
         self._conditions = tuple(conditions or ())
         self._compiled: ClauseGroup | None = None
 
@@ -1884,14 +1977,13 @@ class PBConstraint:
         )
 
     def clauses(self) -> ClauseGroup:
-        """Compile to a :class:`ClauseGroup` and cache the result."""
-        if self._compiled is not None:
-            return self._compiled
-        group = self._model._compile_pb_compare(self._lhs, self._op, self._rhs)
-        for cond in self._conditions:
-            group = group.only_if(cond)
-        self._compiled = group
-        return group
+        """Return an independently mutable clause group from the cached encoding."""
+        if self._compiled is None:
+            group = self._model._compile_pb_compare(self._lhs, self._op, self._rhs)
+            for cond in self._conditions:
+                group = group.only_if(cond)
+            self._compiled = group
+        return self._compiled._copy()
 
     def __repr__(self) -> str:
         return f"PBConstraint(op={self._op!r}, gated={len(self._conditions)})"

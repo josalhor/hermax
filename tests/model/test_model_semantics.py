@@ -70,7 +70,7 @@ def test_pbexpr_offsets_are_allowed_and_normalize_semantically():
     m1 = Model()
     x1 = m1.bool("x1")
     y1 = m1.bool("y1")
-    m1 &= (x1 + y1 + 2 <= 3)
+    m1 &= x1 + y1 + 2 <= 3
     r1 = m1.solve()
     assert r1.ok
     # x1+y1 <= 1
@@ -79,7 +79,7 @@ def test_pbexpr_offsets_are_allowed_and_normalize_semantically():
     m2 = Model()
     x2 = m2.bool("x2")
     y2 = m2.bool("y2")
-    m2 &= (x2 + y2 <= 1)
+    m2 &= x2 + y2 <= 1
     r2 = m2.solve()
     assert r2.ok
     assert int(r2[x2]) + int(r2[y2]) <= 1
@@ -95,7 +95,7 @@ def test_clausegroup_is_its_own_type_and_exposes_clauses():
     a = model.bool("a")
     b = model.bool("b")
 
-    pb = (a + b <= 1)
+    pb = a + b <= 1
     assert isinstance(pb, PBConstraint)
     cg = pb.clauses()
     assert isinstance(cg, ClauseGroup)
@@ -123,7 +123,7 @@ def test_pbconstraint_only_if_and_implies_literal_are_supported_and_chainable():
     c = model.bool("c")
     d = model.bool("d")
 
-    pb = (a + b <= 1)
+    pb = a + b <= 1
     assert isinstance(pb.only_if(c), PBConstraint)
     out = pb.implies(d)
     assert isinstance(out, (PBConstraint, ClauseGroup))
@@ -149,10 +149,14 @@ def test_int_unary_width_matches_inclusive_upper_bound_span():
 
     expr = a + speed
     assert isinstance(expr, PBExpr)
-    assert len(expr.terms) == 1 + (4 - 0)
+    assert len(expr.terms) == 1
+    assert expr.int_terms == [(1, speed)]
+    assert len(expr._realize_int_terms(model).terms) == 1 + (4 - 0)
 
     scaled = 3 * speed
     assert isinstance(scaled, PBExpr)
+    assert scaled.int_terms == [(3, speed)]
+    scaled = scaled._realize_int_terms(model)
     assert len(scaled.terms) == (4 - 0)
     assert all(term.coefficient == 3 for term in scaled.terms)
 
@@ -189,6 +193,6 @@ def test_enum_equality_between_two_enums_is_clausegroup_todo_shape():
     color1 = model.enum("color1", choices=["red", "green", "blue"])
     color2 = model.enum("color2", choices=["red", "green", "blue"])
 
-    eq = (color1 == color2)
+    eq = color1 == color2
     assert isinstance(eq, ClauseGroup)
     # Exact clause shape intentionally unspecified for now.

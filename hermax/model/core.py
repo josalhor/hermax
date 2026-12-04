@@ -151,7 +151,7 @@ class _ObjectiveProxy:
         validate_numeric_objective(self._model, expression)
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, expression, lower=bool(value))
+        snapshot = prepare_objective(self._model, expression)
         weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
         self._change_lit_weights(weights, offset)
         return ObjectiveTerm(self, snapshot, value, weights, offset)
@@ -174,7 +174,7 @@ class _ObjectiveProxy:
         m = self._model
         scaled, raw = m._coerce_soft_weight(weight, allow_zero=True)
         value = raw if m._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression, lower=bool(value))
+        snapshot = prepare_objective(self._model, term._expression)
         weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
         self._change_lit_weights(weights, offset, old_weights=term._weights, old_offset=term._offset)
         term._expression = snapshot
@@ -290,7 +290,7 @@ class _TierObjectiveProxy:
         value = raw if self._model._objective_precision_decimals is not None else scaled
         if self._model._objective_precision_decimals is None and isinstance(value, float) and not value.is_integer():
             raise ValueError("Fractional tier weights require objective precision.")
-        snapshot = prepare_objective(self._model, expression, lower=bool(value))
+        snapshot = prepare_objective(self._model, expression)
         weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
         if not value:
             return ObjectiveTerm(self, snapshot, value, weights, offset, tier=tier)
@@ -315,7 +315,7 @@ class _TierObjectiveProxy:
             raise ValueError("Fractional updates require objective precision; call set_objective_precision().")
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression, lower=bool(value))
+        snapshot = prepare_objective(self._model, term._expression)
         weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
         entry = self._ensure_tier(term._tier)
         for dim in term._weights.keys() | weights.keys():
@@ -583,7 +583,11 @@ class _IncrementalCoordinator:
             else:
                 self.ip_solver.add_soft_unit(soft_lit, weight)
         else:
+            # Even variables absent from the clauses are owned by the
+            # model. Reserve them before allocating backend-only IDs.
+            self._reserve_ip_vars(m._top_id())
             relax = self._ip_next_var()
+            m._reserve_literal_ids_up_to(relax)
             self.ip_solver.add_soft_relaxed(lits, weight, relax)
             soft_lit, total = -int(relax), weight
         self.soft_lit_by_id[sid] = soft_lit
@@ -1130,6 +1134,8 @@ class Model:
         Notes:
             Precision applies to objective entry points (``model.obj``,
             ``model.tier_obj``, and ``add_soft`` weight parsing).
+            Numeric objective coefficients are scaled and rounded before
+            threshold compression and conversion to soft clauses.
             PB/Card arithmetic constraints still require integer coefficients
             and constants.
         """
@@ -1180,8 +1186,8 @@ class Model:
 
         if not isinstance(weight, (int, float)):
             raise ValueError("Soft weight must be int/float when objective precision is enabled.")
-        raw = float(weight)
-        if not math.isfinite(raw):
+        raw = weight
+        if isinstance(raw, float) and not math.isfinite(raw):
             raise ValueError("Objective weight must be finite.")
         if allow_zero:
             if raw < 0:
@@ -1196,12 +1202,14 @@ class Model:
         else:
             if scaled <= 0:
                 raise ValueError("Soft weight rounds to zero for current precision.")
-        return int(scaled), float(raw)
+        return scaled, raw
 
     def _format_objective_cost(self, scaled_cost: int | float) -> int | float:
         if self._objective_precision_decimals is None:
             return scaled_cost if isinstance(scaled_cost, float) else int(scaled_cost)
-        return round(float(scaled_cost) / float(self._objective_precision_scale), int(self._objective_precision_decimals))
+        if self._objective_precision_decimals == 0:
+            return int(scaled_cost)
+        return round(float(scaled_cost) / float(self._objective_precision_scale), self._objective_precision_decimals)
 
     @staticmethod
     def _is_integral_number(x) -> bool:
@@ -1222,6 +1230,18 @@ class Model:
         for c, _v in expr.int_terms:
             if not self._is_integral_number(c):
                 raise ValueError("PB/Card constraints require integer coefficients. Use objective precision for fractional objective weights.")
+
+    def _lower_hard_pb(self, expression: PBExpr) -> PBExpr:
+        """Lower an arithmetic expression exactly for hard-constraint compilation.
+
+        Objective quantization is deliberately not part of this boundary.
+        All encoder entry points must receive integer Boolean terms, never
+        silently discard the semantic integer operands.
+        """
+        _ensure_model(self, expression)
+        lowered = expression._realize_int_terms(self)
+        self._validate_integral_pbexpr(lowered)
+        return lowered
 
     @property
     def obj(self) -> _ObjectiveProxy:
@@ -1535,27 +1555,44 @@ class Model:
         self._pending_literal_defs[lit.id] = ClauseGroup(self, [*existing, *group])
 
     def _ensure_literal_def_realized(self, lit: Literal) -> None:
-        lit_id = lit.id
-        if lit_id in self._realized_literal_defs:
-            return
-        group = self._pending_literal_defs.get(lit_id)
-        if group is None:
-            return
-        if lit_id in self._realizing_literal_defs:
-            return
-        self._realizing_literal_defs.add(lit_id)
+        pending = self._pending_literal_defs
+        realized = self._realized_literal_defs
+        active = self._realizing_literal_defs
+        posted = self._realized_definition_group_ids
+        stack = []
+
+        def dependencies(group):
+            for clause in group:
+                yield from clause
+
+        def visit(lit_id, defining=None):
+            group = pending.get(lit_id)
+            # One definition can supply several output literals.
+            if group is None or group is defining or lit_id in realized or lit_id in active:
+                return False
+            if id(group) in posted:
+                realized.add(lit_id)
+                return False
+            active.add(lit_id)
+            stack.append((lit_id, group, dependencies(group)))
+            return True
+
         try:
-            group_id = id(group)
-            if group_id in self._realized_definition_group_ids:
-                self._realized_literal_defs.add(lit_id)
-                return
-            self._ensure_deferred_defs_in_group(group, defining=True)
-            if group_id not in self._realized_definition_group_ids:
-                self._hard.extend(group)
-                self._realized_definition_group_ids.add(group_id)
-            self._realized_literal_defs.add(lit_id)
+            visit(lit.id)
+            while stack:
+                lit_id, group, literals = stack[-1]
+                for dim in literals:
+                    if visit(abs(dim), group):
+                        break
+                else:
+                    if id(group) not in posted:
+                        self._hard.extend(group)
+                        posted.add(id(group))
+                    realized.add(lit_id)
+                    active.discard(lit_id)
+                    stack.pop()
         finally:
-            self._realizing_literal_defs.discard(lit_id)
+            active.difference_update(lit_id for lit_id, _, _ in stack)
 
     def _ensure_all_pending_literal_defs_realized(self) -> None:
         if len(self._realized_literal_defs) == len(self._pending_literal_defs):
@@ -1565,7 +1602,7 @@ class Model:
             if lit is not None:
                 self._ensure_literal_def_realized(lit)
 
-    def _ensure_deferred_defs_in_group(self, group: Iterable[Sequence[int]], *, defining: bool = False) -> None:
+    def _ensure_deferred_defs_in_group(self, group: Iterable[Sequence[int]]) -> None:
         pending_defs = self._pending_literal_defs
         if len(self._realized_literal_defs) == len(pending_defs):
             return
@@ -1577,9 +1614,6 @@ class Model:
         for clause in group:
             for dim in clause:
                 lit_id = dim if dim > 0 else -dim
-                # A definition group supplies all its own registered outputs.
-                if defining and pending_defs.get(lit_id) is group:
-                    continue
                 if realized_contains(lit_id) or not pending_contains(lit_id):
                     continue
                 lit = get_lit(lit_id)
@@ -2117,7 +2151,9 @@ class Model:
         countable = all(item.ub - item.lb == 1 for item in items_list)
         if countable:
             expression = sum_expr(items_list)
-            count = _EncoderDispatch._extract_unit_bool_sum_affine(self, expression)
+            count = _EncoderDispatch._extract_unit_bool_sum_affine(
+                self, expression._realize_int_terms(self)
+            )
             countable = count is not None and len(count[0]) == len(items_list)
         compact = not fixed_sum and not countable and sum_tree_exceeds_limit(
             item.ub - item.lb for item in items_list
@@ -2673,10 +2709,8 @@ class Model:
     def _compile_pb_compare(self, lhs: PBExpr, op: str, rhs: PBExpr) -> ClauseGroup:
         with self.profile_scope("compile_pb_compare", metadata={"op": op}):
             _ensure_model(self, lhs, rhs)
-            lhs_r = lhs._realize_int_terms(self)
-            rhs_r = rhs._realize_int_terms(self)
-            self._validate_integral_pbexpr(lhs_r)
-            self._validate_integral_pbexpr(rhs_r)
+            lhs_r = self._lower_hard_pb(lhs)
+            rhs_r = self._lower_hard_pb(rhs)
             if op == "!=":
                 # Encode A != B as (A < B) OR (A > B) via a branch selector.
                 sel = self.bool()
@@ -2701,11 +2735,11 @@ class Model:
             if cached is not None:
                 if self._debug_level >= self.DEBUG_COMPILE:
                     self._debug(self.DEBUG_COMPILE, "pb_cache hit")
-                return cached
+                return cached._copy()
             if self._debug_level >= self.DEBUG_COMPILE:
                 self._debug(self.DEBUG_COMPILE, "pb_cache miss")
             group = _EncoderDispatch.compile(self, lhs_r, op, rhs_r)
-            self._pb_clause_cache[key] = group
+            self._pb_clause_cache[key] = group._copy()
             return group
 
     def _defer_pb_constraint(self, constraint: PBConstraint) -> None:
@@ -2797,8 +2831,8 @@ class Model:
         self._register_amo_group(group, exactly_one=False)
 
     def _analyze_deferred_pb_constraint(self, constraint: PBConstraint) -> dict[str, object]:
-        lhs_r = constraint._lhs._realize_int_terms(self)
-        rhs_r = constraint._rhs._realize_int_terms(self)
+        lhs_r = self._lower_hard_pb(constraint._lhs)
+        rhs_r = self._lower_hard_pb(constraint._rhs)
         pairs, const = _EncoderDispatch._normalize_pb(lhs_r, rhs_r)
         cmp_op, bound = _EncoderDispatch._bound_from_zero_compare(constraint._op, const)
         lits = [lit for _, lit in pairs]
@@ -2834,17 +2868,15 @@ class Model:
         """Compile eager PB fast paths now, but classify PB/Card fallback for deferral."""
         with self.profile_scope("prepare_pb_constraint", metadata={"op": constraint._op}):
             _ensure_model(self, constraint)
-            # Any comparator that still originates from IntVar / lazy-int arithmetic
-            # should keep the historical eager behavior. Those constraints may lower
-            # through specialized fast paths or through the generic PB encoder, but
-            # callers and existing tests expect their side effects immediately.
-            if constraint._lhs.int_terms or constraint._rhs.int_terms:
-                group = constraint.clauses()
-                return group
-            lhs_r = constraint._lhs._realize_int_terms(self)
-            rhs_r = constraint._rhs._realize_int_terms(self)
-            self._validate_integral_pbexpr(lhs_r)
-            self._validate_integral_pbexpr(rhs_r)
+            # Lazy derived integer operations keep their eager posting behavior.
+            # Ordinary integer operands are lowered before choosing a fast path,
+            # just like any other arithmetic expression.
+            if any(isinstance(item, _LazyIntExpr)
+                   for expr in (constraint._lhs, constraint._rhs)
+                   for _, item in expr.int_terms):
+                return constraint.clauses()
+            lhs_r = self._lower_hard_pb(constraint._lhs)
+            rhs_r = self._lower_hard_pb(constraint._rhs)
 
             if uses_binary_integer(self, lhs_r, rhs_r):
                 group = self._compile_pb_compare(lhs_r, constraint._op, rhs_r)
@@ -2959,6 +2991,7 @@ class Model:
             pending, self._pending_pb_constraints = self._pending_pb_constraints, []
 
             batch_entries: list[tuple[_DeferredPBEntry, PBItem]] = []
+            staged_groups: list[ClauseGroup] = []
 
             def _rollback() -> None:
                 # Deferred compilation must be all-or-nothing: callers can
@@ -2976,13 +3009,11 @@ class Model:
                     elif item.cmp_op == "==":
                         self._register_amo_group(item.lits, exactly_one=True)
 
-            def _integrate_group(group: ClauseGroup, conditions: Sequence[Literal]) -> ClauseGroup:
-                final_group = group
+            def _stage_group(group: ClauseGroup, conditions: Sequence[Literal] = ()) -> None:
                 for cond in conditions:
-                    final_group = final_group.only_if(cond)
-                self._ensure_deferred_defs_in_group(final_group)
-                self._hard.extend(final_group)
-                return final_group
+                    group = group.only_if(cond)
+                self._hard.extend(group)
+                staged_groups.append(group)
 
             def _compile_single(item: PBItem) -> ClauseGroup:
                 if self._debug_level >= self.DEBUG_COMPILE:
@@ -3005,11 +3036,11 @@ class Model:
                         merge_pb_optimization=False,
                         kmerge_config=self._kmerge_config,
                     )
+                    assert len(cnfs) == 1
+                    return self._cnfplus_to_clausegroup(cnfs[0])
                 except Exception:
                     _rollback()
                     raise
-                assert len(cnfs) == 1
-                return self._cnfplus_to_clausegroup(cnfs[0])
 
             prepared_entries: list[tuple[int, _DeferredPBEntry, PBItem, tuple[str, int, tuple[tuple[int, int], ...]], bool]] = []
             for idx, entry in enumerate(pending):
@@ -3048,7 +3079,7 @@ class Model:
                     if cached is not None:
                         if self._debug_level >= self.DEBUG_COMPILE:
                             self._debug(self.DEBUG_COMPILE, "pb_cache hit")
-                        _integrate_group(cached, entry.constraint._conditions if has_conditions else ())
+                        _stage_group(cached, entry.constraint._conditions)
                         _register_post_compile(pb_item, allow=not has_conditions)
                         continue
                     if self._debug_level >= self.DEBUG_COMPILE:
@@ -3057,7 +3088,7 @@ class Model:
                     if has_conditions:
                         group = _compile_single(pb_item)
                         self._pb_clause_cache[cache_key] = group
-                        _integrate_group(group, entry.constraint._conditions)
+                        _stage_group(group, entry.constraint._conditions)
                         _register_post_compile(pb_item, allow=False)
                         continue
 
@@ -3073,7 +3104,7 @@ class Model:
 
                     group = _compile_single(pb_item)
                     self._pb_clause_cache[cache_key] = group
-                    _integrate_group(group, ())
+                    _stage_group(group)
                     _register_post_compile(pb_item, allow=True)
 
             if batch_entries:
@@ -3086,14 +3117,18 @@ class Model:
                         merge_pb_optimization=bool(self._merge_pb_optimization_enabled),
                         kmerge_config=self._kmerge_config,
                     )
+                    for cnf in cnfs:
+                        _stage_group(self._cnfplus_to_clausegroup(cnf))
                 except Exception:
                     _rollback()
                     raise
-                for cnf in cnfs:
-                    group = self._cnfplus_to_clausegroup(cnf)
-                    _integrate_group(group, ())
                 for _entry, item in batch_entries:
                     _register_post_compile(item, allow=True)
+
+            # Posting definitions updates their realization state. Wait until
+            # compilation and conversion succeed before updating that state.
+            for group in staged_groups:
+                self._ensure_deferred_defs_in_group(group)
 
             if self._debug_level >= self.DEBUG_DELTA:
                 self._debug(
@@ -3116,7 +3151,9 @@ class Model:
         if self._soft:
             raise ValueError("Model contains soft clauses; use to_wcnf() instead.")
         self._prepare_encoding()
-        return _hard_to_cnf(self._hard)
+        cnf = _hard_to_cnf(self._hard)
+        cnf.nv = max(cnf.nv, self._top_id())
+        return cnf
 
     def to_wcnf(self) -> WCNF:
         """Export hard and soft constraints to a native Hermax WCNF."""
@@ -3126,6 +3163,7 @@ class Model:
             if weight <= 0:
                 continue
             wcnf.append(self._clause_to_dimacs_list(clause), weight=weight)
+        wcnf.nv = max(wcnf.nv, self._top_id())
         return wcnf
 
     def _soft_weight_gcd(self) -> int:
@@ -3156,6 +3194,7 @@ class Model:
             merged_soft[signature] = merged_soft.get(signature, 0) + ww
         for clause, weight in merged_soft.items():
             wcnf.append(list(clause), weight=weight)
+        wcnf.nv = max(wcnf.nv, self._top_id())
         return wcnf, g
 
     def decode_model(self, model_lits: Sequence[int]) -> AssignmentView:
@@ -3574,6 +3613,9 @@ class Model:
             formula = formula_override
             soft_gcd = 1
             objective_constant = self._objective_constant if objective_constant_override is None else objective_constant_override
+        assumptions_dimacs = self._coerce_assumptions(assumptions)
+        formula.nv = max(formula.nv, self._top_id(),
+                         max(map(abs, assumptions_dimacs), default=0))
         if soft_gcd > 1 and self._debug_level >= self.DEBUG_COMPILE:
             self._debug(self.DEBUG_COMPILE, f"soft_gcd optimize factor={soft_gcd}")
 
@@ -3652,7 +3694,7 @@ class Model:
                 )
             _replay_into_existing_instance(ip_solver, formula)
             ip_solver.solve(
-                assumptions=self._coerce_assumptions(assumptions),
+                assumptions=assumptions_dimacs,
                 raise_on_abnormal=bool(raise_on_abnormal),
                 time_limit=time_limit,
             )
