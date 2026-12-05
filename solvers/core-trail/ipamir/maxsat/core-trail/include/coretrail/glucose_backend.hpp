@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -21,7 +22,7 @@ class GlucoseBackend {
 
     void ensure_vars(int max_var);
     bool add_clause(const std::vector<int>& clause);
-    bool add_clause(const int* literals, size_t count);
+    bool add_clause(const int* literals, std::size_t count);
     bool solve(const std::vector<int>& assumptions);
     std::pair<bool, std::vector<int>> prop_check(const std::vector<int>& assumptions,
                                                  int phase_saving = 0);

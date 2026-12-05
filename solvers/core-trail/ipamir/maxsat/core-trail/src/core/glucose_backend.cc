@@ -32,11 +32,11 @@ bool GlucoseBackend::add_clause(const std::vector<int>& clause) {
     return add_clause(clause.data(), clause.size());
 }
 
-bool GlucoseBackend::add_clause(const int* literals, size_t count) {
+bool GlucoseBackend::add_clause(const int* literals, std::size_t count) {
     if (p_->inconsistent)
         return false;
     int maxv = 0;
-    for (size_t i = 0; i < count; ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         int l = literals[i];
         int v = l > 0 ? l : -l;
         if (v > maxv)
@@ -45,7 +45,7 @@ bool GlucoseBackend::add_clause(const int* literals, size_t count) {
     ensure_vars(maxv);
     auto& cl = p_->clause_buffer;
     cl.clear();
-    for (size_t i = 0; i < count; ++i)
+    for (std::size_t i = 0; i < count; ++i)
         cl.push(to_lit(literals[i]));
     const bool accepted = p_->solver.addClause(cl);
     if (!accepted)
