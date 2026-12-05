@@ -14,13 +14,13 @@ Use:
 
 Rules:
 
-* ``to_cnf()`` requires the model to contain **no soft clauses**
-* ``to_wcnf()`` exports both hard and soft clauses
+* ``to_cnf()`` requires the model to contain **no soft clauses or tier objectives**
+* ``to_wcnf()`` exports both hard and soft clauses for a one-shot solve.
 
 Formula exports support interchange with PySAT. Call ``to_pysat()``
 on an exported formula when a PySAT object is required.
 
-``to_cnf()`` raises ``ValueError`` if soft clauses are present.
+``to_cnf()`` raises ``ValueError`` if objectives are present.
 
 Numeric objectives
 ------------------
@@ -235,8 +235,8 @@ Supported forms:
 
 * pass a solver **class** / factory (the model exports WCNF and the solver is
   constructed with ``formula=...``)
-* pass a solver **instance** (the model is replayed into that instance through
-  the IPAMIR API)
+* pass a fresh solver **instance** (the model is replayed into that instance
+  through the IPAMIR API).
 
 Examples:
 

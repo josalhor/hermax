@@ -18,13 +18,10 @@ namespace rc2 {
 
 // Kept only for source compatibility with rc2_solver.cc.
 // This replacement ignores overlap policy entirely.
-enum DagOverlapPolicy {
-    DAG_OVERLAP_NONE = 0,
-    DAG_OVERLAP_EXPLOIT = 1
-};
+enum DagOverlapPolicy { DAG_OVERLAP_NONE = 0, DAG_OVERLAP_EXPLOIT = 1 };
 
 class ItotDag {
-public:
+  public:
     struct BuildResult {
         TotTree* root{nullptr};
         std::vector<int> rels_used;
@@ -32,14 +29,9 @@ public:
         std::string key;
     };
 
-    BuildResult build_counter(
-        const std::vector<int>& rels,
-        unsigned rhs,
-        int overlap_policy,
-        int& top,
-        const std::vector<std::vector<int>>& hard_clauses,
-        ClauseSet& delta
-    ) {
+    BuildResult build_counter(const std::vector<int>& rels, unsigned rhs, int overlap_policy,
+                              int& top, const std::vector<std::vector<int>>& hard_clauses,
+                              ClauseSet& delta) {
         (void)overlap_policy;
         (void)hard_clauses;
 
@@ -48,6 +40,9 @@ public:
             throw std::runtime_error("ItotDag::build_counter: empty input set");
         }
 
+        for (int lit : inputs)
+            if (lit == INT_MIN || lit > top || lit < -top)
+                throw std::invalid_argument("Totalizer input outside allocated ID floor");
         std::string key = lits_key(inputs);
 
         auto it = exact_cache_.find(key);
@@ -57,50 +52,48 @@ public:
                 throw std::runtime_error("ItotDag::build_counter: cached null root");
             }
 
-            ClauseSet inc;
-            itot_increase(root, inc, rhs, top);
-            append_delta(delta, inc);
+            itot_increase(root, delta, rhs, top);
 
             validate_counter(root, inputs.size(), rhs, "cached");
             return {root, std::move(inputs), true, std::move(key)};
         }
 
-        TotTree* root = build_tree(inputs, rhs, top, delta);
-        validate_counter(root, inputs.size(), rhs, "new");
-
-        exact_cache_.emplace(key, root);
-        return {root, std::move(inputs), false, std::move(key)};
+        // A failed new counter must not publish IDs, clauses, or ownership.
+        const size_t old_owned = owned_.size(), old_delta = delta.size();
+        int staged_top = top;
+        try {
+            TotTree* root = build_tree(rels, rhs, staged_top, delta);
+            validate_counter(root, inputs.size(), rhs, "new");
+            exact_cache_.emplace(key, root);
+            top = staged_top;
+            return {root, std::move(inputs), false, std::move(key)};
+        } catch (...) {
+            owned_.resize(old_owned);
+            delta.truncate(old_delta);
+            throw;
+        }
     }
 
-    std::unordered_set<int> expand_rel(int lit) const {
-        return {lit};
-    }
+    std::unordered_set<int> expand_rel(int lit) const { return {lit}; }
 
     void add_mutex_pair(int a, int b) {
         (void)a;
         (void)b;
     }
 
-    void add_mutex_clique(const std::vector<int>& clique) {
-        (void)clique;
-    }
+    void add_mutex_clique(const std::vector<int>& clique) { (void)clique; }
 
     void clear() {
         exact_cache_.clear();
         owned_.clear();
     }
 
-private:
-    static void append_delta(ClauseSet& dst, ClauseSet& src) {
-        for (const auto& cl : src.get_clauses()) {
-            dst.add_clause(cl);
-        }
-    }
-
+  private:
     static std::string lits_key(const std::vector<int>& lits) {
         std::ostringstream oss;
         for (size_t i = 0; i < lits.size(); ++i) {
-            if (i) oss << ',';
+            if (i)
+                oss << ',';
             oss << lits[i];
         }
         return oss.str();
@@ -140,13 +133,8 @@ private:
         return t;
     }
 
-    TotTree* make_internal(
-        TotTree* left,
-        TotTree* right,
-        unsigned rhs,
-        int& top,
-        ClauseSet& delta
-    ) {
+    TotTree* make_internal(TotTree* left, TotTree* right, unsigned rhs, int& top,
+                           ClauseSet& delta) {
         if (left == nullptr || right == nullptr) {
             throw std::runtime_error("ItotDag::make_internal: null child");
         }
@@ -156,7 +144,8 @@ private:
         t->right = right;
         t->nof_input = left->nof_input + right->nof_input;
 
-        const unsigned out_count = std::min(rhs + 1, t->nof_input);
+        const unsigned out_count =
+            static_cast<unsigned>(std::min<uint64_t>(uint64_t(rhs) + 1, t->nof_input));
         if (out_count == 0) {
             throw std::runtime_error("ItotDag::make_internal: zero output count");
         }
@@ -166,55 +155,38 @@ private:
             t->vars[i] = ++top;
         }
 
-        itot_new_ua(
-            top,
-            delta,
-            t->vars,
-            out_count,
-            left->vars,
-            right->vars
-        );
+        itot_new_ua(top, delta, t->vars, out_count, left->vars, right->vars);
 
         return t;
     }
 
-    TotTree* build_tree(
-        const std::vector<int>& inputs,
-        unsigned rhs,
-        int& top,
-        ClauseSet& delta
-    ) {
-        std::vector<TotTree*> layer;
-        layer.reserve(inputs.size());
+    TotTree* build_tree(const std::vector<int>& inputs, unsigned rhs, int& top, ClauseSet& delta) {
+        // Count the same FIFO merge shape used by the library encoder.
+        if (inputs.size() > INT_MAX)
+            throw std::overflow_error("Too many totalizer inputs");
+        ItotDeltaCount count;
+        std::deque<uint64_t> sizes(inputs.size(), 1);
+        hermax::itot_common::fifo_reduce(sizes, [&](uint64_t a, uint64_t b) {
+            count.add(a, b, 0, std::min<uint64_t>(uint64_t(rhs) + 1, a + b));
+            return a + b;
+        });
+        count.reserve(delta, top);
+        if (2 * inputs.size() - 1 > owned_.max_size() - owned_.size())
+            throw std::length_error("Too many totalizer nodes");
+        // Preserve amortized growth of the owner arena.
+        size_t needed = owned_.size() + 2 * inputs.size() - 1;
+        if (needed > owned_.capacity())
+            owned_.reserve(std::max(needed, std::min(owned_.max_size(), owned_.capacity() * 2)));
 
-        for (int lit : inputs) {
-            layer.push_back(make_leaf(lit));
-        }
-
-        while (layer.size() > 1U) {
-            std::vector<TotTree*> next;
-            next.reserve((layer.size() + 1U) / 2U);
-
-            for (size_t i = 0; i < layer.size(); i += 2U) {
-                if (i + 1U == layer.size()) {
-                    next.push_back(layer[i]);
-                } else {
-                    next.push_back(make_internal(layer[i], layer[i + 1U], rhs, top, delta));
-                }
-            }
-
-            layer.swap(next);
-        }
-
-        return layer.empty() ? nullptr : layer.front();
+        std::deque<TotTree*> q;
+        for (int lit : inputs)
+            q.push_back(make_leaf(lit));
+        return hermax::itot_common::fifo_reduce(
+            q, [&](TotTree* a, TotTree* b) { return make_internal(a, b, rhs, top, delta); });
     }
 
-    static void validate_counter(
-        TotTree* root,
-        size_t input_count,
-        unsigned rhs,
-        const char* origin
-    ) {
+    static void validate_counter(TotTree* root, size_t input_count, unsigned rhs,
+                                 const char* origin) {
         if (root == nullptr) {
             std::ostringstream oss;
             oss << "ItotDag::validate_counter: null root from " << origin;
@@ -223,29 +195,25 @@ private:
 
         if (root->nof_input != input_count) {
             std::ostringstream oss;
-            oss << "ItotDag::validate_counter: input count mismatch from "
-                << origin
-                << " root_nof_input=" << root->nof_input
-                << " expected=" << input_count;
+            oss << "ItotDag::validate_counter: input count mismatch from " << origin
+                << " root_nof_input=" << root->nof_input << " expected=" << input_count;
             throw std::runtime_error(oss.str());
         }
 
         if (input_count > rhs && root->vars.size() <= rhs) {
             std::ostringstream oss;
-            oss << "ItotDag::validate_counter: counter too small from "
-                << origin
-                << " vars_size=" << root->vars.size()
-                << " rhs=" << rhs
+            oss << "ItotDag::validate_counter: counter too small from " << origin
+                << " vars_size=" << root->vars.size() << " rhs=" << rhs
                 << " input_count=" << input_count;
             throw std::runtime_error(oss.str());
         }
     }
 
-private:
+  private:
     std::vector<std::unique_ptr<TotTree>> owned_;
     std::unordered_map<std::string, TotTree*> exact_cache_;
 };
 
-}  // namespace rc2
+} // namespace rc2
 
-#endif  // DAG_HH_
+#endif // DAG_HH_

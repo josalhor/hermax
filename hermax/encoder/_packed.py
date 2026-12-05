@@ -55,11 +55,6 @@ class CardEnc(_CardEnc):
 class ITotalizer(_ITotalizer):
     _new_cnf = _EncodedCNF
 
-    @staticmethod
-    def _new_native(*args):
-        tree, clauses, rhs, top_id = hermax_pycard._itot_new_packed(*args)
-        return tree, ClauseStorage._wrap(clauses), rhs, top_id
-
 
 class PBAMOEnc(_PBAMOEnc):
     _new_cnf = _EncodedCNF

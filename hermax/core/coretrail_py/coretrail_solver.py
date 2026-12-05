@@ -13,7 +13,7 @@ from hermax.formula import WCNF
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.core.ipamir_state_mixin import IPAMIRStateMixin
 from hermax.core.time_limits import validate_time_limit
-from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula
+from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 
 _MAX_I32 = (1 << 31) - 1
 _MAX_I64 = (1 << 63) - 1
@@ -113,7 +113,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
             raise OverflowError("Variable count exceeds CoreTrail's int32 range.")
         self._ensure_var(max_var)
         self.add_clauses(data.hard)
-        for clause, weight in data.soft:
+        for clause, weight in merged_wcnf_soft_units(data.soft):
             if not clause:
                 raise ValueError("Invalid empty soft clause in WCNF.")
             if len(clause) == 1:

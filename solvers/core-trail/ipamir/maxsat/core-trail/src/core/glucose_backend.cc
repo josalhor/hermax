@@ -6,6 +6,7 @@ namespace coretrail {
 
 struct GlucoseBackend::Impl {
     Glucose::Solver solver;
+    Glucose::vec<Glucose::Lit> clause_buffer;
     SatResult last_status{SatResult::UNKNOWN};
     bool inconsistent{false};
 };
@@ -28,17 +29,27 @@ void GlucoseBackend::ensure_vars(int max_var) {
 }
 
 bool GlucoseBackend::add_clause(const std::vector<int>& clause) {
-    if (p_->inconsistent) return false;
+    return add_clause(clause.data(), clause.size());
+}
+
+bool GlucoseBackend::add_clause(const int* literals, size_t count) {
+    if (p_->inconsistent)
+        return false;
     int maxv = 0;
-    for (int l : clause) {
+    for (size_t i = 0; i < count; ++i) {
+        int l = literals[i];
         int v = l > 0 ? l : -l;
-        if (v > maxv) maxv = v;
+        if (v > maxv)
+            maxv = v;
     }
     ensure_vars(maxv);
-    Glucose::vec<Glucose::Lit> cl;
-    for (int l : clause) cl.push(to_lit(l));
+    auto& cl = p_->clause_buffer;
+    cl.clear();
+    for (size_t i = 0; i < count; ++i)
+        cl.push(to_lit(literals[i]));
     const bool accepted = p_->solver.addClause(cl);
-    if (!accepted) p_->inconsistent = true;
+    if (!accepted)
+        p_->inconsistent = true;
     return accepted;
 }
 
@@ -50,11 +61,13 @@ bool GlucoseBackend::solve(const std::vector<int>& assumptions) {
     int maxv = 0;
     for (int l : assumptions) {
         int v = l > 0 ? l : -l;
-        if (v > maxv) maxv = v;
+        if (v > maxv)
+            maxv = v;
     }
     ensure_vars(maxv);
     Glucose::vec<Glucose::Lit> as;
-    for (int l : assumptions) as.push(to_lit(l));
+    for (int l : assumptions)
+        as.push(to_lit(l));
     Glucose::lbool st = p_->solver.solveLimited(as);
     if (st == l_True) {
         p_->last_status = SatResult::SAT;
@@ -68,7 +81,8 @@ bool GlucoseBackend::solve(const std::vector<int>& assumptions) {
     return false;
 }
 
-std::pair<bool, std::vector<int>> GlucoseBackend::prop_check(const std::vector<int>& assumptions, int phase_saving) {
+std::pair<bool, std::vector<int>> GlucoseBackend::prop_check(const std::vector<int>& assumptions,
+                                                             int phase_saving) {
     if (p_->inconsistent) {
         p_->last_status = SatResult::UNSAT;
         return {false, {}};
@@ -76,11 +90,13 @@ std::pair<bool, std::vector<int>> GlucoseBackend::prop_check(const std::vector<i
     int maxv = 0;
     for (int l : assumptions) {
         int v = l > 0 ? l : -l;
-        if (v > maxv) maxv = v;
+        if (v > maxv)
+            maxv = v;
     }
     ensure_vars(maxv);
     Glucose::vec<Glucose::Lit> as;
-    for (int l : assumptions) as.push(to_lit(l));
+    for (int l : assumptions)
+        as.push(to_lit(l));
 
     Glucose::vec<Glucose::Lit> pr;
     bool st = p_->solver.prop_check(as, pr, phase_saving);
@@ -103,11 +119,13 @@ SatResult GlucoseBackend::solve_limited(const std::vector<int>& assumptions) {
     int maxv = 0;
     for (int l : assumptions) {
         int v = l > 0 ? l : -l;
-        if (v > maxv) maxv = v;
+        if (v > maxv)
+            maxv = v;
     }
     ensure_vars(maxv);
     Glucose::vec<Glucose::Lit> as;
-    for (int l : assumptions) as.push(to_lit(l));
+    for (int l : assumptions)
+        as.push(to_lit(l));
 
     Glucose::lbool st = p_->solver.solveLimited(as);
     if (st == l_True) {
@@ -120,25 +138,17 @@ SatResult GlucoseBackend::solve_limited(const std::vector<int>& assumptions) {
     return p_->last_status;
 }
 
-void GlucoseBackend::set_time_limit(double seconds) {
-    p_->solver.setTimeLimit(seconds);
-}
+void GlucoseBackend::set_time_limit(double seconds) { p_->solver.setTimeLimit(seconds); }
 
-void GlucoseBackend::clear_time_limit() {
-    p_->solver.clearTimeLimit();
-}
+void GlucoseBackend::clear_time_limit() { p_->solver.clearTimeLimit(); }
 
-bool GlucoseBackend::time_limit_expired() const {
-    return p_->solver.timeLimitExpired();
-}
+bool GlucoseBackend::time_limit_expired() const { return p_->solver.timeLimitExpired(); }
 
 void GlucoseBackend::set_conf_budget(std::int64_t conflicts) {
     p_->solver.setConfBudget(conflicts);
 }
 
-void GlucoseBackend::budget_off() {
-    p_->solver.budgetOff();
-}
+void GlucoseBackend::budget_off() { p_->solver.budgetOff(); }
 
 std::vector<int> GlucoseBackend::get_model() const {
     std::vector<int> m;
@@ -146,8 +156,10 @@ std::vector<int> GlucoseBackend::get_model() const {
     m.reserve(vm.size());
     Glucose::lbool True = Glucose::lbool((uint8_t)0);
     for (int i = 1; i < vm.size(); ++i) {
-        if (vm[i] == True) m.push_back(i);
-        else m.push_back(-i);
+        if (vm[i] == True)
+            m.push_back(i);
+        else
+            m.push_back(-i);
     }
     return m;
 }
@@ -164,17 +176,11 @@ std::vector<int> GlucoseBackend::get_core() const {
     return c;
 }
 
-SatResult GlucoseBackend::get_last_status() const {
-    return p_->last_status;
-}
+SatResult GlucoseBackend::get_last_status() const { return p_->last_status; }
 
-void GlucoseBackend::interrupt() {
-    p_->solver.interrupt();
-}
+void GlucoseBackend::interrupt() { p_->solver.interrupt(); }
 
-void GlucoseBackend::clear_interrupt() {
-    p_->solver.clearInterrupt();
-}
+void GlucoseBackend::clear_interrupt() { p_->solver.clearInterrupt(); }
 
 void GlucoseBackend::set_interrupt_probe(InterruptProbe probe) {
     p_->solver.setInterruptProbe(probe);
@@ -184,17 +190,13 @@ void GlucoseBackend::set_termination_callback(void* state, int (*callback)(void*
     p_->solver.setTerminationCallback(state, callback);
 }
 
-void GlucoseBackend::clear_termination_request() {
-    p_->solver.clearTerminationRequest();
-}
+void GlucoseBackend::clear_termination_request() { p_->solver.clearTerminationRequest(); }
 
-bool GlucoseBackend::termination_requested() const {
-    return p_->solver.terminationRequested();
-}
+bool GlucoseBackend::termination_requested() const { return p_->solver.terminationRequested(); }
 
 void GlucoseBackend::reset() {
     delete p_;
     p_ = new Impl();
 }
 
-}  // namespace coretrail
+} // namespace coretrail

@@ -11,7 +11,7 @@ from hermax.core.ipamir_state_mixin import IPAMIRStateMixin
 from hermax.core.formula_journal import FormulaJournal
 from hermax.core.interrupt_recovery import InterruptRecovery
 from hermax.core.time_limits import validate_time_limit
-from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula
+from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 
 
 class NativeIncrementalSolverBase(IPAMIRStateMixin, IPAMIRSolver, InterruptRecovery, abc.ABC):
@@ -193,7 +193,7 @@ class NativeIncrementalSolverBase(IPAMIRStateMixin, IPAMIRSolver, InterruptRecov
         for clause in data.hard:
             self.add_clause([int(x) for x in clause])
 
-        for cl, w in data.soft:
+        for cl, w in merged_wcnf_soft_units(data.soft):
             if not cl:
                 raise ValueError("Invalid soft in WCNF.")
             if len(cl) == 1:

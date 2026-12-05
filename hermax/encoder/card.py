@@ -403,6 +403,43 @@ class CardEnc(object):
 
 #
 #==============================================================================
+class _AuxiliaryIDs:
+    """Sorted, disjoint inclusive intervals of IDs allocated by a tree."""
+
+    def __init__(self, ranges=()):
+        self.ranges = list(ranges)
+
+    def contains(self, value):
+        from bisect import bisect_right
+        i = bisect_right(self.ranges, (value, float("inf"))) - 1
+        return i >= 0 and self.ranges[i][1] >= value
+
+    def add(self, floor, top):
+        if top <= floor:
+            return
+        if self.ranges and self.ranges[-1][1] + 1 == floor + 1:
+            self.ranges[-1] = (self.ranges[-1][0], top)
+        else:
+            assert not self.ranges or self.ranges[-1][1] <= floor
+            self.ranges.append((floor + 1, top))
+
+    def merged(self, other):
+        from heapq import merge
+        result = _AuxiliaryIDs()
+        for lo, hi in merge(self.ranges, other.ranges):
+            if result.ranges and result.ranges[-1][1] >= lo:
+                raise ValueError("Totalizers allocate overlapping auxiliary IDs.")
+            result.add(lo - 1, hi)
+        return result
+
+    def check_inputs(self, literals, max_id):
+        if not self.ranges or self.ranges[0][0] > max_id:
+            return
+        for lit in literals:
+            if self.contains(abs(lit)):
+                raise ValueError(f"Input {lit} collides with an allocated auxiliary ID.")
+
+
 class ITotalizer(object):
     """
         This class implements the iterative totalizer encoding [11]_. Note that
@@ -429,6 +466,14 @@ class ITotalizer(object):
         ``self.rhs``. A concrete bound :math:`k` can be enforced by considering
         a unit clause ``-self.rhs[k]``. **Note** that ``-self.rhs[0]`` enforces
         all literals of the sum to be *false*.
+
+        Reserve globally used variable IDs with ``top_id``. Extending with
+        fresh input IDs automatically raises the allocation floor; reusing
+        an auxiliary ID owned by this totalizer or merging overlapping
+        auxiliary namespaces raises ValueError. Previously exposed RHS
+        literals remain valid bounds on their original sums.
+        After an interrupted publication, discard the invalidated object.
+        Direct calls to the native bindings require a valid ID namespace.
 
         An :class:`ITotalizer` object should be deleted if it is not needed
         anymore.
@@ -462,7 +507,9 @@ class ITotalizer(object):
 
     @staticmethod
     def _new_native(*args):
-        return pycard.itot_new(*args)
+        from hermax.internal._clause_storage import ClauseStorage
+        tree, clauses, rhs, top = pycard._itot_new_packed(*args)
+        return tree, ClauseStorage._wrap(clauses), rhs, top
 
     def __init__(self, lits=[], ubound=1, top_id=None):
         """
@@ -488,11 +535,18 @@ class ITotalizer(object):
 
         # this newly created totalizer object is not yet merged in any other
         self._merged = False
+        self._invalid = False
+        self._epoch = 0
+        self._aux_ids = _AuxiliaryIDs()
 
         lits = list(lits)
         self._validate_inputs(lits, ubound, top_id)
         if lits:
             self.new(lits=lits, ubound=ubound, top_id=top_id)
+        else:
+            self.top_id = top_id or 0
+            self.ubound = ubound
+            self.cnf.nv = self.top_id
 
     @staticmethod
     def _validate_inputs(lits, ubound, top_id=None) -> None:
@@ -503,6 +557,33 @@ class ITotalizer(object):
         if any(isinstance(lit, bool) or not isinstance(lit, int) or lit == 0 for lit in lits):
             raise ValueError("ITotalizer literals must be non-zero integers.")
 
+    def _require_unmerged(self):
+        if self._invalid:
+            raise ValueError("Totalizer was invalidated by an interrupted update; construct a new one.")
+        if self._merged:
+            raise ValueError("This totalizer has already been merged into another.")
+        if self.tobj is not None and pycard._itot_epoch(self.tobj) != self._epoch:
+            self._invalid = True
+            raise ValueError("Totalizer was invalidated by an interrupted update; construct a new one.")
+
+    @staticmethod
+    def _increase_native(*args):
+        from hermax.internal._clause_storage import ClauseStorage
+        clauses, rhs, top = pycard._itot_inc_packed(*args)
+        return ClauseStorage._wrap(clauses), rhs, top
+
+    @staticmethod
+    def _extend_native(*args):
+        from hermax.internal._clause_storage import ClauseStorage
+        tree, clauses, rhs, top = pycard._itot_ext_packed(*args)
+        return tree, ClauseStorage._wrap(clauses), rhs, top
+
+    @staticmethod
+    def _merge_native(*args):
+        from hermax.internal._clause_storage import ClauseStorage
+        tree, clauses, rhs, top = pycard._itot_mrg_packed(*args)
+        return tree, ClauseStorage._wrap(clauses), rhs, top
+
     def new(self, lits=[], ubound=1, top_id=None):
         """
             The actual constructor of :class:`ITotalizer`. Invoked from
@@ -512,24 +593,38 @@ class ITotalizer(object):
             the description of :class:`ITotalizer` for details.
         """
 
+        self._require_unmerged()
         lits = list(lits)
         self._validate_inputs(lits, ubound, top_id)
-        self.lits = lits
-        self._lits_set = set(self.lits)
-        self._max_abs_lit = max([abs(x) for x in self.lits] + [0])
-        self.ubound = ubound
-        self.top_id = max(self._max_abs_lit, top_id if top_id != None else 0)
-
-        # creating the object
-        self.tobj, clauses, self.rhs, self.top_id = self._new_native(self.lits,
-                self.ubound, self.top_id, int(current_thread() is main_thread()))
-
-        # saving the result
-        self.cnf.clauses = clauses
-        self.cnf.nv = self.top_id
-
-        # for convenience, keeping the number of clauses
-        self.nof_new = len(clauses)
+        maximum = max(map(abs, lits), default=0)
+        floor = max(maximum, top_id or 0)
+        if lits:
+            tree, clauses, rhs, top = self._new_native(
+                lits, ubound, floor, int(current_thread() is main_thread()))
+        else:
+            tree, clauses, rhs, top = None, [], [], floor
+        # Construct the replacement before releasing the previous tree.
+        new_cnf = self._new_cnf()
+        new_cnf.clauses = clauses
+        new_cnf.nv = top
+        ids = _AuxiliaryIDs()
+        ids.add(floor, top)
+        literal_set = set(lits)
+        epoch = pycard._itot_epoch(tree) if tree is not None else 0
+        # The old native handle can be released without constructing an
+        # intermediate empty formula; its capsule also owns its memory.
+        self.delete()
+        try:
+            self.tobj, self.cnf, self.rhs, self.top_id = tree, new_cnf, rhs, top
+            self.lits, self._lits_set = lits, literal_set
+            self._max_abs_lit = maximum
+            self.ubound = ubound
+            self._aux_ids = ids
+            self.nof_new = len(clauses)
+            self._epoch = epoch
+        except BaseException:
+            self._invalid = True
+            raise
 
     def delete(self):
         """
@@ -556,6 +651,10 @@ class ITotalizer(object):
         self.rhs = []
 
         self.nof_new = 0
+        self._aux_ids = _AuxiliaryIDs()
+        self._merged = False
+        self._invalid = False
+        self._epoch = 0
 
     def __enter__(self):
         """
@@ -622,25 +721,27 @@ class ITotalizer(object):
                 >>> t.delete()
         """
 
-        self.top_id = max(self.top_id, top_id if top_id != None else 0)
-
-        # do nothing if the bound is set incorrectly
-        if ubound <= self.ubound or self.ubound >= len(self.lits):
+        self._require_unmerged()
+        self._validate_inputs([], ubound, top_id)
+        floor = max(self.top_id, top_id or 0)
+        if self.tobj is None or ubound <= self.ubound or self.ubound >= len(self.lits):
+            self.top_id = floor
+            if self.tobj is None:
+                self.ubound = max(self.ubound, ubound)
             self.nof_new = 0
             return
-        else:
-            self.ubound = ubound
-
-        # updating the object and adding more variables and clauses
-        clauses, self.rhs, self.top_id = pycard.itot_inc(self.tobj,
-                self.ubound, self.top_id, int(current_thread() is main_thread()))
-
-        # saving the result
-        self.cnf.clauses.extend(clauses)
-        self.cnf.nv = self.top_id
-
-        # keeping the number of newly added clauses
-        self.nof_new = len(clauses)
+        clauses, rhs, top = self._increase_native(
+            self.tobj, ubound, floor, int(current_thread() is main_thread()))
+        try:
+            self.cnf.clauses.extend(clauses)
+            self.cnf.nv = top
+            self.rhs, self.top_id, self.ubound = rhs, top, ubound
+            self._aux_ids.add(floor, top)
+            self.nof_new = len(clauses)
+            self._epoch = pycard._itot_epoch(self.tobj)
+        except BaseException:
+            self._invalid = True
+            raise
 
     def extend(self, lits=[], ubound=None, top_id=None):
         """
@@ -691,67 +792,36 @@ class ITotalizer(object):
                 >>> t.delete()
         """
 
+        self._require_unmerged()
         lits = list(lits)
-        if ubound is not None:
-            self._validate_inputs([], ubound, top_id)
-        elif top_id is not None:
-            self._validate_inputs([], 0, top_id)
-        if any(isinstance(lit, bool) or not isinstance(lit, int) or lit == 0 for lit in lits):
-            raise ValueError("ITotalizer literals must be non-zero integers.")
-
-        # preparing a new list of distinct input literals
-        new_lits = set(lits)
-        new_lits.difference_update(self._lits_set)
-        lits = sorted(new_lits)
-
+        self._validate_inputs(lits, 0 if ubound is None else ubound, top_id)
+        lits = sorted(set(lits).difference(self._lits_set))
+        new_bound = max(self.ubound, ubound or 0)
         if not lits:
-            # nothing to merge with -> just increase the bound
-            if ubound:
-                self.increase(ubound=ubound, top_id=top_id)
-
+            self.increase(ubound=new_bound, top_id=top_id)
             return
-
-        # The underlying incremental implementation produces an inconsistent
-        # extension when its initial tree was built with ubound=0.  Keep the
-        # old clauses (they only constrain their private auxiliaries) and add
-        # a fresh, correct tree for the enlarged sum.
-        if self.ubound == 0:
-            all_lits = [*self.lits, *lits]
-            new_bound = max(0, ubound if ubound is not None else 0)
-            replacement = ITotalizer(all_lits, ubound=new_bound, top_id=max(self.top_id, top_id or 0))
-            old_tobj = self.tobj
-            if old_tobj is not None:
-                pycard.itot_del(old_tobj)
-            self.tobj = replacement.tobj
-            replacement.tobj = None
-            self.lits = list(all_lits)
-            self._lits_set = set(all_lits)
-            self._max_abs_lit = max([abs(x) for x in all_lits] + [0])
-            self.ubound = new_bound
-            self.top_id = replacement.top_id
-            self.rhs = replacement.rhs
-            self.cnf.clauses.extend(replacement.cnf.clauses)
-            self.cnf.nv = self.top_id
-            self.nof_new = len(replacement.cnf.clauses)
+        maximum = max(map(abs, lits))
+        self._aux_ids.check_inputs(lits, maximum)
+        floor = max(self.top_id, top_id or 0, maximum)
+        if self.tobj is None:
+            self.new(lits=lits, ubound=new_bound, top_id=floor)
             return
-
-        max_new_abs = max([abs(x) for x in lits] + [0])
-        self._max_abs_lit = max(self._max_abs_lit, max_new_abs)
-        self.top_id = max(self._max_abs_lit, self.top_id, top_id if top_id != None else 0)
-        self.ubound = max(self.ubound, ubound if ubound != None else 0)
-
-        # updating the object and adding more variables and clauses
-        self.tobj, clauses, self.rhs, self.top_id = pycard.itot_ext(self.tobj,
-                lits, self.ubound, self.top_id, int(current_thread() is main_thread()))
-
-        # saving the result
-        self.cnf.clauses.extend(clauses)
-        self.cnf.nv = self.top_id
-        self.lits.extend(lits)
-        self._lits_set.update(lits)
-
-        # for convenience, keeping the number of new clauses
-        self.nof_new = len(clauses)
+        tree, clauses, rhs, top = self._extend_native(
+            self.tobj, lits, new_bound, floor, int(current_thread() is main_thread()))
+        try:
+            self.tobj = tree
+            self.cnf.clauses.extend(clauses)
+            self.cnf.nv = top
+            self.rhs, self.top_id, self.ubound = rhs, top, new_bound
+            self._aux_ids.add(floor, top)
+            self._max_abs_lit = max(self._max_abs_lit, maximum)
+            self.lits.extend(lits)
+            self._lits_set.update(lits)
+            self.nof_new = len(clauses)
+            self._epoch = pycard._itot_epoch(self.tobj)
+        except BaseException:
+            self._invalid = True
+            raise
 
     def merge_with(self, another, ubound=None, top_id=None):
         """
@@ -811,25 +881,61 @@ class ITotalizer(object):
                 ...     t2.delete()
         """
 
-        self.top_id = max(self.top_id, top_id if top_id != None else 0, another.top_id)
-        self.ubound = max(self.ubound, ubound if ubound != None else 0, another.ubound)
-
-        # extending the list of input literals
-        self.lits.extend(another.lits)
-        self._lits_set.update(another.lits)
-        self._max_abs_lit = max(self._max_abs_lit, another._max_abs_lit)
-
-        # updating the object and adding more variables and clauses
-        self.tobj, clauses, self.rhs, self.top_id = pycard.itot_mrg(self.tobj,
-                another.tobj, self.ubound, self.top_id, int(current_thread() is main_thread()))
-
-        # saving the result
-        self.cnf.clauses.extend(another.cnf.clauses)
-        self.cnf.clauses.extend(clauses)
-        self.cnf.nv = self.top_id
-
-        # for convenience, keeping the number of new clauses
-        self.nof_new = len(another.cnf.clauses) + len(clauses)
-
-        # memory deallocation should not be done for the merged tree
-        another._merged = True
+        self._require_unmerged()
+        another._require_unmerged()
+        if self is another:
+            raise ValueError("Cannot merge a totalizer with itself.")
+        self._validate_inputs([], 0 if ubound is None else ubound, top_id)
+        # Shared input variables are allowed; allocated auxiliaries must
+        # be disjoint from all other inputs and owned auxiliary ranges.
+        ids = self._aux_ids.merged(another._aux_ids)
+        self._aux_ids.check_inputs(another._lits_set, another._max_abs_lit)
+        another._aux_ids.check_inputs(self._lits_set, self._max_abs_lit)
+        floor = max(self.top_id, another.top_id, top_id or 0)
+        bound = max(self.ubound, another.ubound, ubound or 0)
+        if another.tobj is None:
+            self.increase(ubound=bound, top_id=floor)
+            return
+        if self.tobj is None:
+            another.increase(ubound=bound, top_id=floor)
+            # Prepare copies before transferring the handle.
+            new_cnf = self._new_cnf()
+            new_cnf.clauses = another.cnf.clauses
+            new_cnf.nv = another.cnf.nv
+            lits, literal_set = another.lits[:], set(another._lits_set)
+            rhs = another.rhs[:]
+            try:
+                another._merged = True
+                self.tobj, self.cnf, self.rhs, self.top_id = another.tobj, new_cnf, rhs, another.top_id
+                self.ubound = bound
+                self.lits, self._lits_set = lits, literal_set
+                self._max_abs_lit = another._max_abs_lit
+                self._aux_ids = another._aux_ids
+                self.nof_new = len(another.cnf.clauses)
+                self._epoch = another._epoch
+                another.tobj = None
+            except BaseException:
+                self._invalid = True
+                another._invalid = True
+                raise
+            return
+        tree, clauses, rhs, top = self._merge_native(
+            self.tobj, another.tobj, bound, floor, int(current_thread() is main_thread()))
+        try:
+            self.tobj = tree
+            another._merged = True
+            self.cnf.clauses.extend(another.cnf.clauses)
+            self.cnf.clauses.extend(clauses)
+            self.cnf.nv = top
+            self.rhs, self.top_id, self.ubound = rhs, top, bound
+            ids.add(floor, top)
+            self._aux_ids = ids
+            self.lits.extend(another.lits)
+            self._lits_set.update(another._lits_set)
+            self._max_abs_lit = max(self._max_abs_lit, another._max_abs_lit)
+            self.nof_new = len(another.cnf.clauses) + len(clauses)
+            self._epoch = pycard._itot_epoch(self.tobj)
+        except BaseException:
+            self._invalid = True
+            another._invalid = True
+            raise

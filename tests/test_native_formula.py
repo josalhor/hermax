@@ -256,13 +256,13 @@ def test_formula_handoff_preserves_ipamir_updates_assumptions_and_nonunit_costs(
     formula = WCNF() if native else PyWCNF()
     formula.append([-1, -2])
     formula.append([1], weight=2)
-    formula.append([1], weight=5)  # last preference wins in the IPAMIR adapters
+    formula.append([1], weight=5)  # WCNF entries are additive; set_soft replaces.
     formula.append([2], weight=3)
     formula.append([1, 2], weight=4)
     before = [tuple(row) for row in formula.soft]
     solver = backend(formula)
     try:
-        cases = [([], 3), ([-1], 5)]
+        cases = [([], 3), ([-1], 7)]
         for assumptions, cost in cases:
             assert solver.solve(assumptions=assumptions)
             assert solver.get_cost() == cost

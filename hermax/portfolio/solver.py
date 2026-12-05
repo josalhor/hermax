@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.core.time_limits import validate_time_limit
 from hermax.core.formula_journal import FormulaJournal
-from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula
+from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 from hermax.internal.maxsat_cli_parse import parse_maxsat_cli_output
 from hermax.internal.model_check import check_model, maxsat_cost_of_model
 from hermax.internal.subprocess_oneshot import (
@@ -56,16 +56,19 @@ class PortfolioEvent:
 
 
 _INCOMPLETE_CLASS_PATH_MAP: Dict[str, str] = {
+    "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_solver.TTOpenWBOIncSolver": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
+    "hermax.core.openwbo_inc_py.openwbo_inc_solver.OpenWBOIncSolver": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
+    "hermax.core.loandra_py.loandra_solver.LoandraSolver": "hermax.core.native_oneshot_worker.LoandraWorker",
     "hermax.non_incremental.incomplete.SPBMaxSATCFPS": "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_solver.SPBMaxSATCFPSSolver",
     "hermax.non_incremental.incomplete.NuWLSCIBR": "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_solver.NuWLSCIBRSolver",
-    "hermax.non_incremental.incomplete.Loandra": "hermax.core.loandra_py.loandra_solver.LoandraSolver",
-    "hermax.non_incremental.incomplete.OpenWBOInc": "hermax.core.openwbo_inc_py.openwbo_inc_solver.OpenWBOIncSolver",
-    "hermax.non_incremental.incomplete.TTOpenWBOInc": "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_solver.TTOpenWBOIncSolver",
+    "hermax.non_incremental.incomplete.Loandra": "hermax.core.native_oneshot_worker.LoandraWorker",
+    "hermax.non_incremental.incomplete.OpenWBOInc": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
+    "hermax.non_incremental.incomplete.TTOpenWBOInc": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
     "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_subprocess.SPBMaxSATCFPS": "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_solver.SPBMaxSATCFPSSolver",
     "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_subprocess.NuWLSCIBR": "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_solver.NuWLSCIBRSolver",
-    "hermax.core.loandra_py.loandra_subprocess.Loandra": "hermax.core.loandra_py.loandra_solver.LoandraSolver",
-    "hermax.core.openwbo_inc_py.openwbo_inc_subprocess.OpenWBOInc": "hermax.core.openwbo_inc_py.openwbo_inc_solver.OpenWBOIncSolver",
-    "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_subprocess.TTOpenWBOInc": "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_solver.TTOpenWBOIncSolver",
+    "hermax.core.loandra_py.loandra_subprocess.Loandra": "hermax.core.native_oneshot_worker.LoandraWorker",
+    "hermax.core.openwbo_inc_py.openwbo_inc_subprocess.OpenWBOInc": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
+    "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_subprocess.TTOpenWBOInc": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
 }
 
 _INCOMPLETE_WORKER_CLASSES: set[str] = set(_INCOMPLETE_CLASS_PATH_MAP.values())
@@ -1150,7 +1153,7 @@ class PortfolioSolver(IPAMIRSolver):
             self.new_var()
         for cl in data.hard:
             self.add_clause(list(map(int, cl)))
-        for cl, w in data.soft:
+        for cl, w in merged_wcnf_soft_units(data.soft):
             cl2 = list(map(int, cl))
             if len(cl2) == 1:
                 self.add_soft_unit(cl2[0], w)

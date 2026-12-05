@@ -19,7 +19,7 @@ class Loandra(OneShotSubprocessReplaySolverBase):
 
     @property
     def worker_solver_class_path(self) -> str:
-        return "hermax.core.loandra_py.loandra_solver.LoandraSolver"
+        return "hermax.core.native_oneshot_worker.LoandraWorker"
 
     @property
     def default_signature(self) -> str:
