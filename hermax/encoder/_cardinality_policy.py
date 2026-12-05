@@ -1,44 +1,22 @@
 """Exact (auxiliary variables, clauses) sizes for independent Boolean inputs."""
 
-from functools import cache
-from math import isqrt
+from functools import lru_cache
+
+import hermax_pycard
 
 from hermax.internal import _encoding_policy as limits
 
 
+@lru_cache(maxsize=4096)
 def modulo_size(count: int, bound: int) -> tuple[int, int]:
-    # Size-only recurrence of cardenc/mto.hh's quotient/remainder merges.
     if bound >= count:
         return 0, 0
     if bound == count - 1:
         return 0, 1
     if bound == 0:
         return 0, count
-    divisor = max(2, isqrt(bound))
-
-    @cache
-    def node(size):
-        if size < 2:
-            return 0, 0
-        left, right = (size + 1) // 2, size // 2
-        left_vars, left_clauses = node(left)
-        right_vars, right_clauses = node(right)
-        if size < divisor:
-            return (left_vars + right_vars + size,
-                    left_clauses + right_clauses + size + left * right)
-        upper = min(size // divisor, bound // divisor)
-        lower = divisor - 1
-        left_upper = min(left // divisor, bound // divisor)
-        right_upper = min(right // divisor, bound // divisor)
-        left_lower, right_lower = min(left, lower), min(right, lower)
-        variables = left_vars + right_vars + upper + lower + 1
-        clauses = (left_clauses + right_clauses + left_lower + right_lower
-                   + left_lower * right_lower + 1
-                   + 2 * (left_upper + right_upper + left_upper * right_upper))
-        return variables, clauses
-
-    variables, clauses = node(count)
-    return variables, clauses + divisor - 1 - bound % divisor
+    _, (variables, *widths) = hermax_pycard._kmtotalizer_optimum(count, bound)
+    return variables, sum(widths)
 
 
 def sequential_size(count: int, bound: int) -> tuple[int, int]:

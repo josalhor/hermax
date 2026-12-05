@@ -16,7 +16,7 @@ class OpenWBOInc(OneShotSubprocessReplaySolverBase):
 
     @property
     def worker_solver_class_path(self) -> str:
-        return "hermax.core.openwbo_inc_py.openwbo_inc_solver.OpenWBOIncSolver"
+        return "hermax.core.native_oneshot_worker.OpenWBOIncWorker"
 
     @property
     def default_signature(self) -> str:

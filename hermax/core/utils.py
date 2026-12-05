@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 from collections.abc import Sequence
 
@@ -152,3 +153,28 @@ def extract_wcnf_data(formula: Any) -> WCNFData:
     # the literals by the consuming adapter.
     num_vars = int(formula.nv) if hasattr(formula, "nv") else 0
     return WCNFData(hard=hard, soft=soft, num_vars=num_vars)
+
+
+def merged_wcnf_soft_units(softs):
+    """Convert additive WCNF units into unique IPAMIR preferences.
+
+    Keep nonunit terms and first-occurrence order; validate each original
+    unit so merging cannot hide invalid literals or weights.
+    """
+    totals = {}
+    for clause, weight in softs:
+        if len(clause) != 1:
+            continue
+        lit = clause[0]
+        if isinstance(lit, bool) or not isinstance(lit, int) or lit == 0:
+            raise ValueError("Soft unit literal must be a non-zero integer.")
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+            raise ValueError("Soft unit weight must be numeric.")
+        if weight <= 0 or (isinstance(weight, float) and not math.isfinite(weight)):
+            raise ValueError("Soft unit weight must be finite and positive.")
+        totals[lit] = totals.get(lit, 0) + weight
+    for clause, weight in softs:
+        if len(clause) != 1:
+            yield clause, weight
+        elif clause[0] in totals:
+            yield clause, totals.pop(clause[0])

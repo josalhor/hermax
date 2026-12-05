@@ -9,27 +9,9 @@ from hermax.core.uwrmaxsat_comp_py.urmaxsat_solver import UWrMaxSATCompSolver
 from hermax.core.uwrmaxsat_py.urmaxsat_solver import UWrMaxSATSolver
 
 
-class _NativeProbe:
-    def __init__(self):
-        self.next_var = 0
-        self.clauses = []
-
-    def newVar(self):
-        self.next_var += 1
-        return self.next_var
-
-    def addClause(self, clause, weight=None):
-        self.clauses.append((list(clause), weight))
-
-    def getValue(self, var):
-        return True
-
-
 def _wrapper(cls):
-    solver = object.__new__(cls)
-    solver.solver = _NativeProbe()
-    solver.num_vars = 0
-    return solver
+    # The replay wrapper does not load native code until a solve.
+    return cls()
 
 
 @pytest.mark.parametrize("wrapper", [LoandraSolver, OpenWBOIncSolver, TTOpenWBOIncSolver])
@@ -37,7 +19,7 @@ def _wrapper(cls):
 def test_one_shot_native_wrappers_reject_non_integer_hard_literals(wrapper, raw_literal):
     solver = _wrapper(wrapper)
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer"):
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer"):
         solver.add_clause([raw_literal])
 
 
@@ -45,18 +27,18 @@ def test_one_shot_native_wrappers_reject_non_integer_hard_literals(wrapper, raw_
 def test_one_shot_native_wrapper_clause_validation_is_atomic(wrapper):
     solver = _wrapper(wrapper)
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer|zero"):
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer|zero"):
         solver.add_clause([3, 0])
 
     assert solver.num_vars == 0
-    assert solver.solver.clauses == []
+    assert not solver._journal.hard_clauses
 
 
 @pytest.mark.parametrize("wrapper", [LoandraSolver, OpenWBOIncSolver, TTOpenWBOIncSolver])
 def test_one_shot_native_wrappers_reject_non_integer_soft_literals(wrapper):
     solver = _wrapper(wrapper)
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer"):
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer"):
         solver.add_soft_unit(1.5, 2)
 
 
@@ -65,7 +47,7 @@ def test_one_shot_native_wrappers_reject_non_integer_soft_literals(wrapper):
 def test_one_shot_native_wrappers_reject_non_integer_soft_weights(wrapper, raw_weight):
     solver = _wrapper(wrapper)
 
-    with pytest.raises((TypeError, ValueError), match="weight|integer"):
+    with pytest.raises((TypeError, ValueError), match="(?i)weight|integer"):
         solver.add_soft_unit(1, raw_weight)
 
 
@@ -73,19 +55,23 @@ def test_one_shot_native_wrappers_reject_non_integer_soft_weights(wrapper, raw_w
 @pytest.mark.parametrize("raw_literal", [1.5, True])
 def test_one_shot_native_wrappers_reject_non_integer_val_literals(wrapper, raw_literal):
     solver = _wrapper(wrapper)
-    solver.num_vars = 1
-    solver._model = [1]
+    from hermax.core.ipamir_solver_interface import SolveStatus
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer"):
+    solver.new_var()
+    solver._set_result(status=SolveStatus.OPTIMUM, model=[1], cost=0, num_vars=1)
+
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer"):
         solver.val(raw_literal)
 
 
 def test_openwbo_inc_rejects_boolean_val_literals():
     solver = _wrapper(OpenWBOIncSolver)
-    solver.num_vars = 1
-    solver._model = [1]
+    from hermax.core.ipamir_solver_interface import SolveStatus
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer"):
+    solver.new_var()
+    solver._set_result(status=SolveStatus.OPTIMUM, model=[1], cost=0, num_vars=1)
+
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer"):
         solver.val(True)
 
 
@@ -99,11 +85,9 @@ def test_openwbo_inc_rejects_boolean_val_literals():
     ],
 )
 @pytest.mark.parametrize("raw_literal", [1.5, True, "1"])
-def test_native_incremental_wrappers_reject_non_integer_soft_literals(
-    wrapper, raw_literal
-):
+def test_native_incremental_wrappers_reject_non_integer_soft_literals(wrapper, raw_literal):
     solver = object.__new__(wrapper)
     solver.set_soft = lambda _lit, _weight: None
 
-    with pytest.raises((TypeError, ValueError), match="literal|integer"):
+    with pytest.raises((TypeError, ValueError), match="(?i)literal|integer"):
         solver.add_soft_unit(raw_literal, 2)

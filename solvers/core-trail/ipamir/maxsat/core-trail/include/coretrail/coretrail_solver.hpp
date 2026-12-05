@@ -47,7 +47,7 @@ struct Consequence {
 };
 
 class ConsequenceMap {
-public:
+  public:
     void add(int lit, const std::shared_ptr<Consequence>& c);
     void remove(int consequence_counter);
     void bulk_remove(const std::vector<int>& counters);
@@ -55,7 +55,7 @@ public:
     const std::vector<std::shared_ptr<Consequence>>* get(int lit) const;
     std::vector<std::shared_ptr<Consequence>> all() const;
 
-private:
+  private:
     std::unordered_map<int, std::vector<std::shared_ptr<Consequence>>> map_{};
     std::unordered_map<int, std::vector<int>> inverse_{};
     int counter_{0};
@@ -84,7 +84,7 @@ struct CoreSplit {
 };
 
 class CoreTrailSolver {
-public:
+  public:
     explicit CoreTrailSolver(CoreTrailOptions opts = {});
     ~CoreTrailSolver() = default;
 
@@ -96,11 +96,8 @@ public:
     void add_soft_unit(int lit, Weight weight);
 
     // Solve API
-    bool solve(
-        const std::vector<int>& assumptions = {},
-        bool raise_on_abnormal = false,
-        std::optional<double> time_limit = std::nullopt
-    );
+    bool solve(const std::vector<int>& assumptions = {}, bool raise_on_abnormal = false,
+               std::optional<double> time_limit = std::nullopt);
     void request_stop() noexcept;
     void clear_stop_request() noexcept;
     void set_interrupt_probe(GlucoseBackend::InterruptProbe probe) noexcept;
@@ -114,7 +111,7 @@ public:
     std::string signature() const;
     void close() noexcept;
 
-private:
+  private:
     [[noreturn]] void not_impl(const char* fn) const;
     void ensure_open(const char* fn) const;
     void set_weight(int lit, Weight weight);
@@ -153,7 +150,8 @@ private:
     bool is_active_objective_lit(int l) const;
     std::pair<TotTree*, std::string> create_sum();
     std::pair<TotTree*, int> update_sum(int assump);
-    void set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight = std::nullopt, const std::string& totalizer_id = "");
+    void set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight = std::nullopt,
+                   const std::string& totalizer_id = "");
     bool exhaust_core(TotTree* tobj, const std::string& totalizer_id);
     bool trim_core();
     bool minimize_core();
@@ -165,7 +163,7 @@ private:
     void publish_candidate();
     void restore_incumbent();
 
-private:
+  private:
     CoreTrailOptions opts_{};
 
     // RC2_IX2.__init__ persistent state (1:1 intent)
@@ -243,6 +241,8 @@ private:
     std::vector<int> core_sums_{};
     std::vector<int> rels_{};
     std::unordered_set<int> garbage_{};
+    std::vector<std::uint32_t> objective_literal_marks_{};
+    std::uint32_t objective_literal_epoch_{0};
     std::unordered_set<int> sels_set_{};
 
     // SAT backend state
@@ -265,6 +265,4 @@ private:
     bool level_active_{false};
 };
 
-}  // namespace coretrail
-
-
+} // namespace coretrail

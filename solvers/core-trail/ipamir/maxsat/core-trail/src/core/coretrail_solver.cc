@@ -1,6 +1,7 @@
 #include "coretrail/coretrail_solver.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
@@ -26,7 +27,8 @@ static inline void dedup_lits_inplace(std::vector<int>* lits) {
     seen.reserve(lits->size());
     size_t write = 0;
     for (int l : *lits) {
-        if (seen.insert(l).second) (*lits)[write++] = l;
+        if (seen.insert(l).second)
+            (*lits)[write++] = l;
     }
     lits->resize(write);
 }
@@ -36,7 +38,8 @@ static inline std::string lits_key(const std::vector<int>& lits) {
     std::sort(sorted.begin(), sorted.end());
     std::ostringstream oss;
     for (size_t i = 0; i < sorted.size(); ++i) {
-        if (i) oss << ',';
+        if (i)
+            oss << ',';
         oss << sorted[i];
     }
     return oss.str();
@@ -46,38 +49,49 @@ static inline std::vector<int> without_index(const std::vector<int>& v, size_t i
     std::vector<int> out;
     out.reserve(v.size() - 1);
     for (size_t i = 0; i < v.size(); ++i) {
-        if (i != idx) out.push_back(v[i]);
+        if (i != idx)
+            out.push_back(v[i]);
     }
     return out;
 }
 
 static inline int blomap_value(const std::string& blo) {
-    if (blo == "none") return 0;
-    if (blo == "basic") return 1;
-    if (blo == "div") return 3;
-    if (blo == "cluster") return 5;
-    if (blo == "full") return 7;
+    if (blo == "none")
+        return 0;
+    if (blo == "basic")
+        return 1;
+    if (blo == "div")
+        return 3;
+    if (blo == "cluster")
+        return 5;
+    if (blo == "full")
+        return 7;
     throw std::invalid_argument("Unknown BLO strategy");
 }
 
-}  // namespace
+} // namespace
 
 void ConsequenceMap::add(int lit, const std::shared_ptr<Consequence>& c) {
-    if (!c) return;
+    if (!c)
+        return;
     map_[lit].push_back(c);
     inverse_[c->counter].push_back(lit);
 }
 
 void ConsequenceMap::remove(int consequence_counter) {
     auto it = inverse_.find(consequence_counter);
-    if (it == inverse_.end()) return;
+    if (it == inverse_.end())
+        return;
     for (int lit : it->second) {
         auto mit = map_.find(lit);
-        if (mit == map_.end()) continue;
+        if (mit == map_.end())
+            continue;
         auto& v = mit->second;
-        v.erase(std::remove_if(v.begin(), v.end(), [consequence_counter](const std::shared_ptr<Consequence>& c) {
-            return c && c->counter == consequence_counter;
-        }), v.end());
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [consequence_counter](const std::shared_ptr<Consequence>& c) {
+                                   return c && c->counter == consequence_counter;
+                               }),
+                v.end());
     }
     inverse_.erase(it);
 }
@@ -87,21 +101,28 @@ void ConsequenceMap::bulk_remove(const std::vector<int>& counters) {
     std::unordered_set<int> lits;
     for (int c : counters) {
         auto it = inverse_.find(c);
-        if (it == inverse_.end()) continue;
-        for (int l : it->second) lits.insert(l);
+        if (it == inverse_.end())
+            continue;
+        for (int l : it->second)
+            lits.insert(l);
     }
     for (int l : lits) {
         auto mit = map_.find(l);
-        if (mit == map_.end()) continue;
+        if (mit == map_.end())
+            continue;
         auto& v = mit->second;
-        v.erase(std::remove_if(v.begin(), v.end(), [&cs](const std::shared_ptr<Consequence>& c) {
-            return c && cs.find(c->counter) != cs.end();
-        }), v.end());
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [&cs](const std::shared_ptr<Consequence>& c) {
+                                   return c && cs.find(c->counter) != cs.end();
+                               }),
+                v.end());
     }
-    for (int c : counters) inverse_.erase(c);
+    for (int c : counters)
+        inverse_.erase(c);
 }
 
-std::shared_ptr<Consequence> ConsequenceMap::new_consequence(Weight weight, const std::vector<int>& core) {
+std::shared_ptr<Consequence> ConsequenceMap::new_consequence(Weight weight,
+                                                             const std::vector<int>& core) {
     auto c = std::make_shared<Consequence>();
     c->counter = counter_++;
     c->weight = weight;
@@ -111,7 +132,8 @@ std::shared_ptr<Consequence> ConsequenceMap::new_consequence(Weight weight, cons
 
 const std::vector<std::shared_ptr<Consequence>>* ConsequenceMap::get(int lit) const {
     auto it = map_.find(lit);
-    if (it == map_.end()) return nullptr;
+    if (it == map_.end())
+        return nullptr;
     return &it->second;
 }
 
@@ -119,18 +141,19 @@ std::vector<std::shared_ptr<Consequence>> ConsequenceMap::all() const {
     std::unordered_map<int, std::shared_ptr<Consequence>> uniq;
     for (const auto& kv : map_) {
         for (const auto& c : kv.second) {
-            if (!c) continue;
+            if (!c)
+                continue;
             uniq.emplace(c->counter, c);
         }
     }
     std::vector<std::shared_ptr<Consequence>> out;
     out.reserve(uniq.size());
-    for (const auto& kv : uniq) out.push_back(kv.second);
+    for (const auto& kv : uniq)
+        out.push_back(kv.second);
     return out;
 }
 
-CoreTrailSolver::CoreTrailSolver(CoreTrailOptions opts)
-    : opts_(std::move(opts)) {
+CoreTrailSolver::CoreTrailSolver(CoreTrailOptions opts) : opts_(std::move(opts)) {
     verbose_ = opts_.verbose;
     exhaust_ = opts_.exhaust;
     solver_name_ = opts_.solver;
@@ -149,12 +172,16 @@ CoreTrailSolver::CoreTrailSolver(CoreTrailOptions opts)
 
 void CoreTrailSolver::initialize_external_vars(int nv) {
     ensure_open("initialize_external_vars");
-    if (nv <= 0) return;
+    if (nv <= 0)
+        return;
     for (int v = 1; v <= nv; ++v) {
-        if (e2i_.find(v) == e2i_.end()) e2i_[v] = v;
-        if (i2e_.find(v) == i2e_.end()) i2e_[v] = v;
+        if (e2i_.find(v) == e2i_.end())
+            e2i_[v] = v;
+        if (i2e_.find(v) == i2e_.end())
+            i2e_[v] = v;
     }
-    if (pool_top_ < nv) pool_top_ = nv;
+    if (pool_top_ < nv)
+        pool_top_ = nv;
 }
 
 [[noreturn]] void CoreTrailSolver::not_impl(const char* fn) const {
@@ -183,7 +210,8 @@ void CoreTrailSolver::set_weight(int lit, Weight weight) {
 
 void CoreTrailSolver::erase_weight(int lit) {
     auto it = wght_.find(lit);
-    if (it == wght_.end()) return;
+    if (it == wght_.end())
+        return;
     wght_.erase(it);
     wght_order_.erase(std::remove(wght_order_.begin(), wght_order_.end(), lit), wght_order_.end());
 }
@@ -199,13 +227,15 @@ std::vector<int> CoreTrailSolver::canonical_assumptions(const std::vector<int>& 
     std::vector<int> normalized;
     normalized.reserve(assumptions.size());
     for (int lit : assumptions) {
-        if (lit == 0) throw std::invalid_argument("0 cannot be an assumption");
+        if (lit == 0)
+            throw std::invalid_argument("0 cannot be an assumption");
         normalized.push_back(lit);
     }
     std::sort(normalized.begin(), normalized.end(), [](int left, int right) {
         const int left_var = std::abs(left);
         const int right_var = std::abs(right);
-        if (left_var != right_var) return left_var < right_var;
+        if (left_var != right_var)
+            return left_var < right_var;
         return left < right;
     });
     normalized.erase(std::unique(normalized.begin(), normalized.end()), normalized.end());
@@ -229,7 +259,8 @@ bool CoreTrailSolver::stop_or_interrupted(bool check_sat_unknown) {
     if (interrupt_probe_ != nullptr && interrupt_probe_()) {
         request_stop();
     }
-    if (sat_.termination_requested()) request_stop();
+    if (sat_.termination_requested())
+        request_stop();
     if (stop_requested_.load(std::memory_order_relaxed)) {
         if (incumbent_cost_.has_value()) {
             restore_incumbent();
@@ -269,27 +300,34 @@ void CoreTrailSolver::publish_candidate() {
     external.reserve(internal.size());
     for (int lit : internal) {
         const auto it = i2e_.find(std::abs(lit));
-        if (it != i2e_.end()) external.push_back(lit > 0 ? it->second : -it->second);
+        if (it != i2e_.end())
+            external.push_back(lit > 0 ? it->second : -it->second);
     }
     std::unordered_set<int> present;
     present.reserve(external.size() * 2U + 1U);
-    for (int lit : external) present.insert(std::abs(lit));
+    for (int lit : external)
+        present.insert(std::abs(lit));
     for (const auto& [external_var, internal_var] : e2i_) {
         (void)internal_var;
-        if (present.insert(external_var).second) external.push_back(external_var);
+        if (present.insert(external_var).second)
+            external.push_back(external_var);
     }
     const Weight exact_cost = objective_.evaluate(external);
-    if (incumbent_cost_.has_value() && exact_cost >= *incumbent_cost_) return;
-    std::sort(external.begin(), external.end(), [](int a, int b) { return std::abs(a) < std::abs(b); });
+    if (incumbent_cost_.has_value() && exact_cost >= *incumbent_cost_)
+        return;
+    std::sort(external.begin(), external.end(),
+              [](int a, int b) { return std::abs(a) < std::abs(b); });
     incumbent_cost_ = exact_cost;
     incumbent_model_ = std::move(external);
 }
 
 void CoreTrailSolver::restore_incumbent() {
-    if (!incumbent_cost_.has_value()) return;
+    if (!incumbent_cost_.has_value())
+        return;
     model_ = incumbent_model_;
     model_set_.clear();
-    for (int lit : model_) model_set_.insert(lit);
+    for (int lit : model_)
+        model_set_.insert(lit);
 }
 
 int CoreTrailSolver::map_extlit(int lit) {
@@ -337,14 +375,13 @@ std::shared_ptr<Consequence> CoreTrailSolver::new_consequence(std::optional<Weig
 }
 
 void CoreTrailSolver::filter_assumps() {
-    if (garbage_.empty()) {
-        normalize_active_objective_assumptions();
+    if (garbage_.empty())
         return;
-    }
 
     auto remove_garbage = [this](std::vector<int>& lits) {
         lits.erase(std::remove_if(lits.begin(), lits.end(),
-            [this](int l) { return garbage_.find(l) != garbage_.end(); }), lits.end());
+                                  [this](int l) { return garbage_.find(l) != garbage_.end(); }),
+                   lits.end());
     };
     remove_garbage(sels_);
     remove_garbage(sums_);
@@ -359,14 +396,14 @@ void CoreTrailSolver::filter_assumps() {
     }
 
     wght_order_.erase(std::remove_if(wght_order_.begin(), wght_order_.end(),
-        [this](int l) { return garbage_.find(l) != garbage_.end(); }), wght_order_.end());
+                                     [this](int l) { return garbage_.find(l) != garbage_.end(); }),
+                      wght_order_.end());
 
     for (int l : garbage_) {
         sels_set_.erase(l);
     }
 
     garbage_.clear();
-    normalize_active_objective_assumptions();
 }
 
 void CoreTrailSolver::normalize_active_objective_assumptions() {
@@ -378,10 +415,12 @@ void CoreTrailSolver::normalize_active_objective_assumptions() {
 
 bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
     auto remove_weight = [&](int lit, Weight delta, const std::shared_ptr<Consequence>& c) {
-        if (delta <= 0) return;
+        if (delta <= 0)
+            return;
         auto it = wght_.find(lit);
         if (it == wght_.end() || it->second < delta) {
-            throw std::runtime_error("remove_contradictory_objective_assumptions: bad weight delta");
+            throw std::runtime_error(
+                "remove_contradictory_objective_assumptions: bad weight delta");
         }
 
         c->wdelta[lit] -= delta;
@@ -391,7 +430,8 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
             c->removed_lits.push_back(lit);
         } else {
             it->second -= delta;
-            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) && it->second < blop_[levl_]) {
+            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) &&
+                it->second < blop_[levl_]) {
                 wstr_[it->second].push_back(lit);
             }
         }
@@ -400,7 +440,56 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
     bool changed = true;
     while (changed) {
         changed = false;
-        normalize_active_objective_assumptions();
+
+        // Soft activation, relaxation and filtering maintain these lists.
+        // Query initialization normalizes after incremental weight changes.
+#ifndef NDEBUG
+        const std::unordered_set<int> selectors(sels_.begin(), sels_.end());
+        const std::unordered_set<int> sums(sums_.begin(), sums_.end());
+        assert(selectors.size() == sels_.size() && selectors == sels_set_);
+        assert(sums.size() == sums_.size());
+#endif
+        if (sels_.empty() && sums_.empty())
+            return true;
+
+        const auto limit = 2 * (static_cast<std::size_t>(pool_top_) + 1);
+        if (objective_literal_marks_.size() < limit)
+            objective_literal_marks_.resize(limit);
+
+        // Reserve two adjacent epochs. Base literals stay marked separately
+        // so an objective already in the base is excluded from both cases.
+        if (objective_literal_epoch_ >= UINT32_MAX - 1) {
+            std::fill(objective_literal_marks_.begin(), objective_literal_marks_.end(), 0);
+            objective_literal_epoch_ = 0;
+        }
+        const auto base_stamp = ++objective_literal_epoch_;
+        const auto objective_stamp = ++objective_literal_epoch_;
+        const auto index = [](int lit) {
+            return 2 * static_cast<std::size_t>(std::abs(lit)) + (lit < 0);
+        };
+        auto& marks = objective_literal_marks_;
+        for (int lit : assumptions_)
+            marks[index(lit)] = base_stamp;
+        for (int lit : impossible_lits_)
+            marks[index(lit)] = base_stamp;
+
+        const auto has_complement = [&](const std::vector<int>& lits) {
+            for (int lit : lits) {
+                const auto i = index(lit);
+                assert(i < marks.size());
+                if (marks[i] == base_stamp)
+                    continue;
+                const auto opposite = marks[i ^ 1];
+                if (opposite == base_stamp || opposite == objective_stamp)
+                    return true;
+                marks[i] = objective_stamp;
+            }
+            return false;
+        };
+
+        // A hit still uses the original weight, ordering, and rollback rules.
+        if (!has_complement(sels_) && !has_complement(sums_))
+            return true;
 
         std::unordered_set<int> base;
         base.reserve(assumptions_.size() + impossible_lits_.size());
@@ -413,24 +502,30 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
         active.reserve(sels_.size() + sums_.size());
         for (int l : sels_) {
             const auto iw = wght_.find(l);
-            if (iw != wght_.end() && iw->second > 0 && !is_base(l)) active.push_back(l);
+            if (iw != wght_.end() && iw->second > 0 && !is_base(l))
+                active.push_back(l);
         }
         for (int l : sums_) {
             const auto iw = wght_.find(l);
-            if (iw != wght_.end() && iw->second > 0 && !is_base(l)) active.push_back(l);
+            if (iw != wght_.end() && iw->second > 0 && !is_base(l))
+                active.push_back(l);
         }
         std::unordered_set<int> active_set(active.begin(), active.end());
 
         for (int l : active) {
             int nl = -l;
-            if (l > nl) continue;
-            if (active_set.find(nl) == active_set.end()) continue;
-            if (is_base(l) || is_base(nl)) continue;
+            if (l > nl)
+                continue;
+            if (active_set.find(nl) == active_set.end())
+                continue;
+            if (is_base(l) || is_base(nl))
+                continue;
 
             Weight wl = wght_.at(l);
             Weight wnl = wght_.at(nl);
             Weight minw = weight_min(wl, wnl);
-            if (minw <= 0) continue;
+            if (minw <= 0)
+                continue;
 
             original_core_ = {l, nl};
             auto c = new_consequence(minw);
@@ -446,16 +541,20 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
             break;
         }
 
-        if (changed) continue;
+        if (changed)
+            continue;
 
         // Case 2: base literal l falsifies objective literal -l.
         for (int l : base) {
             int obj = -l;
-            if (is_base(obj)) continue;
-            if (!is_active_objective_lit(obj)) continue;
+            if (is_base(obj))
+                continue;
+            if (!is_active_objective_lit(obj))
+                continue;
 
             Weight w = wght_.at(obj);
-            if (w <= 0) continue;
+            if (w <= 0)
+                continue;
 
             original_core_ = {l, obj};
             auto c = new_consequence(w);
@@ -475,15 +574,19 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
 
 bool CoreTrailSolver::is_active_objective_lit(int l) const {
     auto iw = wght_.find(l);
-    if (iw == wght_.end() || iw->second <= 0) return false;
-    if (sels_set_.find(l) != sels_set_.end()) return true;
-    if (contains_lit(sums_, l)) return true;
+    if (iw == wght_.end() || iw->second <= 0)
+        return false;
+    if (sels_set_.find(l) != sels_set_.end())
+        return true;
+    if (contains_lit(sums_, l))
+        return true;
     return false;
 }
 
 Weight CoreTrailSolver::disable_old_consequences() {
     std::unordered_set<int> conflicting_lits;
-    for (const auto& kv : transition_weights_) conflicting_lits.insert(kv.first);
+    for (const auto& kv : transition_weights_)
+        conflicting_lits.insert(kv.first);
     std::unordered_set<int> cur_ass(assumptions_.begin(), assumptions_.end());
     for (int l : last_assumptions_) {
         if (cur_ass.find(l) == cur_ass.end()) {
@@ -504,10 +607,13 @@ Weight CoreTrailSolver::disable_old_consequences() {
 
         for (int l : left_to_mark) {
             const std::vector<std::shared_ptr<Consequence>>* cons = lit_to_consequence_.get(l);
-            if (cons == nullptr) continue;
+            if (cons == nullptr)
+                continue;
             for (const auto& consequence : *cons) {
-                if (!consequence) continue;
-                if (consequences_to_disable.find(consequence->counter) != consequences_to_disable.end()) {
+                if (!consequence)
+                    continue;
+                if (consequences_to_disable.find(consequence->counter) !=
+                    consequences_to_disable.end()) {
                     continue;
                 }
                 consequences_to_disable.emplace(consequence->counter, consequence);
@@ -531,30 +637,37 @@ Weight CoreTrailSolver::disable_old_consequences() {
     }
 
     Weight max_weight = 0;
-    if (consequences_to_disable.empty()) return max_weight;
+    if (consequences_to_disable.empty())
+        return max_weight;
 
     std::vector<std::shared_ptr<Consequence>> sorted;
     sorted.reserve(consequences_to_disable.size());
-    for (const auto& kv : consequences_to_disable) sorted.push_back(kv.second);
-    std::sort(sorted.begin(), sorted.end(), [](const std::shared_ptr<Consequence>& a, const std::shared_ptr<Consequence>& b) {
-        return a->counter > b->counter;
-    });
+    for (const auto& kv : consequences_to_disable)
+        sorted.push_back(kv.second);
+    std::sort(sorted.begin(), sorted.end(),
+              [](const std::shared_ptr<Consequence>& a, const std::shared_ptr<Consequence>& b) {
+                  return a->counter > b->counter;
+              });
 
     for (const auto& consequence : sorted) {
         if (!consequence->added_lits.empty()) {
-            const std::unordered_set<int> added(consequence->added_lits.begin(), consequence->added_lits.end());
+            const std::unordered_set<int> added(consequence->added_lits.begin(),
+                                                consequence->added_lits.end());
             auto remove_added = [&added](std::vector<int>& lits) {
                 lits.erase(std::remove_if(lits.begin(), lits.end(),
-                    [&added](int l) { return added.find(l) != added.end(); }), lits.end());
+                                          [&added](int l) { return added.find(l) != added.end(); }),
+                           lits.end());
             };
             remove_added(sels_);
             remove_added(sums_);
             remove_added(impossible_lits_);
-            for (int l : consequence->added_lits) sels_set_.erase(l);
+            for (int l : consequence->added_lits)
+                sels_set_.erase(l);
         }
 
         for (int l : consequence->removed_lits) {
-            if (all_sels_.find(l) != all_sels_.end() || transition_weights_.find(l) != transition_weights_.end()) {
+            if (all_sels_.find(l) != all_sels_.end() ||
+                transition_weights_.find(l) != transition_weights_.end()) {
                 if (sels_set_.find(l) == sels_set_.end()) {
                     sels_.push_back(l);
                     sels_set_.insert(l);
@@ -565,16 +678,19 @@ Weight CoreTrailSolver::disable_old_consequences() {
                     if (bnds_.find(l) == bnds_.end()) {
                         auto ih = bnds_history_.find(l);
                         if (ih == bnds_history_.end()) {
-                            throw std::runtime_error("disable_old_consequences: missing bound history for restored sum");
+                            throw std::runtime_error(
+                                "disable_old_consequences: missing bound history for restored sum");
                         }
                         bnds_[l] = ih->second;
                         bnds_history_.erase(ih);
                     }
                     if (tobj_.find(l) == tobj_.end()) {
-                        throw std::runtime_error("disable_old_consequences: missing totalizer object for restored sum");
+                        throw std::runtime_error(
+                            "disable_old_consequences: missing totalizer object for restored sum");
                     }
                     if (swgt_.find(l) == swgt_.end()) {
-                        throw std::runtime_error("disable_old_consequences: missing swgt for restored sum");
+                        throw std::runtime_error(
+                            "disable_old_consequences: missing swgt for restored sum");
                     }
                 }
             }
@@ -590,12 +706,15 @@ Weight CoreTrailSolver::disable_old_consequences() {
                 iw->second -= delta;
                 max_weight = weight_max(max_weight, iw->second);
                 if (iw->second < 0) {
-                    throw std::runtime_error("disable_old_consequences: negative weight after rollback");
+                    throw std::runtime_error(
+                        "disable_old_consequences: negative weight after rollback");
                 }
-                if (iw->second == 0) erase_weight(l);
+                if (iw->second == 0)
+                    erase_weight(l);
             } else {
                 if (!(delta < 0)) {
-                    throw std::runtime_error("disable_old_consequences: expected negative delta when re-adding missing weight");
+                    throw std::runtime_error("disable_old_consequences: expected negative delta "
+                                             "when re-adding missing weight");
                 }
                 set_weight(l, -delta);
                 max_weight = weight_max(max_weight, wght_.at(l));
@@ -608,7 +727,8 @@ Weight CoreTrailSolver::disable_old_consequences() {
             lit_to_totalizerid_.erase(l);
             auto is = swgt_.find(l);
             if (is == swgt_.end()) {
-                throw std::runtime_error("disable_old_consequences: missing swgt for created_sum_deltas literal");
+                throw std::runtime_error(
+                    "disable_old_consequences: missing swgt for created_sum_deltas literal");
             }
             swgt_.erase(is);
         }
@@ -616,13 +736,15 @@ Weight CoreTrailSolver::disable_old_consequences() {
 
     std::vector<int> to_remove;
     to_remove.reserve(sorted.size());
-    for (const auto& c : sorted) to_remove.push_back(c->counter);
+    for (const auto& c : sorted)
+        to_remove.push_back(c->counter);
     lit_to_consequence_.bulk_remove(to_remove);
 
     for (int l : sels_) {
         auto iw = wght_.find(l);
         if (iw == wght_.end() || iw->second <= 0) {
-            throw std::runtime_error("disable_old_consequences: selector is not active with positive weight");
+            throw std::runtime_error(
+                "disable_old_consequences: selector is not active with positive weight");
         }
         if (original_wght_.find(l) == original_wght_.end()) {
             throw std::runtime_error("disable_old_consequences: selector missing original weight");
@@ -631,22 +753,30 @@ Weight CoreTrailSolver::disable_old_consequences() {
     for (int l : sums_) {
         auto iw = wght_.find(l);
         if (iw == wght_.end() || iw->second <= 0) {
-            throw std::runtime_error("disable_old_consequences: sum is not active with positive weight");
+            throw std::runtime_error(
+                "disable_old_consequences: sum is not active with positive weight");
         }
-        if (swgt_.find(l) == swgt_.end()) throw std::runtime_error("disable_old_consequences: sum missing swgt");
-        if (tobj_.find(l) == tobj_.end()) throw std::runtime_error("disable_old_consequences: sum missing tobj");
-        if (bnds_.find(l) == bnds_.end()) throw std::runtime_error("disable_old_consequences: sum missing bound");
+        if (swgt_.find(l) == swgt_.end())
+            throw std::runtime_error("disable_old_consequences: sum missing swgt");
+        if (tobj_.find(l) == tobj_.end())
+            throw std::runtime_error("disable_old_consequences: sum missing tobj");
+        if (bnds_.find(l) == bnds_.end())
+            throw std::runtime_error("disable_old_consequences: sum missing bound");
     }
     for (int l : wght_order_) {
         auto it = wght_.find(l);
-        if (it == wght_.end()) continue;
-        if (it->second <= 0) throw std::runtime_error("disable_old_consequences: non-positive weight after rollback");
+        if (it == wght_.end())
+            continue;
+        if (it->second <= 0)
+            throw std::runtime_error(
+                "disable_old_consequences: non-positive weight after rollback");
     }
 
     if (core_replay_ > 0 && !sorted.empty()) {
-        std::sort(sorted.begin(), sorted.end(), [](const std::shared_ptr<Consequence>& a, const std::shared_ptr<Consequence>& b) {
-            return a->counter < b->counter;
-        });
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const std::shared_ptr<Consequence>& a, const std::shared_ptr<Consequence>& b) {
+                      return a->counter < b->counter;
+                  });
         std::vector<std::vector<int>> core_epoch;
         core_epoch.reserve(sorted.size());
         for (const auto& c : sorted) {
@@ -663,7 +793,8 @@ Weight CoreTrailSolver::disable_old_consequences() {
 }
 
 bool CoreTrailSolver::redo_conflicting_assumptions() {
-    if (core_replay_ <= 0) return true;
+    if (core_replay_ <= 0)
+        return true;
 
     std::unordered_set<int> base_set;
     base_set.insert(assumptions_.begin(), assumptions_.end());
@@ -675,7 +806,8 @@ bool CoreTrailSolver::redo_conflicting_assumptions() {
         auto& epoch = *epoch_it;
         for (size_t i = 0; i < epoch.size(); ++i) {
             auto& core = epoch[i];
-            if (core.empty()) continue;
+            if (core.empty())
+                continue;
 
             bool could_core_happen = core.size() <= base_set.size();
             if (could_core_happen) {
@@ -686,7 +818,8 @@ bool CoreTrailSolver::redo_conflicting_assumptions() {
                     }
                 }
             }
-            if (!could_core_happen) continue;
+            if (!could_core_happen)
+                continue;
 
             original_core_ = core;
             CoreSplit split = split_core_assumptions(original_core_);
@@ -702,7 +835,8 @@ bool CoreTrailSolver::redo_conflicting_assumptions() {
             }
 
             handle_core(false);
-            if (!process_core()) return false;
+            if (!process_core())
+                return false;
 
             original_core_.clear();
             core_.clear();
@@ -722,23 +856,25 @@ bool CoreTrailSolver::redo_conflicting_assumptions() {
 }
 
 bool CoreTrailSolver::preprocess_unit_cores_from_base() {
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
     std::vector<int> base = assumptions_;
     append_all(&base, impossible_lits_);
 
     auto prop_res = sat_.prop_check(base, 2);
     bool st = prop_res.first;
     const std::vector<int>& props = prop_res.second;
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
     if (!st) {
-        if (stop_or_interrupted(true)) return false;
-        throw std::runtime_error("preprocess_unit_cores_from_base: base assumptions are UNSAT");
+        return false;
     }
 
     std::vector<int> forced;
     for (int p : props) {
         int s = -p;
-        if (sels_set_.find(s) != sels_set_.end()) forced.push_back(s);
+        if (sels_set_.find(s) != sels_set_.end())
+            forced.push_back(s);
     }
 
     for (int s : forced) {
@@ -758,7 +894,8 @@ bool CoreTrailSolver::preprocess_unit_cores_from_base() {
         }
 
         handle_core(false);
-        if (!process_core()) return false;
+        if (!process_core())
+            return false;
     }
 
     original_core_.clear();
@@ -772,13 +909,15 @@ void CoreTrailSolver::init_wstr() {
     wstr_.clear();
     for (int l : wght_order_) {
         auto it = wght_.find(l);
-        if (it == wght_.end()) continue;
+        if (it == wght_.end())
+            continue;
         wstr_[it->second].push_back(l);
     }
 
     blop_.clear();
     blop_.reserve(wstr_.size());
-    for (const auto& kv : wstr_) blop_.push_back(kv.first);
+    for (const auto& kv : wstr_)
+        blop_.push_back(kv.first);
     std::sort(blop_.begin(), blop_.end(), std::greater<Weight>());
 
     sdiv_ = blop_.empty() ? 0.0 : static_cast<double>(blop_.size()) / 2.0;
@@ -792,17 +931,22 @@ void CoreTrailSolver::disable_strat_forever() {
     std::vector<int> alive;
     for (int l : wght_order_) {
         auto it = wght_.find(l);
-        if (it == wght_.end()) continue;
-        if (it->second > 0) alive.push_back(l);
+        if (it == wght_.end())
+            continue;
+        if (it->second > 0)
+            alive.push_back(l);
     }
 
     std::unordered_set<int> imp(impossible_lits_.begin(), impossible_lits_.end());
     sels_.clear();
     sums_.clear();
     for (int l : alive) {
-        if (imp.find(l) != imp.end()) continue;
-        if (original_wght_.find(l) != original_wght_.end()) sels_.push_back(l);
-        else sums_.push_back(l);
+        if (imp.find(l) != imp.end())
+            continue;
+        if (original_wght_.find(l) != original_wght_.end())
+            sels_.push_back(l);
+        else
+            sums_.push_back(l);
     }
     sels_set_.clear();
     sels_set_.insert(sels_.begin(), sels_.end());
@@ -823,7 +967,8 @@ void CoreTrailSolver::next_level() {
     int n = static_cast<int>(blop_.size());
 
     std::vector<int> cnt(n, 0);
-    for (int i = 0; i < n; ++i) cnt[i] = static_cast<int>(wstr_[blop_[i]].size());
+    for (int i = 0; i < n; ++i)
+        cnt[i] = static_cast<int>(wstr_[blop_[i]].size());
 
     std::vector<std::int64_t> suf_cnt(n + 1, 0);
     std::vector<Weight> suf_sum(n + 1, 0);
@@ -844,7 +989,8 @@ void CoreTrailSolver::next_level() {
         int start = levl_ + 1;
         if (start < 0) {
             start += n;
-            if (start < 0) start = 0;
+            if (start < 0)
+                start = 0;
         } else if (start > n) {
             start = n;
         }
@@ -852,14 +998,18 @@ void CoreTrailSolver::next_level() {
         std::int64_t numr = suf_cnt[start];
         Weight sumr = suf_sum[start];
 
-        if (wght > sumr && sumr != 0) break;
+        if (wght > sumr && sumr != 0)
+            break;
         if (div_str && (n - levl_ - 1) > 0) {
-            if (static_cast<double>(numr) / static_cast<double>(n - levl_ - 1) > sdiv_) break;
+            if (static_cast<double>(numr) / static_cast<double>(n - levl_ - 1) > sdiv_)
+                break;
         }
 
         if (clu_str) {
-            double left = std::fabs(wght.as_double() - sumc.as_double() / static_cast<double>(numc));
-            double right = std::fabs(wght.as_double() - sumr.as_double() / static_cast<double>(numr));
+            double left =
+                std::fabs(wght.as_double() - sumc.as_double() / static_cast<double>(numc));
+            double right =
+                std::fabs(wght.as_double() - sumr.as_double() / static_cast<double>(numr));
             if (left > right) {
                 levl_ = cluster.back();
                 break;
@@ -880,13 +1030,17 @@ int CoreTrailSolver::activate_clauses(int beg) {
         const auto& candidates = wstr_[blop_[l]];
         for (int sel : candidates) {
             auto iw = wght_.find(sel);
-            if (iw == wght_.end()) continue;
-            if (iw->second != blop_[l]) continue;
+            if (iw == wght_.end())
+                continue;
+            if (iw->second != blop_[l])
+                continue;
 
             if (original_wght_.find(sel) != original_wght_.end()) {
-                if (sels_set_.insert(sel).second) sels_.push_back(sel);
+                if (sels_set_.insert(sel).second)
+                    sels_.push_back(sel);
             } else {
-                if (!contains_lit(sums_, sel)) sums_.push_back(sel);
+                if (!contains_lit(sums_, sel))
+                    sums_.push_back(sel);
             }
         }
     }
@@ -900,14 +1054,16 @@ void CoreTrailSolver::finish_level() {
 int CoreTrailSolver::am1_get_or_create_selector(const std::vector<int>& clique) {
     std::string key = lits_key(clique);
     auto it = am1_sel_cache_.find(key);
-    if (it != am1_sel_cache_.end()) return it->second;
+    if (it != am1_sel_cache_.end())
+        return it->second;
 
     int sel = ++pool_top_;
     am1_sel_cache_[key] = sel;
 
     std::vector<int> cl;
     cl.reserve(clique.size() + 1);
-    for (int l : clique) cl.push_back(-l);
+    for (int l : clique)
+        cl.push_back(-l);
     cl.push_back(-sel);
     (void)sat_.add_clause(cl);
     all_sels_.insert(sel);
@@ -923,7 +1079,8 @@ void CoreTrailSolver::process_am1(std::vector<int> am1) {
 
     while (am1.size() > 1U) {
         minw_ = wght_.at(am1[0]);
-        for (int l : am1) minw_ = weight_min(minw_, wght_.at(l));
+        for (int l : am1)
+            minw_ = weight_min(minw_, wght_.at(l));
         int b = static_cast<int>(am1.size()) - 1;
 
         Weight penalty = minw_ * b;
@@ -937,12 +1094,15 @@ void CoreTrailSolver::process_am1(std::vector<int> am1) {
         process_sels();
 
         std::vector<int> am1_new;
-        for (int l : am1) if (garbage_.find(l) == garbage_.end()) am1_new.push_back(l);
+        for (int l : am1)
+            if (garbage_.find(l) == garbage_.end())
+                am1_new.push_back(l);
         am1.swap(am1_new);
 
         int selv = am1_get_or_create_selector(rels_);
 
-        if (original_wght_.find(selv) == original_wght_.end()) original_wght_[selv] = minw_;
+        if (original_wght_.find(selv) == original_wght_.end())
+            original_wght_[selv] = minw_;
         set_weight(selv, minw_);
 
         if (consequence_) {
@@ -950,7 +1110,8 @@ void CoreTrailSolver::process_am1(std::vector<int> am1) {
             consequence_->wdelta[selv] = minw_;
         }
 
-        if (done_ != -1) wstr_[minw_].push_back(selv);
+        if (done_ != -1)
+            wstr_[minw_].push_back(selv);
 
         if (!cur_lvl_w.has_value() || minw_ >= *cur_lvl_w) {
             if (sels_set_.find(selv) == sels_set_.end()) {
@@ -958,22 +1119,25 @@ void CoreTrailSolver::process_am1(std::vector<int> am1) {
                 sels_set_.insert(selv);
             }
         }
-
     }
 
     if (done_ != -1 && cur_lvl_w.has_value()) {
         std::vector<int> to_deactivate;
         for (int l : am1) {
             auto iw = wght_.find(l);
-            if (iw != wght_.end() && iw->second < *cur_lvl_w && sels_set_.find(l) != sels_set_.end()) {
+            if (iw != wght_.end() && iw->second < *cur_lvl_w &&
+                sels_set_.find(l) != sels_set_.end()) {
                 to_deactivate.push_back(l);
             }
         }
         if (!to_deactivate.empty()) {
-            for (int l : to_deactivate) wstr_[wght_[l]].push_back(l);
+            for (int l : to_deactivate)
+                wstr_[wght_[l]].push_back(l);
             std::vector<int> new_sels;
             new_sels.reserve(sels_.size());
-            for (int l : sels_) if (!contains_lit(to_deactivate, l)) new_sels.push_back(l);
+            for (int l : sels_)
+                if (!contains_lit(to_deactivate, l))
+                    new_sels.push_back(l);
             sels_.swap(new_sels);
             sels_set_.clear();
             sels_set_.insert(sels_.begin(), sels_.end());
@@ -985,15 +1149,22 @@ void CoreTrailSolver::process_am1(std::vector<int> am1) {
 
 bool CoreTrailSolver::adapt_am1() {
     std::unordered_map<int, std::unordered_set<int>> conns;
+    const auto less = [&](int a, int b) {
+        const auto da = conns.at(a).size();
+        const auto db = conns.at(b).size();
+        return da == db ? a < b : da < db;
+    };
     std::vector<int> confl;
 
     std::vector<int> sels_snapshot = sels_;
     for (int l1 : sels_snapshot) {
-        if (stop_or_interrupted()) return false;
+        if (stop_or_interrupted())
+            return false;
         auto prop_res = sat_.prop_check({l1}, 2);
         bool st = prop_res.first;
         const std::vector<int>& props = prop_res.second;
-        if (stop_or_interrupted()) return false;
+        if (stop_or_interrupted())
+            return false;
 
         if (st) {
             for (int l2 : props) {
@@ -1011,10 +1182,14 @@ bool CoreTrailSolver::adapt_am1() {
         std::unordered_set<int> confl_set(confl.begin(), confl.end());
         std::unordered_map<int, std::unordered_set<int>> ccopy;
         for (const auto& kv : conns) {
-            if (confl_set.find(kv.first) != confl_set.end()) continue;
+            if (confl_set.find(kv.first) != confl_set.end())
+                continue;
             std::unordered_set<int> cc;
-            for (int x : kv.second) if (confl_set.find(x) == confl_set.end()) cc.insert(x);
-            if (!cc.empty()) ccopy.emplace(kv.first, std::move(cc));
+            for (int x : kv.second)
+                if (confl_set.find(x) == confl_set.end())
+                    cc.insert(x);
+            if (!cc.empty())
+                ccopy.emplace(kv.first, std::move(cc));
         }
         conns.swap(ccopy);
 
@@ -1024,29 +1199,31 @@ bool CoreTrailSolver::adapt_am1() {
             minw_ = wght_.at(l);
             core_sels_ = {l};
             core_sums_.clear();
-            if (!process_core()) return false;
+            if (!process_core())
+                return false;
         }
     }
 
     int nof_am1 = 0;
     std::vector<int> len_am1;
     std::unordered_set<int> lits;
-    for (const auto& kv : conns) lits.insert(kv.first);
+    for (const auto& kv : conns)
+        lits.insert(kv.first);
 
     while (!lits.empty()) {
         int seed = *lits.begin();
         for (int l : lits) {
-            if (conns[l].size() < conns[seed].size()) seed = l;
+            if (less(l, seed))
+                seed = l;
         }
         std::vector<int> am1 = {seed};
 
         std::vector<int> neigh(conns[seed].begin(), conns[seed].end());
-        std::sort(neigh.begin(), neigh.end(), [&](int a, int b) {
-            return conns[a].size() < conns[b].size();
-        });
+        std::sort(neigh.begin(), neigh.end(), [&](int a, int b) { return less(a, b); });
 
         for (int l : neigh) {
-            if (lits.find(l) == lits.end()) continue;
+            if (lits.find(l) == lits.end())
+                continue;
             bool ok = true;
             for (size_t i = 1; i < am1.size(); ++i) {
                 if (conns[l].find(am1[i]) == conns[l].end()) {
@@ -1054,13 +1231,16 @@ bool CoreTrailSolver::adapt_am1() {
                     break;
                 }
             }
-            if (ok) am1.push_back(l);
+            if (ok)
+                am1.push_back(l);
         }
 
-        for (int l : am1) lits.erase(l);
+        for (int l : am1)
+            lits.erase(l);
         std::unordered_set<int> am1set(am1.begin(), am1.end());
         for (auto& kv : conns) {
-            for (int l : am1set) kv.second.erase(l);
+            for (int l : am1set)
+                kv.second.erase(l);
         }
 
         if (am1.size() > 1U) {
@@ -1084,7 +1264,8 @@ bool CoreTrailSolver::trim_core() {
         if (sat) {
             throw std::runtime_error("trim_core: expected UNSAT under original_core assumptions");
         }
-        if (stop_or_interrupted(true)) return false;
+        if (stop_or_interrupted(true))
+            return false;
 
         std::vector<int> new_core = sat_.get_core();
         if (new_core.size() == original_core_.size()) {
@@ -1096,7 +1277,8 @@ bool CoreTrailSolver::trim_core() {
 }
 
 bool CoreTrailSolver::minimize_core() {
-    if (!minz_) return true;
+    if (!minz_)
+        return true;
 
     CoreSplit split = split_core_assumptions(original_core_);
     std::vector<int> sels_ass = std::move(split.sels_ass);
@@ -1104,9 +1286,8 @@ bool CoreTrailSolver::minimize_core() {
     std::vector<int> impossible_soft = std::move(split.impossible_soft);
 
     if (obj_core.size() > 1U) {
-        std::sort(obj_core.begin(), obj_core.end(), [this](int a, int b) {
-            return wght_.at(a) < wght_.at(b);
-        });
+        std::sort(obj_core.begin(), obj_core.end(),
+                  [this](int a, int b) { return wght_.at(a) < wght_.at(b); });
 
         sat_.set_conf_budget(1000);
 
@@ -1126,7 +1307,8 @@ bool CoreTrailSolver::minimize_core() {
                 ++i;
             } else {
                 sat_.budget_off();
-                if (stop_or_interrupted()) return false;
+                if (stop_or_interrupted())
+                    return false;
                 // The conflict budget is only a minimization heuristic. Its
                 // UNKNOWN result still leaves original_core_ as a valid core.
                 break;
@@ -1182,7 +1364,8 @@ bool CoreTrailSolver::get_core(bool skip_heuristics) {
     consequence_ = nullptr;
 
     if (original_core_.empty()) {
-        throw std::runtime_error("get_core: empty core from UNSAT solve");
+        core_.clear();
+        return false;
     }
 
     CoreSplit first = split_core_assumptions(original_core_);
@@ -1192,8 +1375,10 @@ bool CoreTrailSolver::get_core(bool skip_heuristics) {
     }
 
     if (!skip_heuristics) {
-        if (!trim_core()) return false;
-        if (!minimize_core()) return false;
+        if (!trim_core())
+            return false;
+        if (!minimize_core())
+            return false;
     }
 
     CoreSplit second = split_core_assumptions(original_core_);
@@ -1223,7 +1408,8 @@ void CoreTrailSolver::process_sels() {
             consequence_->removed_lits.push_back(l);
         } else {
             wght_[l] -= minw_;
-            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) && wght_[l] < blop_[levl_]) {
+            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) &&
+                wght_[l] < blop_[levl_]) {
                 wstr_[wght_[l]].push_back(l);
                 to_deactivate.insert(l);
             }
@@ -1235,7 +1421,8 @@ void CoreTrailSolver::process_sels() {
         std::vector<int> new_sels;
         new_sels.reserve(sels_.size());
         for (int l : sels_) {
-            if (to_deactivate.find(l) == to_deactivate.end()) new_sels.push_back(l);
+            if (to_deactivate.find(l) == to_deactivate.end())
+                new_sels.push_back(l);
         }
         sels_.swap(new_sels);
         sels_set_.clear();
@@ -1261,24 +1448,30 @@ std::pair<TotTree*, int> CoreTrailSolver::update_sum(int assump) {
 
     auto& clauses = delta.get_clauses();
     for (const auto& cl : clauses) {
-        (void)sat_.add_clause(cl);
+        (void)sat_.add_clause(cl.data(), cl.size());
     }
 
     return {t, b};
 }
 
-void CoreTrailSolver::set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight, const std::string& totalizer_id) {
+void CoreTrailSolver::set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight,
+                                const std::string& totalizer_id) {
     Weight w = weight.has_value() ? *weight : minw_;
 
     int lit = -tobj->vars[static_cast<size_t>(rhs)];
 
     auto ib = bnds_.find(lit);
     if (ib != bnds_.end()) {
-        if (ib->second != rhs) throw std::runtime_error("set_bound: inconsistent bound for existing literal");
-        if (tobj_[lit] != tobj) throw std::runtime_error("set_bound: inconsistent totalizer object for literal");
-        if (lit_to_totalizerid_[lit] != totalizer_id) throw std::runtime_error("set_bound: inconsistent totalizer id");
-        if (swgt_.find(lit) == swgt_.end() || swgt_.at(lit) != w) throw std::runtime_error("set_bound: inconsistent split weight");
-        if (wght_.find(lit) == wght_.end()) throw std::runtime_error("set_bound: reactivating dead bound layer");
+        if (ib->second != rhs)
+            throw std::runtime_error("set_bound: inconsistent bound for existing literal");
+        if (tobj_[lit] != tobj)
+            throw std::runtime_error("set_bound: inconsistent totalizer object for literal");
+        if (lit_to_totalizerid_[lit] != totalizer_id)
+            throw std::runtime_error("set_bound: inconsistent totalizer id");
+        if (swgt_.find(lit) == swgt_.end() || swgt_.at(lit) != w)
+            throw std::runtime_error("set_bound: inconsistent split weight");
+        if (wght_.find(lit) == wght_.end())
+            throw std::runtime_error("set_bound: reactivating dead bound layer");
     } else {
         tobj_[lit] = tobj;
         bnds_[lit] = rhs;
@@ -1294,7 +1487,8 @@ void CoreTrailSolver::set_bound(TotTree* tobj, int rhs, std::optional<Weight> we
 
     if (!contains_lit(sums_, lit)) {
         sums_.push_back(lit);
-        if (consequence_) consequence_->added_lits.push_back(lit);
+        if (consequence_)
+            consequence_->added_lits.push_back(lit);
     }
 }
 
@@ -1311,7 +1505,8 @@ void CoreTrailSolver::process_sums() {
             consequence_->removed_lits.push_back(l);
         } else {
             wght_[l] -= minw_;
-            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) && wght_[l] < blop_[levl_]) {
+            if (done_ != -1 && levl_ >= 0 && levl_ < static_cast<int>(blop_.size()) &&
+                wght_[l] < blop_[levl_]) {
                 wstr_[wght_[l]].push_back(l);
                 to_deactivate.insert(l);
             }
@@ -1324,7 +1519,8 @@ void CoreTrailSolver::process_sums() {
             if (swgt_.find(lnew) == swgt_.end()) {
                 auto it_tid = lit_to_totalizerid_.find(l);
                 if (it_tid == lit_to_totalizerid_.end()) {
-                    throw std::runtime_error("process_sums: missing totalizer id for core sum assumption");
+                    throw std::runtime_error(
+                        "process_sums: missing totalizer id for core sum assumption");
                 }
                 set_bound(t, b, swgt_.at(l), it_tid->second);
             }
@@ -1337,7 +1533,8 @@ void CoreTrailSolver::process_sums() {
         std::vector<int> new_sums;
         new_sums.reserve(sums_.size());
         for (int l : sums_) {
-            if (to_deactivate.find(l) == to_deactivate.end()) new_sums.push_back(l);
+            if (to_deactivate.find(l) == to_deactivate.end())
+                new_sums.push_back(l);
         }
         sums_.swap(new_sums);
     }
@@ -1346,14 +1543,9 @@ void CoreTrailSolver::process_sums() {
 std::pair<TotTree*, std::string> CoreTrailSolver::create_sum() {
     const int bound = 1;
     ClauseSet delta;
-    auto result = itot_dag_.build_counter(
-        rels_,
-        static_cast<unsigned>(bound),
-        exploit_overlap_ ? DAG_OVERLAP_EXPLOIT : DAG_OVERLAP_NONE,
-        pool_top_,
-        pending_clauses_,
-        delta
-    );
+    auto result = itot_dag_.build_counter(rels_, static_cast<unsigned>(bound),
+                                          exploit_overlap_ ? DAG_OVERLAP_EXPLOIT : DAG_OVERLAP_NONE,
+                                          pool_top_, pending_clauses_, delta);
     TotTree* t = result.root;
     if (t == nullptr) {
         throw std::runtime_error("create_sum: empty totalizer");
@@ -1371,7 +1563,7 @@ std::pair<TotTree*, std::string> CoreTrailSolver::create_sum() {
 
     auto& clauses = delta.get_clauses();
     for (const auto& cl : clauses) {
-        (void)sat_.add_clause(cl);
+        (void)sat_.add_clause(cl.data(), cl.size());
     }
     return {t, totalizer_id};
 }
@@ -1405,11 +1597,10 @@ bool CoreTrailSolver::exhaust_core(TotTree* tobj, const std::string& totalizer_i
             return true;
         }
 
-        cost_ += minw_;
+        if (!get_core(true) || core_.empty())
+            return false;
 
-        if (!get_core(true)) {
-            throw std::logic_error("core extraction cannot stop after a completed exhaustion SAT call");
-        }
+        cost_ += minw_;
         consequence_ = new_consequence(minw_);
 
         process_sums();
@@ -1419,7 +1610,8 @@ bool CoreTrailSolver::exhaust_core(TotTree* tobj, const std::string& totalizer_i
     for (size_t i = 0; i < input_count; ++i) {
         const int relv = rels_[i];
         impossible_lits_.push_back(relv);
-        if (consequence_) consequence_->added_lits.push_back(relv);
+        if (consequence_)
+            consequence_->added_lits.push_back(relv);
     }
 
     consequence_ = nullptr;
@@ -1439,12 +1631,14 @@ bool CoreTrailSolver::process_core() {
         if (rels_.size() > 1U) {
             std::unordered_set<int> uniq(rels_.begin(), rels_.end());
             if (uniq.size() != rels_.size()) {
-                throw std::runtime_error("process_core: duplicate relaxation literals in non-unit core");
+                throw std::runtime_error(
+                    "process_core: duplicate relaxation literals in non-unit core");
             }
 
             if (rels_.size() == 2U && rels_[0] == -rels_[1]) {
                 if (core_.size() != 2U || core_[0] != -core_[1]) {
-                    throw std::runtime_error("process_core: complementary rels from non-complementary core");
+                    throw std::runtime_error(
+                        "process_core: complementary rels from non-complementary core");
                 }
 
                 filter_assumps();
@@ -1457,7 +1651,13 @@ bool CoreTrailSolver::process_core() {
                 int b = 1;
                 set_bound(t, b, minw_, totalizer_id);
             } else {
-                if (!exhaust_core(t, totalizer_id)) return false;
+                if (!exhaust_core(t, totalizer_id)) {
+                    // The initial core's consequence is already recorded.
+                    // Complete its pending removals even if exhaustion
+                    // discovers hard UNSAT, so later rollback is exact.
+                    filter_assumps();
+                    return false;
+                }
             }
         }
     } else {
@@ -1477,7 +1677,8 @@ bool CoreTrailSolver::process_core() {
 bool CoreTrailSolver::compute_(bool run_pre) {
     int i = 0;
     ensure_backend_synced();
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
 
     if (run_pre) {
         Weight max_updated_weight = disable_old_consequences();
@@ -1506,11 +1707,13 @@ bool CoreTrailSolver::compute_(bool run_pre) {
         transition_weights_.clear();
         normalize_active_objective_assumptions();
 
-        if (!remove_contradictory_objective_assumptions()) return false;
+        if (!remove_contradictory_objective_assumptions())
+            return false;
 
         i = 1;
         ensure_backend_synced();
-        if (!remove_contradictory_objective_assumptions()) return false;
+        if (!remove_contradictory_objective_assumptions())
+            return false;
 
         std::vector<int> boot_assumps;
         boot_assumps.reserve(assumptions_.size() + impossible_lits_.size());
@@ -1519,20 +1722,25 @@ bool CoreTrailSolver::compute_(bool run_pre) {
         dedup_lits_inplace(&boot_assumps);
 
         if (!sat_.solve(boot_assumps)) {
-            if (stop_or_interrupted(true)) return false;
+            if (stop_or_interrupted(true))
+                return false;
             return false;
         }
         publish_candidate();
-        if (stop_or_interrupted(true)) return false;
+        if (stop_or_interrupted(true))
+            return false;
     }
 
     if (adapt_) {
-        if (!preprocess_unit_cores_from_base()) return false;
-        if (!adapt_am1()) return false;
+        if (!preprocess_unit_cores_from_base())
+            return false;
+        if (!adapt_am1())
+            return false;
     }
 
     bool is_sat = redo_conflicting_assumptions();
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
     if (!is_sat) {
         return false;
     }
@@ -1540,10 +1748,13 @@ bool CoreTrailSolver::compute_(bool run_pre) {
     i += 1;
 
     while (true) {
-        if (stop_or_interrupted()) return false;
-        if (!remove_contradictory_objective_assumptions()) return false;
+        if (stop_or_interrupted())
+            return false;
+        if (!remove_contradictory_objective_assumptions())
+            return false;
         std::vector<int> loop_assumps;
-        loop_assumps.reserve(assumptions_.size() + sels_.size() + sums_.size() + impossible_lits_.size());
+        loop_assumps.reserve(assumptions_.size() + sels_.size() + sums_.size() +
+                             impossible_lits_.size());
         append_all(&loop_assumps, assumptions_);
         append_all(&loop_assumps, sels_);
         append_all(&loop_assumps, sums_);
@@ -1552,25 +1763,30 @@ bool CoreTrailSolver::compute_(bool run_pre) {
 
         if (sat_.solve(loop_assumps)) {
             publish_candidate();
-            if (stop_or_interrupted(true)) return false;
+            if (stop_or_interrupted(true))
+                return false;
             return true;
         }
-        if (stop_or_interrupted(true)) return false;
+        if (stop_or_interrupted(true))
+            return false;
 
         i += 1;
         (void)i;
 
-        if (!get_core(false)) return false;
+        if (!get_core(false))
+            return false;
         if (core_.empty()) {
             return false;
         }
 
-        if (!process_core()) return false;
+        if (!process_core())
+            return false;
     }
 }
 
 bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
     assumptions_.clear();
     assumptions_.reserve(assumptions.size());
     for (int a : assumptions) {
@@ -1580,7 +1796,8 @@ bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
 
     neg_ass_.clear();
     neg_ass_.reserve(assumptions_.size());
-    for (int l : assumptions_) neg_ass_.push_back(-l);
+    for (int l : assumptions_)
+        neg_ass_.push_back(-l);
 
     bool res = compute_(true);
 
@@ -1602,7 +1819,8 @@ bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
         for (int l : model_) {
             int av = std::abs(l);
             auto it = i2e_.find(av);
-            if (it == i2e_.end()) continue;
+            if (it == i2e_.end())
+                continue;
             int ext = l > 0 ? it->second : -it->second;
             mapped.push_back(ext);
             model_set_.insert(ext);
@@ -1610,19 +1828,22 @@ bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
 
         int vmax = 0;
         for (const auto& kv : e2i_) {
-            if (kv.first > vmax) vmax = kv.first;
+            if (kv.first > vmax)
+                vmax = kv.first;
         }
 
         std::unordered_set<int> present;
         present.reserve(mapped.size() * 2U + 1U);
-        for (int l : mapped) present.insert(std::abs(l));
+        for (int l : mapped)
+            present.insert(std::abs(l));
         for (int v = 1; v <= vmax; ++v) {
             if (present.find(v) == present.end()) {
                 mapped.push_back(v);
                 model_set_.insert(v);
             }
         }
-        std::sort(mapped.begin(), mapped.end(), [](int a, int b) { return std::abs(a) < std::abs(b); });
+        std::sort(mapped.begin(), mapped.end(),
+                  [](int a, int b) { return std::abs(a) < std::abs(b); });
 
         model_ = std::move(mapped);
         optimization_complete_ = true;
@@ -1640,7 +1861,8 @@ bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
 }
 
 bool CoreTrailSolver::begin_optimization(const std::vector<int>& assumptions) {
-    if (stop_or_interrupted()) return false;
+    if (stop_or_interrupted())
+        return false;
     num_calls_ += 1;
     if (num_calls_ > 1 && !full_stratified_) {
         disable_strat_forever();
@@ -1649,12 +1871,14 @@ bool CoreTrailSolver::begin_optimization(const std::vector<int>& assumptions) {
 
     assumptions_.clear();
     assumptions_.reserve(assumptions.size());
-    for (int a : assumptions) assumptions_.push_back(map_extlit(a));
+    for (int a : assumptions)
+        assumptions_.push_back(map_extlit(a));
     dedup_lits_inplace(&assumptions_);
 
     neg_ass_.clear();
     neg_ass_.reserve(assumptions_.size());
-    for (int l : assumptions_) neg_ass_.push_back(-l);
+    for (int l : assumptions_)
+        neg_ass_.push_back(-l);
 
     Weight max_updated_weight = disable_old_consequences();
 
@@ -1679,10 +1903,15 @@ bool CoreTrailSolver::begin_optimization(const std::vector<int>& assumptions) {
     transition_weights_.clear();
     normalize_active_objective_assumptions();
 
-    if (!remove_contradictory_objective_assumptions()) return false;
+    if (!remove_contradictory_objective_assumptions())
+        return false;
 
-    {
-        ensure_backend_synced();
+    ensure_backend_synced();
+    // The first objective query can establish feasibility for a fresh solve.
+    // Later solve sessions still establish a base model before reusing cores.
+    const bool defer_feasibility =
+        num_calls_ == 1 && assumptions_.empty() && impossible_lits_.empty() && !wght_.empty();
+    if (!defer_feasibility) {
         std::vector<int> boot = assumptions_;
         append_all(&boot, impossible_lits_);
         dedup_lits_inplace(&boot);
@@ -1728,7 +1957,8 @@ bool CoreTrailSolver::continue_optimization() {
         throw std::logic_error("continue_optimization without an active CoreTrail session");
     }
     if (optimization_complete_) {
-        if (terminal_status_ == SolveStatus::OPTIMUM) restore_incumbent();
+        if (terminal_status_ == SolveStatus::OPTIMUM)
+            restore_incumbent();
         status_ = terminal_status_;
         return terminal_status_ == SolveStatus::OPTIMUM;
     }
@@ -1767,11 +1997,13 @@ bool CoreTrailSolver::continue_optimization() {
 
             level_active_ = false;
             blop_.clear();
-            for (const auto& kv : wstr_) blop_.push_back(kv.first);
+            for (const auto& kv : wstr_)
+                blop_.push_back(kv.first);
             std::sort(blop_.begin(), blop_.end(), std::greater<Weight>());
 
             if (done_ < static_cast<int>(blop_.size())) {
-                if (hard_) finish_level();
+                if (hard_)
+                    finish_level();
                 levl_ += 1;
                 next_level();
             }
@@ -1783,27 +2015,33 @@ bool CoreTrailSolver::continue_optimization() {
     for (int l : sels_) {
         auto iw = wght_.find(l);
         if (iw == wght_.end() || iw->second <= 0) {
-            throw std::runtime_error("All soft clauses should be active at end of stratified compute");
+            throw std::runtime_error(
+                "All soft clauses should be active at end of stratified compute");
         }
     }
     for (int l : sums_) {
         auto iw = wght_.find(l);
         if (iw == wght_.end() || iw->second <= 0) {
-            throw std::runtime_error("All soft clauses should be active at end of stratified compute");
+            throw std::runtime_error(
+                "All soft clauses should be active at end of stratified compute");
         }
     }
     const std::unordered_set<int> active_sums(sums_.begin(), sums_.end());
     for (int l : wght_order_) {
         auto it = wght_.find(l);
-        if (it == wght_.end()) continue;
-        if (it->second <= 0) throw std::runtime_error("All weights should be positive at end of stratified compute");
+        if (it == wght_.end())
+            continue;
+        if (it->second <= 0)
+            throw std::runtime_error("All weights should be positive at end of stratified compute");
         if (sels_set_.find(l) == sels_set_.end() && active_sums.find(l) == active_sums.end()) {
-            throw std::runtime_error("All weights should correspond to active soft clauses at end of stratified compute");
+            throw std::runtime_error("All weights should correspond to active soft clauses at end "
+                                     "of stratified compute");
         }
     }
 
     model_ = sat_.get_model();
-    if (model_.empty() && pool_top_ == 0) model_.clear();
+    if (model_.empty() && pool_top_ == 0)
+        model_.clear();
 
     std::vector<int> mapped;
     mapped.reserve(model_.size());
@@ -1811,15 +2049,18 @@ bool CoreTrailSolver::continue_optimization() {
     for (int l : model_) {
         int av = std::abs(l);
         auto it = i2e_.find(av);
-        if (it == i2e_.end()) continue;
+        if (it == i2e_.end())
+            continue;
         int ext = l > 0 ? it->second : -it->second;
         mapped.push_back(ext);
         model_set_.insert(ext);
     }
     int vmax = 0;
-    for (const auto& kv : e2i_) vmax = std::max(vmax, kv.first);
+    for (const auto& kv : e2i_)
+        vmax = std::max(vmax, kv.first);
     std::unordered_set<int> present;
-    for (int l : mapped) present.insert(std::abs(l));
+    for (int l : mapped)
+        present.insert(std::abs(l));
     for (int v = 1; v <= vmax; ++v) {
         if (present.find(v) == present.end()) {
             mapped.push_back(v);
@@ -1838,12 +2079,15 @@ bool CoreTrailSolver::continue_optimization() {
 
 bool CoreTrailSolver::compute(const std::vector<int>& assumptions) {
     if (optimization_complete_) {
-        if (terminal_status_ == SolveStatus::OPTIMUM) restore_incumbent();
+        if (terminal_status_ == SolveStatus::OPTIMUM)
+            restore_incumbent();
         status_ = terminal_status_;
         return terminal_status_ == SolveStatus::OPTIMUM;
     }
-    if (stop_or_interrupted()) return false;
-    if (optimization_started_) return continue_optimization();
+    if (stop_or_interrupted())
+        return false;
+    if (optimization_started_)
+        return continue_optimization();
     return begin_optimization(assumptions);
 }
 
@@ -1944,10 +2188,12 @@ void CoreTrailSolver::set_soft(int lit, Weight weight) {
             transition_weights_[lint] = weight;
         }
         objective_.set_unit(lint, lit, weight);
-        if (weight != ow) mark_query_dirty();
+        if (weight != ow)
+            mark_query_dirty();
         return;
     }
-    if (weight == 0) return;
+    if (weight == 0)
+        return;
     add_clause({lit}, weight);
 }
 
@@ -1956,11 +2202,8 @@ void CoreTrailSolver::add_soft_unit(int lit, Weight weight) {
     set_soft(lit, weight);
 }
 
-bool CoreTrailSolver::solve(
-    const std::vector<int>& assumptions,
-    bool raise_on_abnormal,
-    std::optional<double> time_limit
-) {
+bool CoreTrailSolver::solve(const std::vector<int>& assumptions, bool raise_on_abnormal,
+                            std::optional<double> time_limit) {
     ensure_open("solve");
     if (time_limit.has_value() && (!std::isfinite(*time_limit) || *time_limit <= 0.0)) {
         throw std::invalid_argument("time_limit must be a finite positive number of seconds");
@@ -1995,7 +2238,8 @@ bool CoreTrailSolver::solve(
         }
         const bool interrupted = stop_or_interrupted(true);
         sat_.clear_time_limit();
-        if (interrupted) return false;
+        if (interrupted)
+            return false;
     } catch (...) {
         sat_.clear_time_limit();
         throw;
@@ -2031,13 +2275,9 @@ bool CoreTrailSolver::stop_requested() const noexcept {
     return stop_requested_.load(std::memory_order_relaxed);
 }
 
-bool CoreTrailSolver::interrupted_last_solve() const noexcept {
-    return interrupted_last_solve_;
-}
+bool CoreTrailSolver::interrupted_last_solve() const noexcept { return interrupted_last_solve_; }
 
-SolveStatus CoreTrailSolver::get_status() const noexcept {
-    return status_;
-}
+SolveStatus CoreTrailSolver::get_status() const noexcept { return status_; }
 
 Weight CoreTrailSolver::get_cost() const {
     if (!(status_ == SolveStatus::INTERRUPTED_SAT || status_ == SolveStatus::OPTIMUM)) {
@@ -2053,8 +2293,10 @@ int CoreTrailSolver::val(int lit) const {
     if (!(status_ == SolveStatus::INTERRUPTED_SAT || status_ == SolveStatus::OPTIMUM)) {
         throw std::runtime_error("No model available");
     }
-    if (model_set_.find(lit) != model_set_.end()) return 1;
-    if (model_set_.find(-lit) != model_set_.end()) return -1;
+    if (model_set_.find(lit) != model_set_.end())
+        return 1;
+    if (model_set_.find(-lit) != model_set_.end())
+        return -1;
     return 0;
 }
 
@@ -2065,9 +2307,7 @@ std::vector<int> CoreTrailSolver::get_model() const {
     return model_;
 }
 
-std::string CoreTrailSolver::signature() const {
-    return "core-trail";
-}
+std::string CoreTrailSolver::signature() const { return "core-trail"; }
 
 void CoreTrailSolver::close() noexcept {
     stop_requested_.store(false, std::memory_order_relaxed);
@@ -2090,6 +2330,8 @@ void CoreTrailSolver::close() noexcept {
     done_ = 0;
     levl_ = 0;
     sels_.clear();
+    objective_literal_marks_.clear();
+    objective_literal_epoch_ = 0;
     smap_.clear();
     sall_.clear();
     s2cl_.clear();
@@ -2134,8 +2376,4 @@ void CoreTrailSolver::close() noexcept {
     closed_ = true;
 }
 
-}  // namespace coretrail
-
-
-
-
+} // namespace coretrail

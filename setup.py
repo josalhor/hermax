@@ -1894,7 +1894,15 @@ setup(
         Extension(
             "hermax_pycard",
             ["encodings/cardenc/pycard.cc"],
-            depends=["hermax/internal/native/packed_clauses.hpp", "hermax/internal/native/clause_api.hpp"],
+            depends=[
+                "hermax/internal/native/packed_clauses.hpp",
+                "hermax/internal/native/clause_api.hpp",
+                "encodings/cardenc/mto.hh",
+                "encodings/cardenc/kmtotalizer_optimizer.hh",
+                "encodings/cardenc/itot.hh",
+                "encodings/cardenc/itot_common.hh",
+                "encodings/cardenc/clset.hh",
+            ],
             include_dirs=[
                 "encodings/cardenc",
                 "hermax/internal",

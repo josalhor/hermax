@@ -13,7 +13,7 @@ enum class SatResult : int {
 };
 
 class GlucoseBackend {
-public:
+  public:
     using InterruptProbe = bool (*)() noexcept;
 
     GlucoseBackend();
@@ -21,8 +21,10 @@ public:
 
     void ensure_vars(int max_var);
     bool add_clause(const std::vector<int>& clause);
+    bool add_clause(const int* literals, size_t count);
     bool solve(const std::vector<int>& assumptions);
-    std::pair<bool, std::vector<int>> prop_check(const std::vector<int>& assumptions, int phase_saving = 0);
+    std::pair<bool, std::vector<int>> prop_check(const std::vector<int>& assumptions,
+                                                 int phase_saving = 0);
     SatResult solve_limited(const std::vector<int>& assumptions);
     void set_time_limit(double seconds);
     void clear_time_limit();
@@ -40,9 +42,9 @@ public:
     bool termination_requested() const;
     void reset();
 
-private:
+  private:
     struct Impl;
     Impl* p_;
 };
 
-}  // namespace coretrail
+} // namespace coretrail

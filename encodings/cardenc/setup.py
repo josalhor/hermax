@@ -60,6 +60,7 @@ setup(
         Extension(
             "hermax_pycard",
             sources=[str(ROOT / "pycard.cc")],
+            depends=[str(p) for p in sorted(ROOT.glob("*.hh"))],
             include_dirs=[
                 str(ROOT),
                 str(ROOT.parents[1] / "hermax" / "internal"),

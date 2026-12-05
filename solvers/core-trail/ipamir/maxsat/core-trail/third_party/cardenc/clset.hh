@@ -1,115 +1,35 @@
-/*
- * clset.hh
- *
- *  Created on: Nov 22, 2013
- *      Author: aign
- */
-
+/* Compact clause batches for the CoreTrail incremental totalizer. */
 #ifndef CLSET_HH_
 #define CLSET_HH_
-
-#include <algorithm>
+#include <array>
 #include <vector>
-#include <ostream>
-#include <utility>
-
-using namespace std;
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
 
 class ClauseSet {
-public:
-	ClauseSet() : clauses(0) {}
-	ClauseSet(const ClauseSet& orig) : clauses(orig.clauses) {}
+  public:
+    struct Row {
+        std::array<int, 3> literals;
+        const int* data() const noexcept { return literals.data(); }
+        size_t size() const noexcept { return literals[2] ? 3 : literals[1] ? 2 : 1; }
+        const int* begin() const noexcept { return data(); }
+        const int* end() const noexcept { return data() + size(); }
+    };
+    void reserve_additional(uint64_t count) {
+        if (count > clauses.max_size() - clauses.size())
+            throw std::length_error("Totalizer clause batch too large");
+        clauses.reserve(clauses.size() + static_cast<size_t>(count));
+    }
+    void clear() noexcept { clauses.clear(); }
+    void truncate(size_t count) noexcept { clauses.resize(count); }
+    size_t size() const noexcept { return clauses.size(); }
+    const std::vector<Row>& get_clauses() const noexcept { return clauses; }
+    void create_unit_clause(int a) { clauses.push_back({{a, 0, 0}}); }
+    void create_binary_clause(int a, int b) { clauses.push_back({{a, b, 0}}); }
+    void create_ternary_clause(int a, int b, int c) { clauses.push_back({{a, b, c}}); }
 
-	void clear()
-	{
-		clauses.clear();
-	}
-
-	size_t size() const
-	{
-		return clauses.size();
-	}
-
-	void resize(size_t sz_new)
-	{
-		return clauses.resize(sz_new);
-	}
-
-	vector<int>& operator[](size_t i)
-	{
-		return clauses[i];
-	}
-
-	void erase(vector<int>& cl)
-	{
-		clauses.erase(std::find(clauses.begin(), clauses.end(), cl));
-	}
-
-	void erase_subset(size_t start, ClauseSet& clset)
-	{
-		if (clset.size()) {
-			vector<int>& cl_first = clset[0];
-			vector<vector<int> >::iterator begin = std::find(clauses.begin() + start, clauses.end(), cl_first);
-			clauses.erase(begin, begin + clset.size());
-		}
-	}
-
-	vector<vector<int> >& get_clauses()
-	{
-		return clauses;
-	}
-
-	void add_clause(vector<int> cl)
-	{
-		clauses.push_back(std::move(cl));
-	}
-
-	void add_clause_ref(vector<int>& cl)
-	{
-		clauses.push_back(cl);
-	}
-
-	void create_clause(vector<int>& cl)
-	{
-		add_clause(cl);
-	}
-
-	void create_unit_clause(int l)
-	{
-		clauses.emplace_back(1, l);
-	}
-
-	void create_binary_clause(int l1, int l2)
-	{
-		clauses.emplace_back(2);
-		vector<int>& cl = clauses.back();
-		cl[0] = l1;
-		cl[1] = l2;
-	}
-
-	void create_ternary_clause(int l1, int l2, int l3)
-	{
-		clauses.emplace_back(3);
-		vector<int>& cl = clauses.back();
-		cl[0] = l1;
-		cl[1] = l2;
-		cl[2] = l3;
-	}
-
-	void dump(ostream& out)
-	{
-		for (size_t i = 0; i < clauses.size(); ++i)
-			dump_clause(out, clauses[i]);
-	}
-private:
-	void dump_clause(ostream& out, vector<int>& cl)
-	{
-		for (size_t i = 0; i < cl.size(); ++i)
-				out << cl[i] << " ";
-		out << "0" << endl;
-	}
-protected:
-	vector<vector<int> > clauses;
+  private:
+    std::vector<Row> clauses;
 };
-
-#endif // CLSET_HH_
+#endif

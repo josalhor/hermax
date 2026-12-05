@@ -478,6 +478,27 @@ class SoftRef:
         return f"SoftRef(group_id={self.group_id}, soft_ids={list(self.soft_ids)})"
 
 
+def _require_fresh_solver_for_model_replay(solver: IPAMIRSolver) -> None:
+    """An IPAMIR instance cannot be emptied by the Model API.
+
+    A live binding can be reused by its coordinator, but replaying into
+    that same instance again can retain old hard and soft constraints.
+    """
+    if getattr(solver, "_model_replay_claimed", False):
+        raise ValueError(
+            "Solver instance was already used for model replay; "
+            "use a fresh instance, a solver class or factory, or keep the live binding."
+        )
+    # Built-in adapters expose their allocated variable count. An empty
+    # hard clause can also make a journal nonempty without allocating IDs.
+    count = getattr(solver, "num_vars", getattr(solver, "_num_vars", 0))
+    journal = getattr(solver, "_journal", None)
+    if (isinstance(count, int) and count > 0) or (
+        journal is not None and (journal.hard_clauses or journal.soft_units or journal.soft_nonunit)
+    ):
+        raise ValueError("Model replay requires a fresh solver instance.")
+
+
 class _IncrementalCoordinator:
     """Internal stateful coordinator for Model-native incremental solving."""
 
@@ -492,6 +513,7 @@ class _IncrementalCoordinator:
         "solver_kwargs",
         "ip_next_vid",
         "soft_lit_by_id",
+        "relaxation_ids",
         "soft_weight_by_lit",
         "hard_routed",
         "soft_routed",
@@ -508,6 +530,7 @@ class _IncrementalCoordinator:
         self.solver_kwargs: dict = {}
         self.ip_next_vid = 0
         self.soft_lit_by_id: dict[int, int] = {}
+        self.relaxation_ids: set[int] = set()
         self.soft_weight_by_lit: dict[int, int | float] = {}
         self.hard_routed = 0
         self.soft_routed = 0
@@ -532,6 +555,7 @@ class _IncrementalCoordinator:
         self.solver_kwargs = {}
         self.ip_next_vid = 0
         self.soft_lit_by_id.clear()
+        self.relaxation_ids.clear()
         self.soft_weight_by_lit.clear()
         self.hard_routed = 0
         self.soft_routed = 0
@@ -588,6 +612,7 @@ class _IncrementalCoordinator:
             self._reserve_ip_vars(m._top_id())
             relax = self._ip_next_var()
             m._reserve_literal_ids_up_to(relax)
+            self.relaxation_ids.add(relax)
             self.ip_solver.add_soft_relaxed(lits, weight, relax)
             soft_lit, total = -int(relax), weight
         self.soft_lit_by_id[sid] = soft_lit
@@ -665,13 +690,15 @@ class _IncrementalCoordinator:
                     self._safe_call(ip_solver.close)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
+        _require_fresh_solver_for_model_replay(ip_solver)
         if any(isinstance(w, float) for w, _ in m._soft) and not bool(getattr(ip_solver, "supports_float_weights", False)):
             if created:
                 m._safe_close_backend(ip_solver)
             raise ValueError("Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver.")
 
-        # replay
+        # Never replay onto another model's solver state.
         m._prepare_encoding()
+        ip_solver._model_replay_claimed = True
         # Make the backend visible to the allocator while reserving the
         # model's existing variable IDs.  Otherwise reservation would only
         # advance the coordinator counter and not the backend journal.
@@ -841,6 +868,8 @@ class _IncrementalCoordinator:
                     "The selected live solver does not support interruption recovery."
                 )
             self.ip_solver.set_rebuild_on_interrupt(True)
+        # Assumptions can reserve otherwise unused IDs after a live bind.
+        self._reserve_ip_vars(max(map(abs, assumptions_dimacs), default=0))
         self.ip_solver.solve(
             assumptions=assumptions_dimacs,
             raise_on_abnormal=bool(raise_on_abnormal),
@@ -1475,7 +1504,13 @@ class Model:
     def _coerce_assumptions(self, assumptions: Optional[Sequence[object]]) -> list[int]:
         if assumptions is None:
             return []
-        return [self._coerce_assumption_literal(a) for a in assumptions]
+        dims = [self._coerce_assumption_literal(a) for a in assumptions]
+        if any(abs(dim) in self._inc_state.relaxation_ids for dim in dims):
+            raise ValueError("Assumptions cannot reference live solver relaxation variables.")
+        # Reserve raw DIMACS IDs before compiling pending clauses or allocating
+        # relaxation variables. Validate the entire list before mutating state.
+        self._reserve_literal_ids_up_to(max(map(abs, dims), default=0))
+        return dims
 
     def _get_or_make_aux_literal(self, var_id: int) -> Literal:
         if var_id <= 0:
@@ -3146,9 +3181,11 @@ class Model:
         """Export the current hard constraints to a native Hermax CNF.
 
         Raises:
-            ValueError: If the model contains soft clauses.
+            ValueError: If the model contains active soft clauses or tier objectives.
         """
-        if self._soft:
+        if self._tier_obj_proxy.is_active():
+            raise ValueError("Model contains tier objectives; use to_wcnf() instead.")
+        if any(weight > 0 for weight, _ in self._soft):
             raise ValueError("Model contains soft clauses; use to_wcnf() instead.")
         self._prepare_encoding()
         cnf = _hard_to_cnf(self._hard)
@@ -3156,15 +3193,17 @@ class Model:
         return cnf
 
     def to_wcnf(self) -> WCNF:
-        """Export hard and soft constraints to a native Hermax WCNF."""
+        """Export a one-shot weighted formula, stratifying tier objectives.
+
+        Weights are in the internal integer precision units. Additive objective
+        offsets are not represented in WCNF; they do not affect its minimizers.
+        """
+        self._assert_lex_exclusive_usage()
         self._prepare_encoding()
-        wcnf = _hard_to_wcnf(self._hard)
-        for weight, clause in self._soft:
-            if weight <= 0:
-                continue
-            wcnf.append(self._clause_to_dimacs_list(clause), weight=weight)
-        wcnf.nv = max(wcnf.nv, self._top_id())
-        return wcnf
+        if self._tier_obj_proxy.is_active():
+            formula, _ = self._stratified_wcnf(self._tier_obj_proxy.iter_active_tiers())
+            return formula
+        return self._flat_wcnf()
 
     def _soft_weight_gcd(self) -> int:
         if not bool(self._soft_gcd_opt_enabled):
@@ -3184,18 +3223,26 @@ class Model:
         """Build solver WCNF plus soft-weight scaling factor for one-shot solve."""
         self._prepare_encoding()
         g = int(self._soft_weight_gcd())
+        return self._flat_wcnf(divisor=g), g
+
+    def _flat_wcnf(self, *, divisor: int = 1) -> WCNF:
+        """Compile additive soft entries into unique weighted clauses.
+
+        IPAMIR backends replace repeated soft-unit weights, so compilation
+        must merge duplicates even when internal storage dedup is disabled.
+        """
         wcnf = _hard_to_wcnf(self._hard)
         merged_soft: dict[tuple[int, ...], int | float] = {}
         for weight, clause in self._soft:
             if weight <= 0:
                 continue
-            ww = weight // g if g > 1 else weight
+            ww = weight // divisor if divisor > 1 else weight
             signature = tuple(sorted(set(self._clause_to_dimacs_list(clause))))
             merged_soft[signature] = merged_soft.get(signature, 0) + ww
         for clause, weight in merged_soft.items():
             wcnf.append(list(clause), weight=weight)
         wcnf.nv = max(wcnf.nv, self._top_id())
-        return wcnf, g
+        return wcnf
 
     def decode_model(self, model_lits: Sequence[int]) -> AssignmentView:
         """Return a decoded assignment view for a raw solver model."""
@@ -3343,25 +3390,8 @@ class Model:
             tier_models=tier_models or None,
         )
 
-    def _solve_lex_stratified(
-        self,
-        *,
-        assumptions: Optional[Sequence[object]],
-        solver,
-        solver_kwargs: dict,
-        raise_on_abnormal: bool,
-    ) -> SolveResult:
-        tiers = self._tier_obj_proxy.iter_active_tiers()
-        assumptions_dimacs = self._coerce_assumptions(assumptions)
-        if not tiers:
-            return self.solve(
-                assumptions=assumptions_dimacs,
-                incremental=False,
-                solver=solver,
-                solver_kwargs=solver_kwargs,
-                raise_on_abnormal=raise_on_abnormal,
-            )
-
+    def _stratified_wcnf(self, tiers) -> tuple[WCNF, int | float]:
+        """Compile a lexicographic objective for a single weighted solve."""
         if self._objective_precision_decimals is None and any(
             isinstance(weight, float)
             for _tier_idx, weights, _offset in tiers
@@ -3414,13 +3444,33 @@ class Model:
         self._ensure_deferred_defs_in_group(soft_group)
 
         formula = _hard_to_wcnf(self._hard)
-        for a in assumptions_dimacs:
-            v = abs(int(a))
-            if v > 0:
-                formula.append([int(v), -int(v)])
         for dim, w in flat_lit_weights.items():
             if w > 0:
                 formula.append([int(dim)], weight=w)
+
+        formula.nv = max(formula.nv, self._top_id())
+        return formula, flat_offset
+
+    def _solve_lex_stratified(
+        self,
+        *,
+        assumptions: Optional[Sequence[object]],
+        solver,
+        solver_kwargs: dict,
+        raise_on_abnormal: bool,
+    ) -> SolveResult:
+        tiers = self._tier_obj_proxy.iter_active_tiers()
+        assumptions_dimacs = self._coerce_assumptions(assumptions)
+        if not tiers:
+            return self.solve(
+                assumptions=assumptions_dimacs,
+                incremental=False,
+                solver=solver,
+                solver_kwargs=solver_kwargs,
+                raise_on_abnormal=raise_on_abnormal,
+            )
+
+        formula, flat_offset = self._stratified_wcnf(tiers)
 
         res = self._solve_with_hermax_solver(
             solver=solver if solver is not None else DefaultMaxSATSolver,
@@ -3492,6 +3542,8 @@ class Model:
         if ls is not None and ls not in {"incremental", "stratified"}:
             raise ValueError("lex_strategy must be one of: incremental, stratified")
 
+        # Reserve assumptions before any route compiles pending constraints.
+        assumptions = self._coerce_assumptions(assumptions)
         if self._tier_obj_proxy.is_active():
             if limit is not None:
                 raise NotImplementedError(
@@ -3686,12 +3738,16 @@ class Model:
                     self._safe_close_backend(ip_solver)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
+        # A factory may accidentally return an already-bound solver. Do not
+        # close or modify that instance merely because replay was requested.
+        _require_fresh_solver_for_model_replay(ip_solver)
         try:
             if any(isinstance(w, float) for w in formula.wght) and not bool(getattr(ip_solver, "supports_float_weights", False)):
                 raise ValueError(
                     f"{ip_solver.signature()} does not support native floating-point weights; "
                     "call set_objective_precision() or choose a compatible solver."
                 )
+            ip_solver._model_replay_claimed = True
             _replay_into_existing_instance(ip_solver, formula)
             ip_solver.solve(
                 assumptions=assumptions_dimacs,

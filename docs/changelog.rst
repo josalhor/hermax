@@ -9,7 +9,11 @@ Version 1.3.5
 * Added solver version identifiers and included third party notices.
 * Fixed some global reification issues and improved its performance.
 * Further improvements and refinements to PB(AMO) encoders.
+* Improvements to PBLib BDD and GSWC encoders.
+* Improvements to PyCard KMTotalizer encoder.
+* Improved CoreTrail implementation and resemblance to RC2.
 * Fix some edge cases in floating point objective weights and precision changes.
+* Other internal improvements and performance enhancements.
 
 Version 1.3.4
 -------------

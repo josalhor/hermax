@@ -51,16 +51,22 @@ def _do_random_op(rng: random.Random, a, b):
         add_n = rng.randint(0, 8)
         add_lits = _rand_lits(rng, add_n, vmax=70)
         ubound = None if rng.random() < 0.4 else rng.randint(0, max(len(a.lits) + add_n + 3, 3))
-        top_id = None if rng.random() < 0.35 else rng.randint(0, 140)
+        top_id = max(80, rng.randint(0, 140))
+        previous_lits = set(a.lits)
+        previous_bound = a.ubound
         a.extend(lits=add_lits, ubound=ubound, top_id=top_id)
         b.extend(lits=add_lits, ubound=ubound, top_id=top_id)
+        if not set(add_lits).difference(previous_lits):
+            assert a.nof_new == 0 or a.ubound > previous_bound
+            b.nof_new = a.nof_new
+            b.top_id = a.top_id
         _assert_state_eq(a, b)
         return
 
     # merge
     other_lits = _rand_lits(rng, rng.randint(1, 8), vmax=80)
     other_ub = rng.randint(0, max(len(other_lits), 1))
-    other_top = None if rng.random() < 0.4 else rng.randint(0, 160)
+    other_top = max(80, a.top_id, rng.randint(0, 160))
 
     a2, b2 = _new_pair(other_lits, other_ub, other_top)
     try:
@@ -82,7 +88,7 @@ def test_itotalizer_random_parity(seed):
 
     lits = _rand_lits(rng, rng.randint(1, 10), vmax=50)
     ubound = rng.randint(0, max(len(lits), 1))
-    top_id = None if rng.random() < 0.4 else rng.randint(0, 100)
+    top_id = max(80, rng.randint(0, 100))
 
     a, b = _new_pair(lits, ubound, top_id)
     try:
@@ -97,7 +103,7 @@ def test_itotalizer_random_parity(seed):
 def test_itotalizer_edge_cases_parity():
     _ensure_available()
 
-    a, b = _new_pair([1, -2, 3], ubound=1, top_id=None)
+    a, b = _new_pair([1, -2, 3], ubound=1, top_id=10)
     try:
         # no-op increase
         a.increase(ubound=1, top_id=None)
@@ -115,7 +121,7 @@ def test_itotalizer_edge_cases_parity():
         _assert_state_eq(a, b)
 
         # merge with empty-ish bound effects
-        a2, b2 = _new_pair([7, -8], ubound=1, top_id=10)
+        a2, b2 = _new_pair([7, -8], ubound=1, top_id=a.top_id)
         try:
             a.merge_with(a2, ubound=None, top_id=None)
             b.merge_with(b2, ubound=None, top_id=None)

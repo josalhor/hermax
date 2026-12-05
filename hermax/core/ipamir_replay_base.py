@@ -11,7 +11,7 @@ from hermax.formula import WCNF
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.core.ipamir_state_mixin import IPAMIRStateMixin
 from hermax.core.formula_journal import FormulaJournal
-from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula
+from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 
 
 @dataclass(frozen=True)
@@ -89,7 +89,7 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
 
     def add_soft_unit(self, lit: int, weight: int | float) -> None:
         w = self._normalize_positive_weight(weight)
-        self.set_soft(int(lit), w)
+        self.set_soft(self._normalize_lit(lit), w)
 
     def _normalize_lit(self, lit: int) -> int:
         if isinstance(lit, bool) or not isinstance(lit, int):
@@ -128,8 +128,12 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
         self._journal.ensure_var(var)
 
     @property
-    def _num_vars(self) -> int:
+    def num_vars(self) -> int:
         return self._journal.num_vars
+
+    @property
+    def _num_vars(self) -> int:
+        return self.num_vars
 
     @property
     def _hard_clauses(self) -> List[List[int]]:
@@ -223,7 +227,7 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
         self._journal.ensure_var(max_var)
         for cl in data.hard:
             self.add_clause(list(cl))
-        for cl, w in data.soft:
+        for cl, w in merged_wcnf_soft_units(data.soft):
             self.add_clause(list(cl), w)
 
     def close(self) -> None:
