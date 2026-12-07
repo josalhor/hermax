@@ -373,8 +373,8 @@ def test_binary_thresholds_share_gates_and_offset_owner():
     alias = type(x)._from_offset(x, 7, 'shifted')
     assert (alias >= 20) is predicates[12]
     cnf = m.to_cnf()
-    assert cnf.nv == 88
-    assert len(cnf.clauses) == 248
+    assert cnf.nv == 58
+    assert len(cnf.clauses) == 188
 
 
 def test_binary_threshold_insertion_after_export_keeps_literals_and_definitions():
@@ -451,3 +451,82 @@ def test_direct_binary_order_size(op):
     cnf = m.to_cnf()
     assert cnf.nv == 59
     assert len(cnf.clauses) <= 60
+
+
+@pytest.mark.parametrize("left_bits,right_bits,strict", [
+    (4, 4, True), (4, 4, False),
+    (6, 3, True), (6, 3, False),
+    (3, 6, True), (3, 6, False),
+])
+def test_direct_binary_order_constant_input_subsumption(left_bits, right_bits, strict):
+    from hermax.model._binary_integer import order_relation
+
+    m = binary_model()
+    x = m.int("x", 0, (1 << left_bits) - 1)
+    y = m.int("y", 0, (1 << right_bits) - 1)
+    group = order_relation(x, y, -int(strict))
+    # One low-bit clause for nonstrict, two for strict. The overlapping
+    # interior needs three per bit, missing left/right bits one/two.
+    shared = min(left_bits, right_bits)
+    expected = (1 + int(strict) + 3 * (shared - 1)
+                + max(0, right_bits - left_bits)
+                + 2 * max(0, left_bits - right_bits))
+    assert len(group) == expected
+    assert m._top_id() == left_bits + right_bits + max(left_bits, right_bits) - 1
+    m &= group
+    with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
+        for a, b in itertools.product(range(x.ub + 1), range(y.ub + 1)):
+            assert solver.solve(assumptions=fixed(x, a) + fixed(y, b)) == (
+                a < b if strict else a <= b
+            )
+
+
+def test_binary_arithmetic_reuses_prepared_normalization(monkeypatch):
+    from hermax.model.encoders import _EncoderDispatch
+
+    m = binary_model()
+    x = m.int("x", -2, 5)
+    y = m.int("y", 1, 8)
+    flag = m.bool()
+    calls = []
+    original = _EncoderDispatch.normalize_comparison
+
+    def normalized(lhs, op, rhs):
+        calls.append(op)
+        return original(lhs, op, rhs)
+
+    monkeypatch.setattr(_EncoderDispatch, "normalize_comparison", staticmethod(normalized))
+    m &= (3*x - 2*y + flag <= 6)
+    assert calls == ["<="]
+
+    with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
+        for a,b,f in itertools.product(range(x.lb,x.ub+1),range(y.lb,y.ub+1),(False,True)):
+            assert solver.solve(assumptions=fixed(x,a)+fixed(y,b)+[flag.id if f else -flag.id]) == (
+                3*a - 2*b + f <= 6
+            )
+
+
+def test_binary_arithmetic_renormalizes_after_order_view_conversion(monkeypatch):
+    from hermax.model.encoders import _EncoderDispatch
+
+    m = binary_model()
+    x = m.int("x", -2, 5)
+    m.set_integer_binary_threshold(None)
+    y = m.int("y", 1, 8)
+    assert x._binary_primary and not y._binary_primary
+    calls = []
+    original = _EncoderDispatch.normalize_comparison
+
+    def normalized(lhs, op, rhs):
+        calls.append(op)
+        return original(lhs, op, rhs)
+
+    monkeypatch.setattr(_EncoderDispatch, "normalize_comparison", staticmethod(normalized))
+    m &= (3*x - 2*y <= 6)
+    assert len(calls) == 2
+    assert y._binary_view is not None
+
+    with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
+        for a,b in itertools.product(range(x.lb,x.ub+1),range(y.lb,y.ub+1)):
+            y_atoms = [m._lit_to_dimacs(lit) for lit in y._exact_value_atoms(b)]
+            assert solver.solve(assumptions=fixed(x,a)+y_atoms) == (3*a - 2*b <= 6)

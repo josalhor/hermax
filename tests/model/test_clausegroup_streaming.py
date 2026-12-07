@@ -17,7 +17,7 @@ def test_existing_clause_tuples_are_streamed_without_copying(monkeypatch):
     monkeypatch.setattr(expressions,'_ClauseStorage',storage)
     group=ClauseGroup(m,[clause,Clause(m,[])])
     assert seen
-    assert list(group)==[clause.dimacs,()]
+    assert list(group.iter_enforcement_dimacs())==[clause.dimacs,()]
 
 
 @pytest.mark.parametrize('bad',[True,0,1.5,'1'])
@@ -37,5 +37,5 @@ def test_raw_rows_reserve_ids_and_snapshot_input(reserve):
     m=Model();rows=[[17,-19],[]]
     group=ClauseGroup(m,iter(rows),reserve_aux_ids=reserve)
     rows[0][0]=100
-    assert list(group)==[(17,-19),()]
+    assert list(group.iter_enforcement_dimacs())==[(17,-19),()]
     assert m.bool('after').id==(20 if reserve else 1)

@@ -1,3 +1,4 @@
+from hermax.model._integer_affine import analyze_affine_side
 import itertools
 import operator
 
@@ -60,7 +61,7 @@ def test_nonextremal_bigm_stays_on_existing_path():
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) <= 1 + 4 * m.bool()
     assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, condition._lhs._realize_int_terms(m), "<=", condition._rhs._realize_int_terms(m)
+        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "<=", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
     ) is None
 
 
@@ -87,5 +88,5 @@ def test_equality_does_not_use_integer_bigm_split():
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) == 4 * m.bool()
     assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, condition._lhs._realize_int_terms(m), "==", condition._rhs._realize_int_terms(m)
+        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "==", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
     ) is None

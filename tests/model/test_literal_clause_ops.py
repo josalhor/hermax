@@ -262,14 +262,14 @@ def test_clausegroup_extend_inplace_preserves_existing_snapshots():
     c = m.bool("c")
 
     g = a & b
-    snapshot = tuple(g)
-    iterator = iter(g)
+    snapshot = tuple(g.iter_enforcement_dimacs())
+    iterator = g.iter_enforcement_dimacs()
     g.extend(c, inplace=True)
     assert snapshot == ((a.id,), (b.id,))
     assert tuple(iterator) == snapshot
-    assert tuple(g) == ((a.id,), (b.id,), (c.id,))
+    assert tuple(g.iter_enforcement_dimacs()) == ((a.id,), (b.id,), (c.id,))
     g.extend(ClauseGroup(m, [Clause(m, [~a])]), inplace=True)
-    assert tuple(g)[-1] == (-a.id,)
+    assert tuple(g.iter_enforcement_dimacs())[-1] == (-a.id,)
 
 
 def test_negating_clause_is_banned():
@@ -363,13 +363,13 @@ def test_clausegroup_and_preserves_inputs_and_clause_order():
     c = m.bool("c")
 
     g = ClauseGroup(m, [a | b, ~a | c])
-    prefix = tuple(g)
+    prefix = tuple(g.iter_enforcement_dimacs())
     g2 = g & c
 
-    assert tuple(g) == prefix
-    assert tuple(g2) == (*prefix, (c.id,))
+    assert tuple(g.iter_enforcement_dimacs()) == prefix
+    assert tuple(g2.iter_enforcement_dimacs()) == (*prefix, (c.id,))
     g.extend(~b, inplace=True)
-    assert tuple(g2) == (*prefix, (c.id,))
+    assert tuple(g2.iter_enforcement_dimacs()) == (*prefix, (c.id,))
 
 
 def test_clause_append_inplace_switches_to_mutable_storage_once():

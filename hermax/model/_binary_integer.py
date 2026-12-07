@@ -2,7 +2,6 @@
 
 from bisect import bisect_left
 from collections.abc import Sequence
-from math import gcd
 
 from .expressions import Clause, ClauseGroup, PBExpr, Term
 
@@ -77,13 +76,14 @@ def equal_relation(left, right, *, negate=False):
     return ClauseGroup._from_dimacs_trusted(model, clauses)
 
 
-def order_relation(left, right, shift=0):
+def order_relation(left, right, shift=0, *, indicator=None):
     """Encode left <= right + shift directly for aligned binary offsets.
 
     Each state witnesses that the low bits satisfy the comparison. Only
     implications from the next state are needed: the final state is required
     true and intermediate states are existential, private to this relation.
     Strict comparison starts with a false state instead of a true one.
+    With an indicator, both directions are emitted for each state.
     """
     if not (left._binary_primary and right._binary_primary):
         return None
@@ -97,6 +97,9 @@ def order_relation(left, right, shift=0):
              for i in range(max(len(a), len(b)))]
     pairs = [(x, y) for x, y in pairs if x != y]
     if not pairs:
+        if indicator is not None:
+            dim = model._lit_to_dimacs(indicator)
+            return ClauseGroup._from_dimacs_trusted(model, [(dim if delta == 0 else -dim,)])
         return ClauseGroup._from_dimacs_trusted(model, [] if delta == 0 else [[]])
     clauses = []
 
@@ -110,60 +113,100 @@ def order_relation(left, right, shift=0):
 
     state = delta == 0
     for i, (x, y) in enumerate(pairs):
-        out = True if i == len(pairs) - 1 else model.fresh_internal_bool().id
+        if i == len(pairs) - 1:
+            out = True if indicator is None else model._lit_to_dimacs(indicator)
+        else:
+            out = model.fresh_internal_bool().id
         # out -> majority(~x, y, state).
-        emit(neg(out), neg(x), y)
-        emit(neg(out), neg(x), state)
-        emit(neg(out), y, state)
+        # When one input is false, its two binary implications subsume
+        # the remaining disjunction. This happens at the strict base
+        # and on the padded high bits of a shorter right operand.
+        if state is False:
+            emit(neg(out), neg(x))
+            emit(neg(out), y)
+        elif y is False:
+            emit(neg(out), neg(x))
+            emit(neg(out), state)
+        else:
+            emit(neg(out), neg(x), y)
+            emit(neg(out), neg(x), state)
+            emit(neg(out), y, state)
+        if indicator is not None:
+            # The reverse implication makes the majority state exact.
+            emit(out, x, neg(y))
+            emit(out, x, neg(state))
+            emit(out, neg(y), neg(state))
         state = out
     return ClauseGroup._from_dimacs_trusted(model, clauses)
 
 
 def compile_pb(model, lhs, op, rhs):
-    """Route binary-primary arithmetic to bounded BDD/adder selection."""
+    """Lower direct arithmetic callers, then use the prepared compiler."""
+    return compile_lowered_pb(
+        model, model._lower_hard_pb(lhs), op, model._lower_hard_pb(rhs)
+    )
+
+
+def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
+    """Encode binary arithmetic, reusing an existing normalized comparison."""
     from hermax.encoder._packed import PBEnc
     from hermax.encoder.pb_enc import EncType
     from .encoders import _EncoderDispatch
     from ._integer_affine import extract_integer_sum
 
-    # Direct callers (including nonlinear definitions) can supply lifted
-    # IntVar terms. Normalize only after lowering these exact hard terms;
-    # objective precision must not affect the arithmetic constraint.
-    lhs = model._lower_hard_pb(lhs)
-    rhs = model._lower_hard_pb(rhs)
+    # Only order thresholds can introduce reusable binary views. For a
+    # pure binary/Boolean expression, the existing normalization suffices.
+    owners = model._intvar_threshold_owner_by_litid
+    if any(term.literal.id in owners for expr in (lhs, rhs) for term in expr.terms):
+        affine = extract_integer_sum(model, lhs - rhs)
+        if affine is not None:
+            lhs = PBExpr(model, [Term(coefficient * (1 << i), model._dimacs_to_lit(bit))
+                                 for owner, coefficient in affine.items
+                                 for i, bit in enumerate(owner._get_binary_view())], affine.constant)
+            rhs = PBExpr.from_item(0)
+            normalized = None  # The Boolean terms have changed.
 
-    # Preserve complete order-backed operands in mixed expressions: channel
-    # them once to reusable binary views instead of feeding every threshold
-    # into the adder. Residual predicates remain ordinary Boolean terms.
-    affine = extract_integer_sum(model, lhs - rhs)
-    if affine is not None:
-        lhs = PBExpr(model, [Term(coefficient * (1 << i), model._dimacs_to_lit(bit))
-                             for owner, coefficient in affine.items
-                             for i, bit in enumerate(owner._get_binary_view())], affine.constant)
-        rhs = PBExpr.from_item(0)
-    pairs, constant = _EncoderDispatch._normalize_pb(lhs, rhs)
-    comparator, bound = _EncoderDispatch._bound_from_zero_compare(op, constant)
-    divisor = gcd(*(weight for weight, _ in pairs)) if pairs else 1
-    if divisor > 1:
-        if comparator == "==" and bound % divisor:
-            return ClauseGroup._from_dimacs_trusted(model, [[]])
-        pairs = [(weight // divisor, literal) for weight, literal in pairs]
-        bound = -((-bound) // divisor) if comparator == ">=" else bound // divisor
-    total = sum(weight for weight, _ in pairs)
-    impossible = bound < 0 if comparator in ("<=", "==") else bound > total
-    impossible |= comparator == "==" and bound > total
-    satisfied = (comparator == "<=" and bound >= total) or (comparator == ">=" and bound <= 0)
-    if impossible or satisfied or not pairs:
-        value = not impossible and (satisfied or bound == 0)
-        return ClauseGroup._from_dimacs_trusted(model, [] if value else [[]])
+    if normalized is None:
+        normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
+    comparator, reduced = normalized.comparator, normalized.reduced
+    if reduced.truth is not None:
+        return ClauseGroup._from_dimacs_trusted(model, [] if reduced.truth else [[]])
     if model._inc_state.bound:
         model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
     method = {"<=": PBEnc.leq, ">=": PBEnc.geq, "==": PBEnc.equals}[comparator]
-    cnf = method(lits=[model._lit_to_dimacs(lit) for _, lit in pairs],
-                 weights=[weight for weight, _ in pairs], bound=bound,
+    cnf = method(lits=[model._lit_to_dimacs(lit) for lit in normalized.literals],
+                 weights=list(reduced.weights), bound=reduced.bound,
                  top_id=model._top_id(), encoding=EncType.bounded)
     model._debug(model.DEBUG_COMPILE, f"encode path=binary_int_bounded op={op} clauses={len(cnf.clauses)}")
     return model._cnfplus_to_clausegroup(cnf)
+
+
+def reify_order(left, right, offset, out):
+    """Exact reification of a binary-primary order relation."""
+    from .encoders import _EncoderDispatch
+    from hermax.encoder._packed import PBEnc
+    from hermax.encoder.pb_enc import EncType
+
+    direct = order_relation(left, right, -offset, indicator=out)
+    if direct is not None:
+        return direct
+    model = left._model
+    lhs = as_pbexpr(left) + offset
+    rhs = as_pbexpr(right)
+    normalized = _EncoderDispatch.normalize_comparison(lhs, "<=", rhs)
+    groups = []
+    for comparison, flag in ((normalized, out), (normalized.complement(), ~out)):
+        reduced = comparison.reduced
+        if reduced.truth is not None:
+            if not reduced.truth:
+                groups.append(ClauseGroup._from_dimacs_trusted(model, [(-model._lit_to_dimacs(flag),)]))
+            continue
+        lits, weights, _, bound = comparison.for_batch()
+        cnf = PBEnc.leq(lits=[model._lit_to_dimacs(lit) for lit in lits],
+                        weights=weights, bound=bound, top_id=model._top_id(),
+                        encoding=EncType.bounded, conditionals=[model._lit_to_dimacs(flag)])
+        groups.append(model._cnfplus_to_clausegroup(cnf))
+    return ClauseGroup._from_dimacs_trusted(model, [row for group in groups for row in group._enforcement_rows()])
 
 
 def comparison(integer, tag, value):
@@ -207,7 +250,9 @@ def comparison(integer, tag, value):
         if gate_key in gates:
             state = gates[gate_key]
             continue
-        out = model.fresh_internal_bool()
+        # At the highest bit this suffix is unique to the requested
+        # threshold. Define the public predicate directly as the final gate.
+        out = predicate if i == len(integer._binary_view) - 1 else model.fresh_internal_bool()
         if is_and:
             definition = (Clause(model, [~out, bit]), Clause(model, [~out, state]),
                           Clause(model, [out, ~bit, ~state]))
@@ -217,7 +262,8 @@ def comparison(integer, tag, value):
         model._register_literal_definition(out, ClauseGroup(model, definition))
         gates[gate_key] = out
         state = out
-    clauses.extend(model._equiv_literals_group(predicate, state))
+    if state is not predicate:
+        clauses.extend(model._equiv_literals_group(predicate, state)._enforcement_rows())
     # Link only the nearest requested thresholds. Previously emitted links
     # remain valid when a new threshold is inserted between their endpoints.
     # Post links separately so deferred definitions do not recursively depend
@@ -229,7 +275,8 @@ def comparison(integer, tag, value):
     if position < len(thresholds):
         upper = integer._cmp_cache[">=", thresholds[position]]
         model._hard.append((-upper.id, predicate.id))
-    model._register_literal_definition(predicate, ClauseGroup(model, clauses))
+    if state is not predicate:
+        model._register_literal_definition(predicate, ClauseGroup(model, clauses))
     integer._cmp_cache[key] = predicate
     thresholds.insert(position, value)
     return predicate

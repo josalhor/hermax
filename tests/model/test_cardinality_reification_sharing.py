@@ -20,7 +20,7 @@ def test_reified_equality_shares_both_directions_when_smaller(n, bound, max_vars
     assert len(cnf.clauses) <= max_clauses
 
 
-@pytest.mark.parametrize('n,bound', [(4, 2), (200, 100)])
+@pytest.mark.parametrize('n,bound', [(4, 2), (200, 100), (512, 256)])
 def test_larger_shared_counter_is_not_built(monkeypatch, n, bound):
     def reject(*args, **kwargs):
         pytest.fail('shared counter should have been rejected before construction')
@@ -159,3 +159,42 @@ def test_other_comparisons_and_reversed_counts_remain_sound(op):
             truth={'!=':count!=3,'<':count<3,'>':count>3,'>=':count>=3,'==':count==3}[op]
             assumptions=[b.id if v else -b.id for b,v in zip(bits,values)]+[r.id if rv else -r.id]
             assert solver.solve(assumptions=assumptions)==(rv==truth)
+
+@pytest.mark.parametrize("n,bound", [(10, 3), (13, 6), (32, 16), (64, 32),
+                                     (200, 100), (257, 73), (512, 256), (1000, 3)])
+def test_pruned_count_estimate_matches_fresh_shared_counter(n, bound):
+    from hermax.model._counting import reified_count_clause_upper
+    model = Model()
+    bits = list(model.bool_vector("b", n))
+    _EncoderDispatch._build_sequential_ge_counter(
+        model, bits, thresholds=[bound, bound + 1], shared=True,
+    )
+    cnf = model.to_cnf()
+    clauses = reified_count_clause_upper(n, bound)
+    assert len(cnf.clauses) == clauses
+    assert cnf.nv - n == clauses // 3
+
+
+@pytest.mark.parametrize("n,bound", [(64, 32)])
+def test_shared_reification_accepts_bounded_auxiliary_tradeoff(monkeypatch, n, bound):
+    # The shared counter may have more auxiliaries but must save more
+    # clauses than it adds auxiliaries; its propagation is valuable.
+    def compile_equality():
+        model = Model()
+        bits = list(model.bool_vector("b", n))
+        flag = model.bool("r")
+        model &= (sum_expr(bits) == bound).iff(flag)
+        return model.to_cnf(), flag.id
+
+    shared, indicator = compile_equality()
+    monkeypatch.setattr(_EncoderDispatch, "_can_share_reified_count", lambda *args: False)
+    fallback, _ = compile_equality()
+    assert shared.nv > fallback.nv
+    assert len(shared.clauses) < len(fallback.clauses)
+    assert shared.nv + len(shared.clauses) < fallback.nv + len(fallback.clauses)
+    with Solver(bootstrap_with=shared.clauses) as solver:
+        for inputs in (list(range(1, bound + 2)), [-i for i in range(1, n-bound+2)]):
+            ok, forced = solver.propagate(assumptions=inputs)
+            assert ok and -indicator in forced
+        ok, forced = solver.propagate(assumptions=[indicator, *range(1, bound+1)])
+        assert ok and {-i for i in range(bound+1, n+1)} <= set(forced)

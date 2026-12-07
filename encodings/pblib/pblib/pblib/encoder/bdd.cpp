@@ -39,7 +39,7 @@ void node_clauses(bool both, int32_t selector, int32_t high, int32_t low, Emit&&
             emit(low);
         if (high == bdd_false)
             emit(-selector);
-        else
+        else if (high != bdd_true)
             emit(high, -selector);
     }
 }
@@ -82,6 +82,12 @@ void BDD_Encoder::iterativeEncoding(const SimplePBConstraint& pbconstraint, Clau
     const int64_t total = pbconstraint.getMaxSum();
     stack[0].maxsum = total;
     const bool isBoth = pbconstraint.getComparator() == BOTH;
+    // Every zero-prefix suffix predicate is implied by an asserted
+    // monotone upper bound. Only fold for unconditional direct emission;
+    // bounded planning and trial scores keep the historical counts.
+    const bool fold_zero_prefix = noLimit && !trial && !isBoth && config->use_real_robdds &&
+                                  pbconstraint.getConditionals().empty() &&
+                                  formula.getConditionals().empty();
     const int64_t geq = isBoth ? pbconstraint.getGeq() : 0;
     // Only a narrow accepted range can lie wholly between lattice points.
     // Compute divisors from the tail, stopping once they cannot help.
@@ -184,7 +190,10 @@ void BDD_Encoder::iterativeEncoding(const SimplePBConstraint& pbconstraint, Clau
         // The intersection memo already identifies its canonical node.
         // Empty functions can recur in disconnected ranges, but reduce
         // directly to the shared false terminal.
-        if (high == bdd_false && low == bdd_true) {
+        if (fold_zero_prefix && node.interval.lo == 0) {
+            node.interval.result = bdd_true;
+            maxClauses -= emit_node(&formula, false, inputVars[index].lit, high, low, bdd_true);
+        } else if (high == bdd_false && low == bdd_true) {
             node.interval.result = -inputVars[index].lit;
         } else if (isBoth && high == bdd_true && low == bdd_false) {
             node.interval.result = inputVars[index].lit;
@@ -399,21 +408,36 @@ BDD_Encoder::Trial BDD_Encoder::prepareTrial(const SimplePBConstraint& constrain
 void BDD_Encoder::Trial::emit(const SimplePBConstraint& constraint, ClauseDatabase& formula,
                               AuxVarManager& auxvars) const {
     assert(complete);
-    vector<int32_t> ids;
-    ids.reserve(input_ids.size() + aux_count + 1);
-    ids.push_back(0);
-    ids.insert(ids.end(), input_ids.begin(), input_ids.end());
+    vector<int32_t> ids(input_ids.size() + nodes.size() + 1, 0);
+    std::copy(input_ids.begin(), input_ids.end(), ids.begin() + 1);
+    const auto base = input_ids.size() + 1;
+    const bool both = constraint.getComparator() == BOTH;
+    // The unguarded root assertion implies every node on its
+    // unconditional low-edge chain. Mark only private positive
+    // auxiliaries; public aliases are still emitted as units.
+    if (!both && constraint.getConditionals().empty() && formula.getConditionals().empty()) {
+        auto forced = folded_root ? root_definition.low : root;
+        while (forced > 0 && static_cast<size_t>(forced) >= base) {
+            assert(static_cast<size_t>(forced) < ids.size());
+            ids[forced] = bdd_false;
+            forced = nodes[static_cast<size_t>(forced) - base].low;
+        }
+    }
     const auto translate = [&ids](int32_t lit) {
         if (lit == bdd_true || lit == bdd_false)
             return lit;
-        return lit < 0 ? -ids[-lit] : ids[lit];
+        const auto mapped = ids[abs(lit)];
+        if (mapped == bdd_false)
+            return lit > 0 ? bdd_true : bdd_false;
+        return lit < 0 ? -mapped : mapped;
     };
-    const bool both = constraint.getComparator() == BOTH;
-    for (const auto& node : nodes) {
-        const auto result = auxvars.getVariable();
-        ids.push_back(result);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        auto& id = ids[base + i];
+        if (id != bdd_false)
+            id = auxvars.getVariable();
         emit_node(&formula, both, translate(node.selector), translate(node.high),
-                  translate(node.low), result);
+                  translate(node.low), id == bdd_false ? bdd_true : id);
     }
     formula.addConditionals(constraint.getConditionals());
     if (folded_root)
@@ -421,7 +445,7 @@ void BDD_Encoder::Trial::emit(const SimplePBConstraint& constraint, ClauseDataba
                   translate(root_definition.high), translate(root_definition.low), bdd_true);
     else if (root == bdd_false)
         formula.addClause(vector<int32_t>{});
-    else if (root != bdd_true)
+    else if (translate(root) != bdd_true)
         formula.addClause(translate(root));
     for (size_t i = 0; i < constraint.getConditionals().size(); ++i)
         formula.getConditionals().pop_back();

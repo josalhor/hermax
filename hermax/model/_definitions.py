@@ -1,0 +1,131 @@
+"""Model-owned literal definitions and their realization lifecycle.
+
+This registry owns clauses and identities, not encoder policy or facts.
+Some registered groups constrain domains or witness choices; only callers
+with an exact output contract may use them as reusable arithmetic signals.
+"""
+from typing import Iterable, Sequence
+from .expressions import ClauseGroup, Literal, _ensure_model
+
+
+class LiteralDefinitions:
+    __slots__ = ("canonical", "pending", "realized", "posted", "active")
+
+    def __init__(self):
+        self.canonical: dict[object, Literal] = {}
+        self.pending: dict[int, ClauseGroup] = {}
+        self.realized: set[int] = set()
+        self.posted: set[int] = set()
+        self.active: set[int] = set()
+
+    def lookup(self, key):
+        return self.canonical.get(key)
+
+    def intern(self, model, key, definition=None):
+        cached = self.lookup(key)
+        if cached is not None:
+            return cached
+        lit = model.fresh_internal_bool()
+        if definition is not None:
+            model._register_literal_definition(lit, definition(lit))
+        self.canonical[key] = lit
+        return lit
+
+    def publish(self, model, signals, definition):
+        """Publish a completed multi-output group, or leave no new entries."""
+        _ensure_model(model, definition)
+        if any(key in self.canonical or lit.id in self.pending for key, lit in signals.items()):
+            raise RuntimeError("Circuit definition publication overlaps an existing signal.")
+        try:
+            for lit in signals.values():
+                model._register_literal_definition(lit, definition)
+            self.canonical.update(signals)
+        except BaseException:
+            for key, lit in signals.items():
+                self.canonical.pop(key, None)
+                self.pending.pop(lit.id, None)
+            raise
+
+    def register(self, model, lit: Literal, group: ClauseGroup) -> None:
+        """Register deferred definition clauses for ``lit``.
+
+        Definitions are materialized only when a constraint containing ``lit`` is
+        added to the model or exported/solved.
+        """
+        _ensure_model(model, lit, group)
+        existing = self.pending.get(lit.id)
+        if existing is None:
+            self.pending[lit.id] = group
+            return
+        if existing is group:
+            return
+        # Merge repeated registrations conservatively (should be rare).
+        self.pending[lit.id] = ClauseGroup(model, [*existing._enforcement_rows(), *group._enforcement_rows()])
+
+    def realize(self, model, lit: Literal) -> None:
+        pending = self.pending
+        realized = self.realized
+        active = self.active
+        posted = self.posted
+        stack = []
+
+        def dependencies(group):
+            for clause in group._enforcement_rows():
+                yield from clause
+
+        def visit(lit_id, defining=None):
+            group = pending.get(lit_id)
+            # One definition can supply several output literals.
+            if group is None or group is defining or lit_id in realized or lit_id in active:
+                return False
+            if id(group) in posted:
+                realized.add(lit_id)
+                return False
+            active.add(lit_id)
+            stack.append((lit_id, group, dependencies(group)))
+            return True
+
+        try:
+            visit(lit.id)
+            while stack:
+                lit_id, group, literals = stack[-1]
+                for dim in literals:
+                    if visit(abs(dim), group):
+                        break
+                else:
+                    if id(group) not in posted:
+                        model._hard.extend(group._enforcement_rows())
+                        posted.add(id(group))
+                    realized.add(lit_id)
+                    active.discard(lit_id)
+                    stack.pop()
+        finally:
+            active.difference_update(lit_id for lit_id, _, _ in stack)
+
+    def realize_all(self, model) -> None:
+        if len(self.realized) == len(self.pending):
+            return
+        for lit_id in list(self.pending):
+            lit = model._find_literal_by_id(int(lit_id))
+            if lit is not None:
+                self.realize(model, lit)
+
+    def realize_in(self, model, group: Iterable[Sequence[int]]) -> None:
+        pending_defs = self.pending
+        if len(self.realized) == len(pending_defs):
+            return
+        realized_defs = self.realized
+        ensure_realized = self.realize
+        pending_contains = pending_defs.__contains__
+        realized_contains = realized_defs.__contains__
+        get_lit = model._find_literal_by_id
+        rows = group._enforcement_rows() if isinstance(group, ClauseGroup) else group
+        for clause in rows:
+            for dim in clause:
+                lit_id = dim if dim > 0 else -dim
+                if realized_contains(lit_id) or not pending_contains(lit_id):
+                    continue
+                lit = get_lit(lit_id)
+                if lit is not None:
+                    ensure_realized(model, lit)
+

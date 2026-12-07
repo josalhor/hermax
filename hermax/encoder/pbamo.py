@@ -876,6 +876,20 @@ class PBAMOEnc:
             structure.append_candidate_clauses(cnf)
         return cnf
 
+    @staticmethod
+    def _guard_result(cnf, conditions):
+        # Unsupported encoders keep blanket guarding. No interpretation of
+        # arbitrary CNF clauses as definitions.
+        if conditions:
+            clauses = cnf.clauses
+            for condition in conditions:
+                if hasattr(clauses, "with_literal"):
+                    clauses = clauses.with_literal(-condition)
+                else:
+                    clauses = [list(row) + [-condition] for row in clauses]
+            cnf.clauses = clauses
+        return cnf
+
     @classmethod
     def auto_leq(
         cls,
@@ -889,33 +903,39 @@ class PBAMOEnc:
         top_id=None,
         overlap_policy: str = OverlapPolicy.paper_best_fit_dynamic_future,
         structured_encoding=EncType.best,
+        _conditions=(),
     ):
+        if _conditions and cls._emit_candidate_facts:
+            raise ValueError("Conditional encoding requires caller-owned structure facts.")
         cls._validate_pb_input(lits, weights, bound)
         lits = [int(lit) for lit in lits]
         weights = [int(weight) for weight in weights]
         structure = cls._normalize_structure(lits, groups, amo_groups, eo_groups)
-        top_id = cls._auto_top(lits, top_id)
+        top_id = max(cls._auto_top(lits, top_id), max(map(abs, _conditions), default=0))
         if bound < 0 or any(not group for group in structure.eo_groups):
-            return cls._constant_result(top_id, structure, impossible=True)
+            return cls._guard_result(cls._constant_result(top_id, structure, impossible=True), _conditions)
         if bound == 1 and all(weight == 1 for weight in weights):
-            return cls._encode_amo(lits, top_id, structure)
+            return cls._guard_result(cls._encode_amo(lits, top_id, structure), _conditions)
         structure = cls._prepare_structure(lits, weights, structure, overlap_policy)
+        if _conditions:
+            return cls._encode_leq_prepared(lits, weights, bound, top_id, structure, structured_encoding, conditions=_conditions)
         return cls._encode_leq_prepared(lits, weights, bound, top_id, structure, structured_encoding)
 
     @classmethod
-    def _encode_leq_prepared(cls, lits, weights, bound, top_id, structure, structured_encoding):
+    def _encode_leq_prepared(cls, lits, weights, bound, top_id, structure, structured_encoding, *, conditions=()):
         """Encode the upper inequality without repeating structural analysis."""
         if all(weight == 1 for weight in weights):
-            return cls._encode_atmost_prepared(
+            return cls._guard_result(cls._encode_atmost_prepared(
                 lits, bound, top_id, structure, structured_encoding, CARD_FLAT_ENCODING,
-            )
+            ), conditions)
 
         if bound >= cls._grouped_capacity(lits, weights, structure.groups):
-            return cls._constant_result(top_id, structure)
+            return cls._guard_result(cls._constant_result(top_id, structure), conditions)
         if cls._wide_pb(weights, bound):
-            return cls._wide_encode(lits, weights, bound, top_id, structure, equality=False)
+            return cls._guard_result(cls._wide_encode(lits, weights, bound, top_id, structure, equality=False), conditions)
         if choose_portfolio(lits, weights, structure.groups, bound) == "pblib":
-            cnf = cls._pb_encoder.leq(lits=lits, weights=weights, bound=bound, top_id=top_id, encoding=PBEncType.best)
+            kwargs = {"conditionals": conditions} if conditions else {}
+            cnf = cls._pb_encoder.leq(lits=lits, weights=weights, bound=bound, top_id=top_id, encoding=PBEncType.best, **kwargs)
         else:
             enc = structured_encoding
             if enc == EncType.best:
@@ -924,6 +944,7 @@ class PBAMOEnc:
                 lits=lits, weights=weights, groups=structure.groups, bound=bound,
                 top_id=top_id, encoding=enc, emit_amo=False,
             )
+            cnf = cls._guard_result(cnf, conditions)
         if cls._emit_candidate_facts:
             structure.append_candidate_clauses(cnf)
         cnf.nv = max(int(cnf.nv), top_id)

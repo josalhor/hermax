@@ -90,7 +90,7 @@ def test_aborted_attempt_is_atomic_and_fallback_is_sound(reason, op):
         min(
             bit
             for v in [x._binary_view for x in xs if x._binary_view is not None]
-            for bit in v
+            for bit in v[:-1]
         )
         == seen[0]["top_id"] + 1
     )
@@ -178,9 +178,9 @@ def test_binary_view_is_shared_with_unit_sum_path_and_defined_once(monkeypatch):
     assert tuple(x._binary_view for x in xs) == views
     counts = Counter(tuple(model._clause_to_dimacs_list(c)) for c in model._hard)
     for view in views:
-        for bit in view:
+        for bit in view[:-1]:
             assert bit in model._realized_literal_defs
-            assert all(counts[c] == 1 for c in model._pending_literal_defs[bit])
+            assert all(counts[c] == 1 for c in model._pending_literal_defs[bit].iter_enforcement_dimacs())
 
 
 def test_budget_fallback_can_be_added_after_incremental_solver_binding(monkeypatch):
@@ -269,7 +269,7 @@ def test_private_fallback_ids_clear_incremental_backend_reserved_range(monkeypat
         min(
             bit
             for view in [x._binary_view for x in xs if x._binary_view is not None]
-            for bit in view
+            for bit in view[:-1]
         )
         > 500
     )

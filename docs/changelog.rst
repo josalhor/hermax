@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Version 1.3.6
+-------------
+
+* Improved PBLib BDD and SWC
+* Improved PB(AMO) RGGT compilation
+* Reduced compilation overhead.
+* Improved cumulative encodings
+* Fixed an ignored override of ``model.cumulative(..., backend="time")`` 
+
 Version 1.3.5
 ----------
 

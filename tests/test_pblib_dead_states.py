@@ -17,8 +17,8 @@ def test_bdd_near_uniform_coefficients():
     base = 1 << (n + 3)
     weights = [base + (1 << i) for i in range(n)] + [base] * n
     cnf = PBEnc.leq(range(1, 2 * n + 1), weights, bound=n * base + base // 2, encoding=EncType.bdd)
-    assert len(cnf.clauses) == 298
-    assert cnf.nv == 24 + 154
+    assert len(cnf.clauses) == 287
+    assert cnf.nv == 24 + 143
     rng = random.Random(3201)
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for count in (0, n - 1, n, n + 1, 2 * n):

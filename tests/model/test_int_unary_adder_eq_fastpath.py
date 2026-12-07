@@ -143,9 +143,9 @@ def test_unary_adder_eq_fastpath_triggered_for_matching_shape(monkeypatch):
     seen = {"called": 0, "matched": 0}
     orig = _EncoderDispatch._try_unary_adder_eq_fastpath
 
-    def wrapped(model, lhs, op, rhs):
+    def wrapped(model, lhs, op, rhs, **kwargs):
         seen["called"] += 1
-        out = orig(model, lhs, op, rhs)
+        out = orig(model, lhs, op, rhs, **kwargs)
         if out is not None:
             seen["matched"] += 1
         return out
@@ -170,8 +170,8 @@ def test_unary_adder_eq_fastpath_not_used_for_weighted_coefficients(monkeypatch)
     seen = {"matched": 0}
     orig = _EncoderDispatch._try_unary_adder_eq_fastpath
 
-    def wrapped(model, lhs, op, rhs):
-        out = orig(model, lhs, op, rhs)
+    def wrapped(model, lhs, op, rhs, **kwargs):
+        out = orig(model, lhs, op, rhs, **kwargs)
         if out is not None:
             seen["matched"] += 1
         return out

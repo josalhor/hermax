@@ -60,7 +60,7 @@ def test_constraint_construction_does_not_populate_operation_cache(kind):
         return xs[index] <= 2
 
     for _ in range(2):
-        tuple(build())
+        tuple(build().iter_enforcement_dimacs())
     assert not m._operation_cache._results
 
 

@@ -33,7 +33,8 @@ def test_cached_views_reduce_large_weighted_constraint():
 @pytest.mark.parametrize("state", ["absent", "allocated", "partial"])
 def test_candidate_requires_every_binary_definition_to_be_realized(monkeypatch, state):
     m = Model()
-    xs = m.int_vector("x", 3, 0, 3)
+    # Width seven has two private bit definitions, so one is genuinely partial.
+    xs = m.int_vector("x", 3, 0, 7)
     ready_views(m, xs[:2])
     if state != "absent":
         bits = xs[2]._get_binary_view()
@@ -91,7 +92,7 @@ def test_candidate_limit_retains_threshold_result(monkeypatch):
     monkeypatch.setattr(weighted, "encode_binary_views", limited, raising=False)
     result = compile_weighted_sum(m, [(x, c) for x, c in zip(xs, [2, 3, 5])], 7, ">=")
     assert attempted
-    assert list(result.iter_dimacs()) == list(map(tuple, expected.clauses))
+    assert list(result.iter_enforcement_dimacs()) == list(map(tuple, expected.clauses))
     assert m._top_id() == expected.nv
 
 

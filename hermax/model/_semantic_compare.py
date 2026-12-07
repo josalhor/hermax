@@ -1,0 +1,234 @@
+
+"""Prototype: plan a comparison in the integer domain before Boolean lowering.
+
+Handles supported unmaterialized unary functions of one or two order domains.
+All other shapes retain the existing compiler. Planning allocates no SAT
+variables and emits no clauses.
+"""
+from dataclasses import dataclass
+from operator import le, lt, ge, gt, eq, ne
+
+from .expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
+from .variables import IntVar
+from ._domain_frontier import monotone_leq_cuts, complement_leq_cuts
+
+_COMPARE = {"<=": le, "<": lt, ">=": ge, ">": gt, "==": eq, "!=": ne}
+_SCAN_LIMIT = 4096
+
+
+@dataclass(frozen=True, slots=True)
+class UnaryTerm:
+    root: IntVar
+    operations: tuple
+    direction: int  # +1 nondecreasing, -1 nonincreasing, 0 unknown
+
+    def value(self, x):
+        for kind, arg in self.operations:
+            if kind == "div":
+                x //= arg
+            elif kind == "scale":
+                x *= arg
+            elif kind == "abs":
+                x = abs(x)
+            else:
+                x %= arg
+        return x
+
+
+def unary_term(item):
+    if isinstance(item, IntVar):
+        if item._binary_primary:
+            return None
+        return UnaryTerm(item, (), 1)
+    if not isinstance(item, (DivExpr, ScaleExpr, AbsExpr, ModExpr)):
+        return None
+    if item._realized is not None:
+        return None
+    term = unary_term(item._src)
+    if term is None:
+        return None
+    direction = term.direction
+    if isinstance(item, DivExpr):
+        op = ("div", item._divisor)
+    elif isinstance(item, ScaleExpr):
+        op = ("scale", item._factor)
+        if item._factor < 0:
+            direction = -direction
+    elif isinstance(item, AbsExpr):
+        op = ("abs", 0)
+        if item._src.ub <= 0:
+            direction = -direction
+        elif item._src.lb < 0:
+            direction = 0
+    else:
+        op = ("mod", item._divisor)
+        direction = 0
+    # Nonmonotone derived values may communicate information between
+    # consumers through a shared representation that source bounds cannot.
+    if direction == 0:
+        return None
+    return UnaryTerm(term.root, (*term.operations, op), direction)
+
+
+
+@dataclass(frozen=True, slots=True)
+class DomainGroup:
+    root: IntVar
+    terms: tuple
+
+    def value(self, x):
+        return sum(c * term.value(x) for c, term in self.terms)
+
+    @property
+    def direction(self):
+        ds = {term.direction * (1 if c > 0 else -1) for c, term in self.terms if c}
+        return next(iter(ds)) if len(ds) == 1 else 0
+
+
+@dataclass(frozen=True, slots=True)
+class DomainComparison:
+    groups: tuple[DomainGroup, ...]
+    constant: int
+    comparator: str
+
+
+@dataclass(frozen=True, slots=True)
+class CutPlan:
+    # Each cut is (root index, threshold value, positive polarity).
+    # All rows are symbolic until emit, including the empty clause.
+    roots: tuple[IntVar, ...]
+    rows: tuple
+    reverse: tuple
+
+    def emit(self, model, *, negate=False):
+        rows = self.reverse if negate else self.rows
+        return ClauseGroup._from_dimacs_trusted(model, (
+            [model._lit_to_dimacs(self.roots[i] >= rank) * (1 if positive else -1)
+             for i, rank, positive in row]
+            for row in rows
+        ))
+
+    def reify(self, model, indicator, conditions):
+        positive = self.emit(model).only_if(indicator)
+        for condition in conditions:
+            positive = positive.only_if(condition)
+        negative = self.emit(model, negate=True).only_if(~indicator)
+        for condition in conditions:
+            negative = negative & condition.only_if(~indicator)
+        return positive & negative
+
+
+def analyze(model, lhs, op, rhs):
+    if lhs.terms or rhs.terms or op not in _COMPARE:
+        return None
+    if not any(isinstance(v, _LazyIntExpr) for expr in (lhs, rhs) for _, v in expr.int_terms):
+        return None
+    groups = {}
+    for expr, sign in ((lhs, 1), (rhs, -1)):
+        for coefficient, item in expr.int_terms:
+            term = unary_term(item)
+            if term is None:
+                return None
+            groups.setdefault(id(term.root), (term.root, []))[1].append((sign * coefficient, term))
+    if not 1 <= len(groups) <= 2:
+        return None
+    model._validate_integral_pbexpr(lhs)
+    model._validate_integral_pbexpr(rhs)
+    return DomainComparison(tuple(DomainGroup(root, tuple(terms)) for root, terms in groups.values()),
+                            lhs.constant - rhs.constant, op)
+
+
+def _unary_plan(comparison):
+    group, = comparison.groups
+    root = group.root
+    def value(x):
+        return comparison.constant + group.value(x)
+
+    if group.direction:
+        flip = group.direction
+        def first(strict):
+            lo, hi = root.lb, root.ub + 1
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if flip * value(mid) >= int(strict):
+                    hi = mid
+                else:
+                    lo = mid + 1
+            return lo
+        ge0, gt0 = first(False), first(True)
+        segments = [(root.lb, ge0-1, -flip), (ge0, gt0-1, 0), (gt0, root.ub, flip)]
+    else:
+        if root.ub - root.lb + 1 > _SCAN_LIMIT:
+            return None
+        segments = [(x, x, value(x)) for x in range(root.lb, root.ub+1)]
+    runs = []
+    for lo, hi, v in segments:
+        if lo > hi:
+            continue
+        truth = _COMPARE[comparison.comparator](v, 0)
+        if runs and runs[-1][2] == truth:
+            runs[-1] = (runs[-1][0], hi, truth)
+        else:
+            runs.append((lo, hi, truth))
+        if len(runs) > 3:
+            return None
+    positive, negative = [], []
+    for lo, hi, truth in runs:
+        row = []
+        if lo > root.lb:
+            row.append((0, lo, False))
+        if hi < root.ub:
+            row.append((0, hi + 1, True))
+        (negative if truth else positive).append(tuple(row))
+    return CutPlan((root,), tuple(positive), tuple(negative))
+
+
+def _binary_plan(comparison):
+    op = comparison.comparator
+    if op not in ("<=", "<", ">=", ">"):
+        return None
+    groups = tuple(sorted(comparison.groups, key=lambda group: group.root.ub - group.root.lb))
+    if not all(g.direction for g in groups):
+        return None
+
+    sign = 1 if op in ("<=", "<") else -1
+    strict = op in ("<", ">")
+    bound = -sign * comparison.constant - int(strict)
+    widths = [g.root.ub - g.root.lb for g in groups]
+    directions = [g.direction * sign for g in groups]
+
+    def value(i, rank):
+        g = groups[i]
+        return sign * g.value(g.root.lb + rank if directions[i] > 0 else g.root.ub - rank)
+
+    cuts = []
+    for row in monotone_leq_cuts(
+        widths[0], lambda rank: value(0, rank),
+        widths[1], lambda rank: value(1, rank), bound,
+    ):
+        if len(cuts) >= _SCAN_LIMIT:
+            return None
+        cuts.append(row)
+    reverse = tuple(complement_leq_cuts(*widths, cuts))
+    if len(reverse) > _SCAN_LIMIT:
+        return None
+
+    def rows(frontier, sign):
+        def cut(i, rank):
+            if rank == 0:
+                return ()
+            root = groups[i].root
+            return ((i, root.lb + rank, False),) if directions[i]*sign > 0 else ((i, root.ub - rank + 1, True),)
+        return tuple(cut(0, i) + (cut(1, limit + 1) if limit >= 0 else ())
+                     for i, limit in frontier)
+
+    return CutPlan(tuple(g.root for g in groups), rows(cuts, 1), rows(reverse, -1))
+
+
+def plan_comparison(model, lhs, op, rhs):
+    comparison = analyze(model, lhs, op, rhs)
+    if comparison is None:
+        return None
+    if len(comparison.groups) == 1:
+        return _unary_plan(comparison)
+    return _binary_plan(comparison)

@@ -154,5 +154,5 @@ def encode_tree(model, items, orientations, bound, comparator, tree):
         return PBExpr.from_item(out)
 
     build(tree, root=True)
-    clauses = (row for group in groups for row in group.iter_dimacs())
+    clauses = (row for group in groups for row in group._enforcement_rows())
     return ClauseGroup._from_dimacs_trusted(model, clauses)

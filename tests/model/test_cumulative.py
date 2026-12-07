@@ -10,6 +10,22 @@ def _solve_ok(m: Model):
     return r
 
 
+def test_explicit_cumulative_time_uses_ticks_with_binary_starts():
+    m = Model()
+    m.set_integer_binary_threshold(4)
+    x, y = m.int("x", 0, 3), m.int("y", 1, 4)
+    assert x._binary_primary and y._binary_primary
+    condition = m.cumulative([x, y], [2, 2], [1, 1], 1, backend="time")
+    assert list(condition._encoding._events()) == list(range(5))
+
+    guard = m.bool("guard")
+    m &= condition.only_if(guard)
+    m &= x == 1
+    m &= y == 1
+    assert m.solve(assumptions=[guard]).status == "unsat"
+    assert m.solve(assumptions=[~guard]).ok
+
+
 @pytest.mark.parametrize("backend", ["auto", "time", "task"])
 def test_cumulative_rejects_overload_and_allows_feasible_schedule(backend):
     m_unsat = Model()

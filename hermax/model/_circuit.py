@@ -1,0 +1,121 @@
+
+"""Exact Boolean signals, either local CNF or model-owned definitions.
+
+The builder must define its output for every legal input assignment.
+Consumer clauses are not part of a reusable definition.
+"""
+from .expressions import Clause, ClauseGroup
+
+
+class ExactCircuit:
+    def __init__(self, model, *, shared=False):
+        self.model = model
+        self.shared = shared
+        self.clauses = []
+        self._new_signals = {}
+        self._definitions = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, traceback):
+        if kind is None and self._new_signals:
+            definition = ClauseGroup._from_dimacs_trusted(self.model, self._definitions)
+            self.model._definitions.publish(self.model, self._new_signals, definition)
+            self._new_signals.clear()
+            self._definitions.clear()
+
+    def define(self, key, rows, *, complement=False):
+        """Emit rows of reserved, nonzero DIMACS IDs for a fresh output ID."""
+        if not self.shared:
+            out = self.model.bool()
+            self.clauses.extend(Clause._from_dimacs_trusted(self.model, row) for row in rows(out.id))
+            return out
+        signal = self.model._definitions.lookup(key)
+        if signal is None:
+            signal = self._new_signals.get(key)
+        if signal is None:
+            out = self.model.fresh_internal_bool()
+            self._definitions.extend(rows(out.id))
+            # Store the canonical polarity, but keep the first emitted gate
+            # positive. Later dual requests can return the opposite literal.
+            signal = ~out if complement else out
+            self._new_signals[key] = signal
+        return ~signal if complement else signal
+
+    def _dim(self, value):
+        if value._model is not self.model:
+            raise ValueError("Variables belong to different models.")
+        return self.model._lit_to_dimacs(value)
+
+    def and2(self, a, b):
+        if isinstance(a, bool):
+            return b if a else False
+        if isinstance(b, bool):
+            return a if b else False
+        x,y = self._dim(a), self._dim(b)
+        if x == y:
+            return a
+        if x == -y:
+            return False
+        return self.define(
+            ("circuit_and", tuple(sorted((x,y)))),
+            lambda out: ((-out, x), (-out, y), (out, -x, -y)),
+        )
+
+    def or_many(self, inputs):
+        inputs_by_dim = {}
+        for value in inputs:
+            if value is True:
+                return True
+            if value is False:
+                continue
+            dim = self._dim(value)
+            if -dim in inputs_by_dim:
+                return True
+            inputs_by_dim.setdefault(dim, value)
+        if not inputs_by_dim:
+            return False
+        if len(inputs_by_dim) == 1:
+            return next(iter(inputs_by_dim.values()))
+        dims = tuple(inputs_by_dim)
+        ordered = tuple(sorted(dims))
+        # OR(a,b) is the complement of AND(~a,~b).
+        complement = len(dims) == 2
+        key = (("circuit_and", (-ordered[1], -ordered[0])) if complement
+               else ("circuit_or", ordered))
+        return self.define(
+            key, lambda out: [(-dim, out) for dim in dims] + [(*dims, -out)],
+            complement=complement,
+        )
+
+    def or2(self, a, b):
+        return self.or_many((a,b))
+
+    def second(self, a,b,c,d):
+        # The child signals satisfy b => a and d => c.
+        # This is an exact definition relative to those ladder invariants.
+        if b is False and d is False:
+            return self.and2(a,c)
+        if b is True or d is True:
+            return True
+        if a is False:
+            return d
+        if c is False:
+            return b
+        if a is True:
+            return self.or2(b,c)
+        if c is True:
+            return self.or2(a,d)
+        if a is c:
+            return a
+        def dim(lit):
+            return 0 if lit is False else self._dim(lit)
+        x, y, z, w = map(dim, (a, b, c, d))
+        children = tuple(sorted(((x, y), (z, w))))
+        def rows(out):
+            return ([(-lit, out) for lit in (y, w) if lit]
+                    + [(-x, -z, out)]
+                    + [(-out, *(lit for lit in pair if lit))
+                       for pair in ((x, w), (y, z))])
+        return self.define(("circuit_second", children), rows)

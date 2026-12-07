@@ -56,8 +56,8 @@ def test_enum_domain_constraints_are_deferred_lazily():
     color_group = m._pending_literal_defs[next(iter(color_ids))]
     maybe_group = m._pending_literal_defs[next(iter(maybe_ids))]
 
-    color_clauses = {tuple(cl) for cl in color_group}
-    maybe_clauses = {tuple(cl) for cl in maybe_group}
+    color_clauses = {tuple(cl) for cl in color_group.iter_enforcement_dimacs()}
+    maybe_clauses = {tuple(cl) for cl in maybe_group.iter_enforcement_dimacs()}
     color_lits = [color._choice_lits[c].id for c in color.choices]
     maybe_lits = [maybe._choice_lits[c].id for c in maybe.choices]
 

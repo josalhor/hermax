@@ -200,6 +200,6 @@ def test_amo_binary_ids_clear_incremental_backend_reserved_range(monkeypatch):
         monkeypatch.setattr(weighted, "encode_thresholds", no_threshold_attempt)
         m &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] + sum(bs) <= 12
         m.to_wcnf()
-        assert min(bit for x in xs for bit in x._binary_view) > 500
+        assert min(bit for x in xs for bit in x._binary_view[:-1]) > 500
     finally:
         m.close_incremental()

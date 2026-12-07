@@ -41,9 +41,9 @@ inline std::array<std::uint64_t, 3> ratio_wide_mul3(std::uint64_t a, std::uint64
 }
 
 // Scores depend only on immutable value sets; encoding nodes remain distinct.
-template <class Node, class Score, class Merge, class FinalMerge>
+template <class Node, class Score, class Merge, class FinalMerge, class IsFull>
 Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
-                           FinalMerge final_merge) {
+                           FinalMerge final_merge, IsFull is_full) {
     if (nodes.empty())
         return nullptr;
     if (nodes.size() == 1)
@@ -93,11 +93,16 @@ Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
     std::map<const Values*, std::size_t, ValuesLess> index;
     std::vector<Domain> domains;
     std::vector<std::size_t> node_domain;
+    const auto missing = std::numeric_limits<std::size_t>::max();
+    std::size_t full = missing;
     auto register_node = [&](std::size_t node) {
         auto found = index.try_emplace(&nodes[node]->vals, domains.size());
         const auto id = found.first->second;
-        if (found.second)
+        if (found.second) {
             domains.push_back({});
+            if (is_full(nodes[node]))
+                full = id;
+        }
         domains[id].members.push_back(node);
         node_domain.push_back(id);
         return id;
@@ -128,7 +133,6 @@ Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
         return nodes.front();
     }
     auto count = [&](std::size_t id) { return domains[id].members.size() - domains[id].head; };
-    const auto missing = std::numeric_limits<std::size_t>::max();
     auto representative = [&](std::size_t a, std::size_t b) {
         if (!count(a) || !count(b) || (a == b && count(a) < 2)) {
             return std::make_pair(missing, missing);
@@ -147,19 +151,38 @@ Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
             product.first || product.second > std::numeric_limits<std::size_t>::max()
                 ? std::size_t{0}
                 : static_cast<std::size_t>(product.second);
-        return Entry{score(nodes[pair.first], nodes[pair.second]), denominator, pair.first,
+        const auto size = a == full || b == full
+            ? nodes[domains[full].members[domains[full].head]]->vals.size()
+            : score(nodes[pair.first], nodes[pair.second]);
+        return Entry{size, denominator, pair.first,
                      pair.second};
     };
-    std::vector<Entry> initial;
-    initial.reserve(domains.size() * (domains.size() + 1) / 2);
-    for (std::size_t a = 0; a < domains.size(); ++a) {
-        for (std::size_t b = a; b < domains.size(); ++b) {
-            if (representative(a, b).first != missing)
-                initial.push_back(candidate(a, b));
+    auto make_queue = [&]() {
+        std::vector<Entry> initial;
+        if (full == missing) {
+            initial.reserve(domains.size() * (domains.size() + 1) / 2);
+            for (std::size_t a = 0; a < domains.size(); ++a)
+                for (std::size_t b = a; b < domains.size(); ++b)
+                    if (representative(a, b).first != missing)
+                        initial.push_back(candidate(a, b));
+        } else {
+            // A full domain F absorbs every other domain. F+A has ratio
+            // 1/|A|; no cross-domain pair can beat the best such merge.
+            // A closed self-pair can tie with a smaller numerator.
+            for (std::size_t a = 0; a < domains.size(); ++a) {
+                if (representative(a, full).first != missing)
+                    initial.push_back(candidate(a, full));
+                if (a != full && count(a) >= 2) {
+                    auto entry = candidate(a, a);
+                    if (entry.size == nodes[entry.left]->vals.size())
+                        initial.push_back(entry);
+                }
+            }
         }
-    }
-    std::priority_queue<Entry, std::vector<Entry>, Worse> pending(Worse{&nodes},
-                                                                  std::move(initial));
+        return std::priority_queue<Entry, std::vector<Entry>, Worse>(Worse{&nodes},
+                                                                     std::move(initial));
+    };
+    auto pending = make_queue();
     std::size_t remaining = nodes.size();
     while (remaining > 1) {
         auto best = pending.top();
@@ -188,11 +211,23 @@ Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
             throw std::logic_error("structuredpb: missing final merge operand");
         }
         nodes.push_back(parent);
+        const bool had_full = full != missing;
         const auto id = register_node(nodes.size() - 1);
+        if (!had_full && full != missing) {
+            pending = make_queue();
+            --remaining;
+            continue;
+        }
         const auto previous_count = count(id) - 1;
         const auto next = representative(a, b);
         if (next.first != missing)
             pending.push({best.size, best.product, next.first, next.second});
+        // In the reduced queue every merge returns an existing domain,
+        // either F or the closed self-pair. No new pair types can appear.
+        if (full != missing) {
+            --remaining;
+            continue;
+        }
         auto same_pair = [&](std::size_t x, std::size_t y) {
             return (x == a && y == b) || (x == b && y == a);
         };

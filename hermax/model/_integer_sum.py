@@ -6,6 +6,7 @@ from hermax.encoder._integer_sum import BINARY, LEAF, assess, encode_order, sele
 from hermax.encoder._integer_sum.encoding import binary_pb, channel_cost
 from hermax.encoder.pb_enc import EncType as PBEncType
 from hermax.internal import _encoding_policy as policy
+from hermax.internal.pb_normalize import reduce_count_bound
 from ._integer_views import binary_view_ready
 from ._sum_choices import choose_sum_encoding, encode_direct, encode_tree
 from hermax.utils import _unary_merge_comparator_count
@@ -99,13 +100,8 @@ def _binary_sum_cost(widths, cached):
     return clauses, variables
 
 
-def _plan_order_sum(widths, coefficients, bound, comparator, cached):
-    lower = -sum(w for w, c in zip(widths, coefficients) if c < 0)
-    order_bound = bound - lower
-    orientations = coefficients
-    if comparator == ">=":
-        order_bound = sum(widths) - order_bound
-        orientations = [-c for c in coefficients]
+def _plan_order_sum(widths, orientations, order_bound, cached):
+    orientations = list(orientations)
     costs = assess(widths, order_bound)
     kind = selection.choose(widths, order_bound, costs, cached, orientations=orientations)
     if kind == BINARY:
@@ -139,7 +135,7 @@ def _encode_order_plan(model, items, bound, comparator, plan):
 def compile_sum(
     model: "Model", items: list[tuple["IntVar", int]], constant: int, comparator: str
 ) -> ClauseGroup:
-    """Compile sum(c*(x-lb)) + constant OP 0, retaining the public order view."""
+    """Compile equal-magnitude signed rank sums, retaining the public order view."""
     if comparator == "<":
         comparator, bound = "<=", -constant - 1
     elif comparator == ">":
@@ -150,37 +146,23 @@ def compile_sum(
         return compile_binary_sum(model, items, bound, comparator)
     widths = [owner.ub - owner.lb for owner, _ in items]
     coefficients = [coefficient for _, coefficient in items]
-    lower = -sum(w for w, c in zip(widths, coefficients) if c < 0)
-    upper = sum(w for w, c in zip(widths, coefficients) if c > 0)
-    satisfied = (comparator == "<=" and bound >= upper) or (
-        comparator == ">=" and bound <= lower
-    )
-    impossible = (
-        (comparator == "<=" and bound < lower)
-        or (comparator == ">=" and bound > upper)
-        or (comparator == "==" and not lower <= bound <= upper)
-    )
-    if satisfied or impossible:
-        return ClauseGroup._from_dimacs_trusted(model, [[]] if impossible else [])
-    if comparator not in ("<=", ">=", "=="):
-        raise ValueError("unsupported integer-sum comparison")
+    reduced = reduce_count_bound(widths, coefficients, comparator, bound)
+    if reduced.positive.truth is not None:
+        return ClauseGroup._from_dimacs_trusted(model, [] if reduced.positive.truth else [[]])
+    if tuple(coefficients) != reduced.coefficients:
+        items = [(owner, c) for (owner, _), c in zip(items, reduced.coefficients)]
+    bound = reduced.bound
     cached = [binary_view_ready(owner) for owner, _ in items]
     comparisons = ("<=", ">=") if comparator == "==" else (comparator,)
-    plans = [_plan_order_sum(widths, coefficients, bound, op, cached) for op in comparisons]
+    plans = [_plan_order_sum(widths, *reduced.oriented(op), cached) for op in comparisons]
     binary_fallback = (
         all(plan.kind == BINARY for plan in plans)
         or policy.exceeds_limits(clauses=sum(plan.clauses for plan in plans))
     )
     if len(items) >= 3 and max(widths, default=0) > 1:
-        # Normalize signed counts to nonnegative counts. >= becomes <= by
-        # complementing all inputs; equality keeps both boundary directions.
-        orientations = coefficients
-        direct_bound = bound - lower
-        normalized_op = comparator
-        if comparator == ">=":
-            orientations = [-c for c in coefficients]
-            direct_bound = sum(widths) - direct_bound
-            normalized_op = "<="
+        orientations, direct_bound = reduced.oriented(comparator)
+        orientations = list(orientations)
+        normalized_op = "<=" if comparator == ">=" else comparator
         baseline_clauses, baseline_variables = (
             _binary_sum_cost(widths, cached) if binary_fallback else
             (sum(plan.clauses for plan in plans), sum(plan.variables for plan in plans))

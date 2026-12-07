@@ -2,6 +2,8 @@
 
 from heapq import nlargest, nsmallest
 
+from hermax.internal.operation_cache import _Identity
+
 from .expressions import (
     Clause,
     ClauseGroup,
@@ -14,6 +16,39 @@ from .expressions import (
     _ensure_same_model_pair_fast,
 )
 from .variables import IntVar
+from ._circuit import ExactCircuit
+from ._binary_integer import reify_order
+
+
+def _order_indicator(model, left, right, offset=0):
+    # left + offset <= right. Use the first requested polarity.
+    if left is right:
+        return offset <= 0
+    if left.ub + offset <= right.lb:
+        return True
+    if left.lb + offset > right.ub:
+        return False
+
+    def define(out):
+        if left._binary_primary and right._binary_primary:
+            return reify_order(left, right, offset, out)
+        return left._relop_intvar(right, "<=", offset).iff(out)
+
+    key = ("integer_order_predicate", _Identity(left), _Identity(right), offset)
+    dual = ("integer_order_predicate", _Identity(right), _Identity(left), 1-offset)
+    cached = model._definitions.lookup(dual)
+    if cached is not None:
+        return ~cached
+    return model.canonical_internal_bool(key, definition=define)
+
+
+def _activity_indicator(model, start, duration, time):
+    begins = _order_indicator(model, start, time)
+    if begins is False:
+        return False
+    ends = _order_indicator(model, time, start, 1-duration)
+    with ExactCircuit(model, shared=True) as circuit:
+        return circuit.and2(begins, ends)
 
 
 def _parts_group(model, parts):
@@ -46,7 +81,9 @@ class _CumulativeEncoding:
         self._redundant = None
         self._positive = None
         self._negative = None
-        self._variable_events = any(start._binary_primary for start, _, _ in jobs)
+        self._variable_events = backend != "time" and any(
+            start._binary_primary for start, _, _ in jobs
+        )
         self._point_loads = {}
 
     def _cannot_overload(self):
@@ -78,11 +115,12 @@ class _CumulativeEncoding:
                     if start is time:
                         terms.append(demand)
                         continue
-                    active = m._predicate_bool(
-                        lambda result, s=start, d=duration: result[s] <= result[time] < result[s] + d
-                    )
-                    present = start._relop_intvar(time, "<=") & time._relop_intvar(start, "<", -duration)
-                    m._register_literal_definition(active, present.iff(active))
+                    active = _activity_indicator(m, start, duration, time)
+                    if active is False:
+                        continue
+                    if active is True:
+                        terms.append(demand)
+                        continue
                     terms.append(demand * active)
                 self._point_loads[key] = sum_expr(terms)
             return self._point_loads[key]

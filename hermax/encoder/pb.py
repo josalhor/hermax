@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional, Set, Tuple
 from hermax.encoder.pbamo import PBAMOEnc
 from hermax.internal.pb_normalize import normalize_signed_terms
+from hermax.internal.structure_facts import StructureFacts
 from hermax.internal.kmerge import (
     DEFAULT_KMERGE_CONFIG,
     KMergeConfig,
@@ -93,6 +94,24 @@ class PBCompiler:
         )
 
     @classmethod
+    def _compile_prepared(cls, lits, weights, bound, cmp_op, facts, top_id, *, local=None, conditions=()):
+        """Emit one positive-weight comparison using the current structural context.
+
+        Public batch input is normalized before reaching this boundary.
+        Model comparisons are already prepared. No new facts are published here.
+        """
+        amo, eo = facts.project(lits, local)
+        kwargs = dict(lits=lits, weights=weights, bound=bound,
+                      amo_groups=amo, eo_groups=eo, top_id=top_id)
+        if cmp_op == "<=":
+            if conditions:
+                kwargs["_conditions"] = conditions
+            return cls._encoder.auto_leq(**kwargs)
+        if conditions:
+            raise ValueError("Conditional equality is not a prepared inequality.")
+        return cls._encoder.auto_eq(**kwargs)
+
+    @classmethod
     def compile_batch_with_options(
         cls,
         items: List[PBItem],
@@ -109,21 +128,8 @@ class PBCompiler:
         current_top = int(top_id)
         effective_kmerge_config = kmerge_config or DEFAULT_KMERGE_CONFIG
 
-        def _get_overlaps(pb_lits, cur_amo, cur_eo):
-            pb_lit_set = set(pb_lits)
-            pb_amo = []
-            pb_eo = []
-            for group in cur_amo:
-                overlap = [lit for lit in group if lit in pb_lit_set]
-                if len(overlap) > 1:
-                    pb_amo.append(overlap)
-            for group in cur_eo:
-                overlap = [lit for lit in group if lit in pb_lit_set]
-                if len(overlap) == len(group) and len(overlap) > 1:
-                    pb_eo.append(overlap)
-                elif len(overlap) > 1:
-                    pb_amo.append(overlap)
-            return pb_amo, pb_eo
+        facts = StructureFacts(amo_groups, eo_groups)
+        local_facts = StructureFacts()
 
         def _amo_cap(weights: List[int], lits: List[int], groups: List[List[int]]) -> int:
             if not groups:
@@ -138,23 +144,8 @@ class PBCompiler:
             return int(cap)
 
         def _compile_item_with_overlap(item: PBItem, cur_top: int):
-            pb_amo, pb_eo = _get_overlaps(item.lits, amo_groups, eo_groups)
-            if item.cmp_op == "<=":
-                return cls._encoder.auto_leq(
-                    lits=item.lits,
-                    weights=item.get_weights(),
-                    bound=item.bound,
-                    amo_groups=pb_amo,
-                    eo_groups=pb_eo,
-                    top_id=cur_top,
-                )
-            return cls._encoder.auto_eq(
-                lits=item.lits,
-                weights=item.get_weights(),
-                bound=item.bound,
-                amo_groups=pb_amo,
-                eo_groups=pb_eo,
-                top_id=cur_top,
+            return cls._compile_prepared(
+                item.lits, item.get_weights(), item.bound, item.cmp_op, facts, cur_top,
             )
 
         # 1. K-MERGE Optimization
@@ -245,7 +236,7 @@ class PBCompiler:
 
                             amo_easy_count = 0
                             for item in cluster_items:
-                                pb_amo, pb_eo = _get_overlaps(item.lits, amo_groups, eo_groups)
+                                pb_amo, pb_eo = facts.project(item.lits)
                                 pb_groups = pb_amo + pb_eo
                                 if not pb_groups:
                                     continue
@@ -293,9 +284,6 @@ class PBCompiler:
         # 2. Sorting for remaining constraints
         remaining = [(idx, item) for idx, item in enumerate(items) if idx not in kmerge_indices]
         
-        local_amo = list(amo_groups)
-        local_eo = list(eo_groups)
-
         def _priority(item):
             cmp_op = str(item.cmp_op)
             bound = int(item.bound)
@@ -310,41 +298,20 @@ class PBCompiler:
         # 3. Compilation
 
         for idx, item in sorted_remaining:
-            lits = item.lits
-            weights = item.get_weights()
-            bound = item.bound
-            cmp_op = item.cmp_op
-            
-            pb_amo, pb_eo = _get_overlaps(lits, local_amo, local_eo)
-            
-            if cmp_op == "<=":
-                cnf = cls._encoder.auto_leq(
-                    lits=lits,
-                    weights=weights,
-                    bound=bound,
-                    amo_groups=pb_amo,
-                    eo_groups=pb_eo,
-                    top_id=current_top
-                )
-            else: # "=="
-                cnf = cls._encoder.auto_eq(
-                    lits=lits,
-                    weights=weights,
-                    bound=bound,
-                    amo_groups=pb_amo,
-                    eo_groups=pb_eo,
-                    top_id=current_top
-                )
-            
+            cnf = cls._compile_prepared(
+                item.lits, item.get_weights(), item.bound, item.cmp_op,
+                facts, current_top, local=local_facts,
+            )
+
             results.append(cnf)
             current_top = max(current_top, cnf.nv)
             
             # EAGER LEARNING: Register if this was an AMO/EO
             if item.is_cardinality and item.bound == 1:
                 if item.cmp_op == "<=":
-                    local_amo.append(item.lits)
+                    local_facts.amo.add(item.lits)
                 elif item.cmp_op == "==":
-                    local_eo.append(item.lits)
+                    local_facts.eo.add(item.lits)
             
         return results
 

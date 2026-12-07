@@ -91,21 +91,10 @@ def _named(result, name):
 
 
 def _and(model, a, b):
-    if a == b:
-        return model._dimacs_to_lit(a)
-    if a == -b:
-        return None
-    key = (_and, *sorted((a, b)))
-
-    def build():
-        out = model.fresh_internal_bool()
-        x, y = model._dimacs_to_lit(a), model._dimacs_to_lit(b)
-        group = ClauseGroup(model, [Clause(model, [~out, x]), Clause(model, [~out, y]),
-                                   Clause(model, [out, ~x, ~y])])
-        model._register_literal_definition(out, group)
-        return out
-
-    return model._operation_cache.get_or_create(key, build)
+    from ._circuit import ExactCircuit
+    with ExactCircuit(model, shared=True) as circuit:
+        result = circuit.and2(model._dimacs_to_lit(a), model._dimacs_to_lit(b))
+    return None if result is False else result
 
 
 def _mask(model, control, source):
@@ -115,9 +104,9 @@ def _mask(model, control, source):
         for k in range(out.lb+1, out.ub+1):
             y = out >= k
             if k <= source.lb:
-                clauses.extend(model._equiv_literals_group(y, control))
+                clauses.extend(model._equiv_literals_group(y, control)._enforcement_rows())
             elif k > source.ub:
-                clauses.extend(model._equiv_literals_group(y, ~control))
+                clauses.extend(model._equiv_literals_group(y, ~control)._enforcement_rows())
             else:
                 x = source >= k
                 if k > 0:
@@ -238,7 +227,7 @@ def absolute(model, source, name=None):
             parts = [] if isinstance(source, IntVar) else [(expr >= 0).iff(sign)]
             parts.extend([(out == expr).only_if(sign), (out == -expr).only_if(~sign)])
             definition = ClauseGroup(model, [clause for part in parts
-                                             for clause in (part.clauses() if isinstance(part, PBConstraint) else part)])
+                                             for clause in (part.clauses() if isinstance(part, PBConstraint) else part)._enforcement_rows()])
         out._register_value_definition(definition)
         return out
 

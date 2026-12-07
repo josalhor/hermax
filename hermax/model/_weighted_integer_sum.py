@@ -1,7 +1,5 @@
 """Weighted integer constraints over thresholds and reusable binary views."""
-from functools import reduce
-from math import gcd
-from itertools import chain
+from hermax.internal.pb_normalize import reduce_count_bound
 from typing import TYPE_CHECKING
 
 from hermax.encoder._integer_sum import weighted
@@ -20,22 +18,12 @@ def compile_weighted_sum(
     """Compile weighted integer counts, retaining any separate AMO/EO clauses."""
     if any(owner._binary_primary for owner, _ in items):
         return compile_binary_sum(model, items, bound, comparator)
-    divisor = reduce(gcd, (abs(c) for _, c in items))
-    if comparator == "==" and bound % divisor:
-        return ClauseGroup._from_dimacs_trusted(model, [[]])
-    bound = -((-bound) // divisor) if comparator == ">=" else bound // divisor
-    coefficients = [c // divisor for _, c in items]
-    widths = [x.ub - x.lb for x, _ in items]
-    minimum = sum(min(0, c * w) for c, w in zip(coefficients, widths))
-    maximum = sum(max(0, c * w) for c, w in zip(coefficients, widths))
-    impossible = (comparator in ("<=", "==") and bound < minimum) or (
-        comparator in (">=", "==") and bound > maximum
+    reduced = reduce_count_bound(
+        [x.ub - x.lb for x, _ in items], [c for _, c in items], comparator, bound,
     )
-    satisfied = (comparator == "<=" and bound >= maximum) or (
-        comparator == ">=" and bound <= minimum
-    )
-    if impossible or satisfied:
-        return ClauseGroup._from_dimacs_trusted(model, [[]] if impossible else [])
+    if reduced.positive.truth is not None:
+        return ClauseGroup._from_dimacs_trusted(model, [] if reduced.positive.truth else [[]])
+    coefficients, bound = list(reduced.coefficients), reduced.bound
 
     chains = [
         owner._threshold_ids()
@@ -48,10 +36,7 @@ def compile_weighted_sum(
             for row, c in zip(chains, coefficients)
             for lit in row
         }
-        groups = chain(
-            model._known_amo_groups.values(), model._known_eo_groups.values()
-        )
-        if any(len(literals.intersection(group)) > 1 for group in groups):
+        if model._structure_facts.has_overlap(literals):
             reason = "amo"
 
     if reason is None:

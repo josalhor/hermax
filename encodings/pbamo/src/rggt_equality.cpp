@@ -3,6 +3,7 @@
 
 #include "min_ratio_tree.hpp"
 #include "compressed_domain.hpp"
+#include "unit_equality_plan.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -75,31 +76,51 @@ SumTree build_tree(const GroupedLeqConstraint& sum,
         leaves.push_back(node.get());
         tree.nodes.push_back(std::move(node));
     }
-    tree.root = detail::merge_min_ratio_tree(
-        std::move(leaves),
-        [&](const Node* left, const Node* right) {
-            return detail::domain_sum_size(left->vals, right->vals, sum.bound, false);
-        },
-        [&](Node* left, Node* right) {
-            auto parent = std::make_unique<Node>();
-            parent->left = left;
-            parent->right = right;
-            parent->vals = detail::domain_sum(left->vals, right->vals, sum.bound, false);
-            Node* result = parent.get();
-            tree.nodes.push_back(std::move(parent));
-            return result;
-        },
-        [&](Node* left, Node* right) {
-            auto parent = std::make_unique<Node>();
-            parent->left = left;
-            parent->right = right;
+    const auto merge = [&](Node* left, Node* right) {
+        auto parent = std::make_unique<Node>();
+        parent->left = left;
+        parent->right = right;
+        parent->vals = detail::domain_sum(left->vals, right->vals, sum.bound, false);
+        Node* result = parent.get();
+        tree.nodes.push_back(std::move(parent));
+        return result;
+    };
+    const auto final_merge = [&](Node* left, Node* right) {
+        auto parent = std::make_unique<Node>();
+        parent->left = left;
+        parent->right = right;
             if (detail::visit_fixed_sum(left->vals, right->vals, sum.bound,
                                         [](Weight, Weight) { return true; }))
-                parent->vals = detail::ReachableDomain::from_points({sum.bound}, sum.bound, false);
-            Node* result = parent.get();
-            tree.nodes.push_back(std::move(parent));
-            return result;
-        });
+            parent->vals = detail::ReachableDomain::from_points({sum.bound}, sum.bound, false);
+        Node* result = parent.get();
+        tree.nodes.push_back(std::move(parent));
+        return result;
+    };
+    // Alias inputs retain their original tree. All independent unit-weight
+    // groups have the same {0,1} planning domain, regardless of group size.
+    if (sum.bound > 0 && sum.bound < leaves.size() &&
+        std::all_of(sum.terms.begin(), sum.terms.end(), [&](const auto& t) {
+            return t.weight == 1 && !weights.count(-t.lit);
+        })) {
+        const auto plan = detail::plan_unit_equality(leaves.size(), sum.bound);
+        const auto build = [&](auto&& self, std::size_t first, std::size_t n, bool root) -> Node* {
+            if (n == 1)
+                return leaves[first];
+            const auto a = plan.splits[n];
+            auto left = self(self, first, a, false);
+            auto right = self(self, first+a, n-a, false);
+            return root ? final_merge(left, right) : merge(left, right);
+        };
+        tree.root = build(build, 0, leaves.size(), true);
+    } else {
+        tree.root = detail::merge_min_ratio_tree(
+            std::move(leaves),
+            [&](const Node* left, const Node* right) {
+                return detail::domain_sum_size(left->vals, right->vals, sum.bound, false);
+            }, merge, final_merge,
+            [&](const Node* node) { return node->vals.size() - 1 == sum.bound; });
+    }
+
     return tree;
 }
 
@@ -132,7 +153,24 @@ void restrict_to_support(Node* node) {
     right_domain = {};
     std::vector<bool> keep_left(left.size(), false), keep_right(right.size(), false);
     const Weight maximum = node->support.back();
-    if (node->support.size() <= std::min(left.size(), right.size()) / 2) {
+    if (maximum - node->support.front() == node->support.size() - 1) {
+        // For a contiguous parent support, a child value survives iff
+        // some sibling value places the sum inside that interval.
+        // The largest sibling value below the upper bound is sufficient.
+        const Weight minimum = node->support.front();
+        const auto mark = [&](const auto& a, const auto& b, auto& keep) {
+            std::size_t end = b.size();
+            for (std::size_t i = 0; i < a.size() && a[i] <= maximum; ++i) {
+                while (end && b[end - 1] > maximum - a[i])
+                    --end;
+                if (!end)
+                    break;
+                keep[i] = a[i] >= minimum || b[end - 1] >= minimum - a[i];
+            }
+        };
+        mark(left, right, keep_left);
+        mark(right, left, keep_right);
+    } else if (node->support.size() <= std::min(left.size(), right.size()) / 2) {
         // For sparse parent support, enumerate each target diagonal instead
         // of the Cartesian product. No extra storage beyond the keep masks.
         for (Weight total : node->support) {

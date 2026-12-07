@@ -1,7 +1,10 @@
 """Requested thresholds of Boolean counts and order-encoded sums."""
 
+from functools import lru_cache
+
 from hermax.utils import batcher_odd_even_unary_add_network, _unary_merge_comparator_count
 from .expressions import Clause
+from ._circuit import ExactCircuit
 
 
 def _append_implication(clauses, model, antecedent, consequent):
@@ -32,37 +35,81 @@ def count_clause_upper(count, thresholds):
     return clauses
 
 
-def count_thresholds(model, literals, thresholds, and_gate, or_gate):
-    return merge_thresholds(model, [[lit] for lit in literals], thresholds, and_gate, or_gate)
+def reified_count_clause_upper(count, bound):
+    """Count the gates reachable from two adjacent ranks of independent inputs.
+
+    The ordinary merge network is reused. Track nonconstant wires, then
+    walk backwards from the requested outputs instead of building a DAG.
+    Identical subtree shapes and rank requests share their local estimates.
+    Interning actual gates can only lower this upper bound.
+    """
+    assert 2 <= bound <= count // 2
+    limit = bound + 1
+
+    @lru_cache(None)
+    def merge_cone(left, right, ranks):
+        network = batcher_odd_even_unary_add_network(left, right)
+        half = network.n // 2
+        live = [False] * (half-left) + [True] * left + [False] * (half-right) + [True] * right
+        active = []
+        for i, j in network:
+            a, b = live[i], live[j]
+            if a or b:
+                active.append((i, j, a, b))
+            live[i], live[j] = a and b, a or b
+        needed = {network.n-rank for rank in ranks}
+        gates = 0
+        for i, j, a, b in reversed(active):
+            lo, hi = i in needed, j in needed
+            if not (lo or hi):
+                continue
+            needed.discard(i)
+            needed.discard(j)
+            if a and b:
+                gates += int(lo) + int(hi)
+                needed.update((i, j))
+            elif hi:
+                needed.add(i if a else j)
+        return (gates, tuple(sorted(half-i for i in needed if i < half)),
+                tuple(sorted(network.n-i for i in needed if i >= half)))
+
+    @lru_cache(None)
+    def visit(n, ranks):
+        if n == 1 or not ranks:
+            return 0
+        # The existing adjacent-pair merge tree carries unpaired rows
+        # forward. Its left subtree is the largest power of two below n.
+        left = 1 << ((n-1).bit_length()-1)
+        right = n-left
+        gates, l, r = merge_cone(min(left, limit), min(right, limit), ranks)
+        return gates + visit(left, l) + visit(right, r)
+
+    return 3 * visit(count, (bound, bound+1))
 
 
-def _second_threshold(clauses, model, a, b, c, d, and_gate, or_gate):
-    # Each child has b => a or d => c. The result is b | d | (a & c).
-    if b is False and d is False:
-        return and_gate(clauses, model, a, c)
-    if b is True or d is True:
-        return True
-    if a is False:
-        return d
-    if c is False:
-        return b
-    if a is True:
-        return or_gate(clauses, model, b, c)
-    if c is True:
-        return or_gate(clauses, model, a, d)
-    if a is c:
-        return a
-    result = model.bool()
-    for child in (b, d):
-        _append_implication(clauses, model, child, result)
-    clauses.append(Clause(model, [~a, ~c, result]))
-    for left, right in ((a, d), (b, c)):
-        literals = [~result] + [lit for lit in (left, right) if lit is not False]
-        clauses.append(Clause(model, literals))
-    return result
+def count_thresholds(model, literals, thresholds, *, shared=False):
+    return merge_thresholds(model, [[lit] for lit in literals], thresholds, shared=shared)
 
 
-def merge_thresholds(model, chains, thresholds, and_gate, or_gate):
+def merge_thresholds(model, chains, thresholds, *, shared=False):
+    thresholds = tuple(sorted(set(thresholds)))
+    if not thresholds:
+        return [], {}
+    if not shared:
+        return _build_thresholds(model, chains, thresholds, ExactCircuit(model))
+    # Preserve occurrence order, chain boundaries and requested ranks:
+    # these can affect the particular pruned network and propagation.
+    key = (merge_thresholds, tuple(tuple(model._lit_to_dimacs(lit) for lit in row)
+                                  for row in chains), thresholds)
+    def build():
+        with ExactCircuit(model, shared=True) as circuit:
+            clauses, outputs = _build_thresholds(model, chains, thresholds, circuit)
+        return tuple(clauses), tuple(outputs.items())
+    clauses, outputs = model._operation_cache.get_or_create(key, build)
+    return list(clauses), dict(outputs)
+
+
+def _build_thresholds(model, chains, thresholds, circuit):
     thresholds = sorted(set(thresholds))
     if not thresholds:
         return [], {}
@@ -75,9 +122,9 @@ def merge_thresholds(model, chains, thresholds, and_gate, or_gate):
         total - thresholds[0] + 1 < limit
         and all(len(row) == 1 for row in chains)
     ):
-        clauses, outputs = merge_thresholds(
+        clauses, outputs = _build_thresholds(
             model, [[~literal for literal in reversed(row)] for row in chains],
-            [total - threshold + 1 for threshold in thresholds], and_gate, or_gate,
+            [total - threshold + 1 for threshold in reversed(thresholds)], circuit,
         )
         inverted = {}
         for threshold in thresholds:
@@ -131,7 +178,7 @@ def merge_thresholds(model, chains, thresholds, and_gate, or_gate):
             merged.append(list(reversed(wires))[:min(limit, len(left) + len(right))])
         rows = merged
 
-    clauses, realized = [], {}
+    realized = {}
 
     def realize(value):
         if isinstance(value, bool):
@@ -142,13 +189,11 @@ def merge_thresholds(model, chains, thresholds, and_gate, or_gate):
             operation, *operands = nodes[value]
             inputs = [realize(operand) for operand in operands]
             if operation == 'second':
-                realized[value] = _second_threshold(
-                    clauses, model, *inputs, and_gate, or_gate,
-                )
+                realized[value] = circuit.second(*inputs)
             else:
-                build = and_gate if operation == 'and' else or_gate
-                realized[value] = build(clauses, model, *inputs)
+                build = circuit.and2 if operation == 'and' else circuit.or2
+                realized[value] = build(*inputs)
         return realized[value]
 
     outputs = {threshold: realize(rows[0][threshold - 1]) for threshold in thresholds}
-    return clauses, outputs
+    return circuit.clauses, outputs

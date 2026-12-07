@@ -2,6 +2,7 @@
 #define STRUCTUREDPB_COMPRESSED_DOMAIN_HPP
 #include "sumset.hpp"
 #include <optional>
+#include <bitset>
 
 namespace structuredpb::detail {
 
@@ -458,6 +459,22 @@ inline std::size_t domain_sum_size(const ReachableDomain& a, const ReachableDoma
         return b.size();
     if (b.size() == 1)
         return a.size();
+    // Small bounds have a bounded, exact bitset representation. Scoring
+    // needs only the cardinality, not a sorted materialized sumset.
+    constexpr std::size_t width = 128;
+    if (cap < width && !a.compressed() && !b.compressed()) {
+        std::bitset<width> right, sums;
+        for (auto v : b.points())
+            right.set(static_cast<std::size_t>(v));
+        for (auto v : a.points())
+            sums |= right << static_cast<std::size_t>(v);
+        const auto limit = static_cast<std::size_t>(cap);
+        const auto retained = sums << (width - 1 - limit);
+        auto count = retained.count();
+        if (saturated && a.back() >= cap - b.back() && !sums.test(limit))
+            ++count;
+        return count;
+    }
     std::size_t count = 0;
     visit_domain_sum(a, b, cap, saturated, [&](Weight lo, Weight hi, Weight step) {
         const Weight extra = (hi - lo) / step;
@@ -494,11 +511,18 @@ inline void partition_by_sum(const std::vector<DomainInterval>& parent,
     if (child.compressed() || sibling.compressed()) {
         Weight first = child.front();
         while (true) {
+            // No crossing can precede the next reachable child value.
+            if (first == child.back()) {
+                out.push_back({first, first});
+                return;
+            }
+            const auto earliest = child.successor(first + 1);
             std::optional<Weight> next;
-            for (std::size_t j = 1; j < parent.size(); ++j) {
-                const Weight boundary = parent[j].lo;
-                if (boundary <= first)
-                    continue;
+            auto boundary_it = std::upper_bound(
+                parent.begin() + 1, parent.end(), first,
+                [](Weight value, const DomainInterval& i) { return value < i.lo; });
+            for (; boundary_it != parent.end(); ++boundary_it) {
+                const Weight boundary = boundary_it->lo;
                 // The next sibling to cross this boundary is the largest
                 // one still below it. Project its crossing onto the child's
                 // next reachable value, which may be beyond a numeric gap.
@@ -506,8 +530,11 @@ inline void partition_by_sum(const std::vector<DomainInterval>& parent,
                 if (!below)
                     continue;
                 const auto crossing = child.successor(boundary - *below);
-                if (crossing && (!next || *crossing < *next))
+                if (crossing && (!next || *crossing < *next)) {
                     next = crossing;
+                    if (next == earliest)
+                        break;
+                }
             }
             if (!next) {
                 out.push_back({first, child.back()});

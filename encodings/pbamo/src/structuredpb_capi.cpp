@@ -12,6 +12,7 @@
 #include "structuredpb/encoder.hpp"
 #include "structuredpb/rggt_equality.hpp"
 #include "amo.hpp"
+#include "unit_equality_plan.hpp"
 
 namespace {
 
@@ -341,7 +342,28 @@ PyObject* py_encode_amo_packed(PyObject*, PyObject* args) {
     }
 }
 
+PyObject* py_unit_equality_size(PyObject*, PyObject* args) {
+    Py_ssize_t n, k;
+    if (!PyArg_ParseTuple(args, "nn", &n, &k))
+        return nullptr;
+    if (n < 0 || k < 0 || k > n) {
+        PyErr_SetString(PyExc_ValueError, "invalid unit equality size");
+        return nullptr;
+    }
+    try {
+        const auto cost = structuredpb::detail::plan_unit_equality(n, k).cost;
+        return Py_BuildValue("(LL)", static_cast<long long>(cost.second),
+                             static_cast<long long>(cost.first));
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& exc) {
+        PyErr_SetString(PyExc_ValueError, exc.what());
+        return nullptr;
+    }
+}
+
 PyMethodDef module_methods[] = {
+    {"_unit_equality_size", py_unit_equality_size, METH_VARARGS, nullptr},
     {"_encode_amo_packed", py_encode_amo_packed, METH_VARARGS, nullptr},
     {"_encode_leq_packed", reinterpret_cast<PyCFunction>(py_encode_leq_packed),
      METH_VARARGS | METH_KEYWORDS, nullptr},

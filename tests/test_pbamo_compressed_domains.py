@@ -183,7 +183,7 @@ def _probe_mixed_radix_domain_does_not_expand(op):
 
 
 @pytest.mark.parametrize(
-    "probe", ["test_domain", "test_large_domain", "test_mixed_lattice", "test_partition"]
+    "probe", ["test_domain", "test_large_domain", "test_mixed_lattice", "test_partition", "test_ratio_queue"]
 )
 def test_native_domain_oracle(probe, tmp_path):
     compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
