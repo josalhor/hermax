@@ -101,7 +101,7 @@ def test_clausegroup_is_its_own_type_and_exposes_clauses():
     assert isinstance(cg, ClauseGroup)
     assert hasattr(cg, "_clauses")
     assert len(cg) == len(cg._clauses)
-    assert tuple(cg) == tuple(cg._clauses)
+    assert tuple(cg.iter_enforcement_dimacs()) == tuple(cg._clauses)
 
 
 def test_clausegroup_rejects_disjunction_operator():

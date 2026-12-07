@@ -58,7 +58,11 @@ def encode_order(
 
 
 def channel_cost(width: int) -> int:
-    """Exact clause count for a new binary view (width one needs no view)."""
+    """Historical upper bound for channel clauses, used by routing policies.
+
+    The highest-bit alias saves two clauses. Keep the original estimate
+    so the fitted policy is not silently retuned by this representation change.
+    """
     if width <= 1:
         return 0
     return sum(width // (1 << j) + 1 for j in range(width.bit_length()))
@@ -71,6 +75,8 @@ def bit_channels(chain: Sequence[int], bits: Sequence[int]):
         raise ValueError("binary view has the wrong width")
     for j, bit in enumerate(bits):
         step = 1 << j
+        if j == len(bits) - 1 and bit == chain[step - 1]:
+            continue  # The most significant bit already is this threshold.
         clauses = []
         for block, lo in enumerate(range(0, width + 1, step)):
             hi = min(width, lo + step - 1)
@@ -147,8 +153,9 @@ def encode_binary(
         if len(row) <= 1:
             views.append(list(row))
             continue
-        bits = list(range(top_id + 1, top_id + 1 + len(row).bit_length()))
-        top_id += len(bits)
+        width = len(row).bit_length()
+        bits = [*range(top_id + 1, top_id + width), row[(1 << (width - 1)) - 1]]
+        top_id += width - 1
         for _, clauses in bit_channels(row, bits):
             channels.extend(clauses)
         views.append(bits)

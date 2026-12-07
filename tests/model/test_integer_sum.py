@@ -128,7 +128,8 @@ def test_binary_views_are_cached_once_and_comparisons_keep_literal_identity(
     first = m.to_cnf()
     views = tuple(x._binary_view for x in xs)
     assert all(view is not None for view in views)
-    first_ids = {bit for view in views for bit in view}
+    first_ids = {bit for view in views for bit in view[:-1]}
+    assert all(view[-1] == x._threshold_ids()[3] for x, view in zip(xs, views))
     m &= sum(xs) <= 14
     m &= xs[0] - xs[1] + xs[2] - xs[3] >= -2
     second = m.to_cnf()
@@ -138,7 +139,7 @@ def test_binary_views_are_cached_once_and_comparisons_keep_literal_identity(
     counts = Counter(tuple(m._clause_to_dimacs_list(c)) for c in m._hard)
     for bit in first_ids:
         assert bit in m._realized_literal_defs
-        for clause in m._pending_literal_defs[bit]:
+        for clause in m._pending_literal_defs[bit].iter_enforcement_dimacs():
             assert counts[clause] == 1
     # Re-export and repeated cached comparisons cannot add definitions.
     hard = len(m._hard)

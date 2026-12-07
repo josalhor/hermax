@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import reduce
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 from hermax.formula import CNF, WCNF
+from hermax.internal._clause_storage import ClauseStorage
 from ._integer_views import binary_view as _binary_view_for
 from hermax.internal.operation_cache import _Identity, cached_operation
 from hermax.encoder._packed import encode_amo as _encode_amo
@@ -171,7 +172,7 @@ class IntSetVar:
 
             b = self._model._predicate_bool(lambda result: result[value] in result[self])
             clauses = ([Clause(self._model, [~b, *equalities])] if reuse else
-                       list(value._allowed_values(candidate_vals).only_if(b)))
+                       list(value._allowed_values(candidate_vals).only_if(b)._enforcement_rows()))
             for candidate, guard in zip(candidate_vals, guards):
                 member = self._member_lits[candidate]
                 clauses.append(Clause(self._model, [*guard, ~b, member]))
@@ -234,7 +235,7 @@ class IntSetVar:
         for v in vals:
             a = self._lit_for_value(v)
             b = other._lit_for_value(v)
-            clauses.extend(self._model._equiv_literals_group(a, b))
+            clauses.extend(self._model._equiv_literals_group(a, b)._enforcement_rows())
         return ClauseGroup(self._model, clauses)
 
     def _eq_group_constant(self, values) -> ClauseGroup:
@@ -558,7 +559,7 @@ class EnumVar:
                     clauses.append(Clause(self._model, []))
                     continue
                 if isinstance(eq, ClauseGroup):
-                    clauses.extend(eq)
+                    clauses.extend(eq._enforcement_rows())
                 else:
                     raise TypeError("Enum equality expected literal equivalence ClauseGroup.")
             return _EnumRelation(self._model, clauses, lambda: self != other)
@@ -636,13 +637,13 @@ class _IndexedInt:
                 branch = compare(self._item_at(k), rhs)
                 if isinstance(branch, bool):
                     if not branch:
-                        clauses.extend(self._model._as_clausegroup(idx != k))
+                        clauses.extend(self._model._as_clausegroup(idx != k)._enforcement_rows())
                     continue
                 condition = idx == k
                 if isinstance(branch, PBConstraint):
-                    clauses.extend(branch.only_if(condition).clauses())
+                    clauses.extend(branch.only_if(condition).clauses()._enforcement_rows())
                 else:
-                    clauses.extend(self._model._as_clausegroup(branch).only_if(condition))
+                    clauses.extend(self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows())
             return ClauseGroup(self._model, clauses)
 
         return _ReifiableClauseGroup(
@@ -1087,15 +1088,15 @@ class IntVar:
             eq = self == other
             clauses: list[Clause] = []
             if isinstance(neq, ClauseGroup):
-                clauses.extend(neq.only_if(d))
+                clauses.extend(neq.only_if(d)._enforcement_rows())
             if isinstance(eq, ClauseGroup):
-                clauses.extend(eq.only_if(~d))
+                clauses.extend(eq.only_if(~d)._enforcement_rows())
             if clauses:
                 self._model._register_literal_definition(d, ClauseGroup(self._model, clauses))
             self._cmp_cache[key] = d
         return self._cmp_cache[key]
 
-    def _order_implications(self, other: "IntVar", shift: int = 0) -> list[Clause]:
+    def _order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
         """Encode self <= other + shift, skipping constant threshold regions."""
         if self._binary_primary or other._binary_primary:
             group = _binary_integer.order_relation(self, other, shift)
@@ -1103,13 +1104,13 @@ class IntVar:
                 group = self._model._compile_pb_compare(
                     PBExpr.from_item(self), "<=", PBExpr.from_item(other) + shift
                 )
-            return [Clause._from_dimacs_trusted(self._model, row) for row in group.iter_dimacs()]
+            return group
         if self._threshold_lits is other._threshold_lits:
-            return [] if self.lb <= other.lb + shift else [Clause(self._model, [])]
+            return ClauseGroup._from_dimacs_trusted(self._model, () if self.lb <= other.lb + shift else ((),))
         if self.ub <= other.lb + shift:
-            return []
+            return ClauseGroup._from_dimacs_trusted(self._model, ())
         if self.lb > other.ub + shift:
-            return [Clause(self._model, [])]
+            return ClauseGroup._from_dimacs_trusted(self._model, ((),))
 
         def threshold_id(x, value):
             bits = x._threshold_lits
@@ -1127,7 +1128,7 @@ class IntVar:
             clauses.append((-threshold_id(self, k), threshold_id(other, k - shift)))
         if self.ub > other.ub + shift:
             clauses.append((-threshold_id(self, other.ub + shift + 1),))
-        return [Clause._from_dimacs_trusted(self._model, clause) for clause in clauses]
+        return ClauseGroup._from_dimacs_trusted(self._model, clauses)
 
     def _exact_value_atoms(self, value: int) -> list[Literal]:
         # Compact exact-value pattern over the ladder bits (at most 2 literals,
@@ -1332,9 +1333,9 @@ class IntVar:
             eq = self == other
             clauses: list[Clause] = []
             if isinstance(eq, ClauseGroup):
-                clauses.extend(eq.only_if(e))
+                clauses.extend(eq.only_if(e)._enforcement_rows())
             if isinstance(neq, ClauseGroup):
-                clauses.extend(neq.only_if(~e))
+                clauses.extend(neq.only_if(~e)._enforcement_rows())
             if clauses:
                 self._model._register_literal_definition(e, ClauseGroup(self._model, clauses))
             self._cmp_cache[key] = e
@@ -1438,11 +1439,11 @@ class IntVar:
                 group = _binary_integer.equal_relation(self, value)
                 if group is None:
                     group = self._model._compile_pb_compare(PBExpr.from_item(self), "==", PBExpr.from_item(value))
-                return IntRelation(self._model, list(group), self, value, "==", 0)
+                return IntRelation(self._model, group, self, value, "==", 0)
             clauses = self._order_implications(value)
-            clauses.extend(value._order_implications(self))
-            if any(not clause.dimacs for clause in clauses):
-                clauses = [Clause(self._model, [])]
+            clauses.extend(value._order_implications(self), inplace=True)
+            if () in clauses._enforcement_rows():
+                clauses = ClauseGroup._from_dimacs_trusted(self._model, ((),))
             return IntRelation(self._model, clauses, self, value, "==", 0)
         result = _compare_pb_operands(self, "==", value)
         if result is NotImplemented:
@@ -1465,7 +1466,7 @@ class IntVar:
                 group = _binary_integer.equal_relation(self, value, negate=True)
                 if group is None:
                     group = self._model._compile_pb_compare(PBExpr.from_item(self), "!=", PBExpr.from_item(value))
-                return IntRelation(self._model, list(group), self, value, "!=", 0)
+                return IntRelation(self._model, group, self, value, "!=", 0)
             clauses: list[Clause] = []
             lo = max(self.lb, value.lb)
             hi = min(self.ub, value.ub)
@@ -1616,15 +1617,18 @@ class _BaseVector:
         integers = isinstance(self._items[0], IntVar)
         if integers and any(item._binary_primary for item in self):
             # Avoid value-column enumeration for binary domains.
-            return ClauseGroup(model, [clause for i, left in enumerate(self._items)
-                                      for right in self._items[i + 1:] for clause in left != right])
+            rows = ClauseStorage()
+            for i, left in enumerate(self._items):
+                for right in self._items[i + 1:]:
+                    rows.extend((left != right)._enforcement_rows())
+            return ClauseGroup._from_dimacs_trusted(model, rows)
         domains = ([range(x.lb, x.ub + 1) for x in self] if integers else
                    [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self])
         analysis = _filter_all_different_domains(domains)
         if analysis is None:
             return ClauseGroup(model, [Clause(model, [])])
         supported = analysis
-        clauses, amo_groups = [], []
+        clauses, amo_groups = ClauseStorage(), []
         if model._inc_state.bound:
             model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
 
@@ -1643,11 +1647,11 @@ class _BaseVector:
                             boundary = ([item < start] if start > item.lb else [])
                             if lo <= item.ub:
                                 boundary.append(item >= lo)
-                            clauses.append(Clause(model, boundary))
+                            clauses.append(Clause(model, boundary).dimacs)
                         start = hi + 1
                 else:
                     allowed = set(kept)
-                    clauses.extend(Clause(model, [~atom]) for value in domain if value not in allowed
+                    clauses.extend((model._lit_to_dimacs(~atom),) for value in domain if value not in allowed
                                    for atom in atoms(item, value))
             if bipartite:
                 for value in kept:
@@ -1656,20 +1660,20 @@ class _BaseVector:
         if not bipartite:
             for i, left in enumerate(self._items):
                 for right in self._items[i + 1:]:
-                    clauses.extend(left != right)
+                    clauses.extend((left != right)._enforcement_rows())
 
         for value, owners in columns.items():
             if len(owners) > 1:
                 if integers and len(owners) == 2:
                     patterns = [atoms(item, value) for item in owners]
-                    clauses.append(Clause(model, [~atom for pattern in patterns for atom in pattern]))
+                    clauses.append(tuple(model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern))
                 else:
                     col = [model._lit_to_dimacs(item._none_indicator() if value is None else item == value)
                            for item in owners]
                     cnf = _encode_amo(col, model._top_id())
-                    clauses.extend(model._cnfplus_to_clausegroup(cnf))
+                    clauses.extend(model._cnfplus_to_clausegroup(cnf)._enforcement_rows())
                     amo_groups.append(col)
-        return ClauseGroup(model, clauses, amo_groups=amo_groups)
+        return ClauseGroup._from_dimacs_trusted(model, clauses, amo_groups=amo_groups)
 
     def _not_all_different(self) -> ClauseGroup:
         clauses: list[tuple[int, ...]] = []
@@ -1682,7 +1686,7 @@ class _BaseVector:
                     continue
                 witness = self._model.bool()
                 # A witness need only establish equality, not detect it in both directions.
-                clauses.extend((left == right).only_if(witness))
+                clauses.extend((left == right).only_if(witness)._enforcement_rows())
                 witnesses.append(witness)
         clauses.append(tuple(self._model._lit_to_dimacs(w) for w in witnesses))
         return ClauseGroup._from_dimacs_trusted(self._model, clauses)
@@ -2087,7 +2091,7 @@ class IntVector(_BaseVector):
         def positive():
             return ClauseGroup(model, [
                 clause for left, right in zip(self._items, self._items[1:])
-                for clause in (left <= right)
+                for clause in (left <= right)._enforcement_rows()
             ])
 
         def negative():
@@ -2095,7 +2099,7 @@ class IntVector(_BaseVector):
             for left, right in zip(self._items, self._items[1:]):
                 witness = model.bool()
                 witnesses.append(witness)
-                clauses.extend((left > right).only_if(witness))
+                clauses.extend((left > right).only_if(witness)._enforcement_rows())
             clauses.append(Clause(model, witnesses))
             return ClauseGroup(model, clauses)
 
@@ -2126,14 +2130,14 @@ class IntVector(_BaseVector):
             for i, (left, right) in enumerate(zip(self._items, other._items)):
                 signal = flags[i]
                 if i + 1 == len(flags):
-                    clauses.extend((left < right).only_if(signal))
-                    clauses.extend((left >= right).only_if(~signal))
+                    clauses.extend((left < right).only_if(signal)._enforcement_rows())
+                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
                 else:
                     following = flags[i + 1]
-                    clauses.extend((left <= right).only_if(signal))
-                    clauses.extend((left >= right).only_if(~signal))
-                    clauses.extend((left < right).only_if(signal).only_if(~following))
-                    clauses.extend((left > right).only_if(~signal).only_if(following))
+                    clauses.extend((left <= right).only_if(signal)._enforcement_rows())
+                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
+                    clauses.extend((left < right).only_if(signal).only_if(~following)._enforcement_rows())
+                    clauses.extend((left > right).only_if(~signal).only_if(following)._enforcement_rows())
             return ClauseGroup(self._model, clauses)
 
         def indicator() -> Literal:

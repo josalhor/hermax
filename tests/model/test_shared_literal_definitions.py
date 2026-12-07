@@ -9,7 +9,7 @@ def test_enum_domain_definition_is_posted_once(choices, nullable):
     m = Model()
     value = m.enum("value", choices=list(range(choices)), nullable=nullable)
     definition = next(iter(m._pending_literal_defs.values()))
-    expected = tuple(definition.iter_dimacs())
+    expected = tuple(definition.iter_enforcement_dimacs())
     formula = m.to_cnf()
     assert tuple(map(tuple, formula.clauses)) == expected
     assert m.to_cnf().clauses == formula.clauses

@@ -194,12 +194,12 @@ def test_swapped_orientation_uses_no_pb_no_card(monkeypatch, n: int):
 @pytest.mark.parametrize('coefficient', [-1, 1])
 def test_single_clause_gated_count_skips_structure_lookup(monkeypatch, count, coefficient):
     from pysat.solvers import Solver
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.internal.structure_facts import StructureFacts
 
-    def reject_lookup(*args):
+    def reject_lookup(*args, **kwargs):
         pytest.fail('A single-clause bound must not scan AMO/EO groups')
 
-    monkeypatch.setattr(_EncoderDispatch, '_structured_overlap_for', reject_lookup)
+    monkeypatch.setattr(StructureFacts, 'project', reject_lookup)
     m = Model()
     xs = list(m.bool_vector('x', count))
     gate = m.bool('gate')

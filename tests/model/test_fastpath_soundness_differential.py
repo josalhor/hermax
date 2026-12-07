@@ -388,14 +388,14 @@ def test_dispatch_precedence_unary_adder_over_trivariate():
     o1 = _EncoderDispatch._try_unary_adder_eq_fastpath
     o2 = _EncoderDispatch._try_trivariate_int_fastpath
 
-    def w1(model, lhs, op, rhs):
-        out = o1(model, lhs, op, rhs)
+    def w1(model, lhs, op, rhs, **kwargs):
+        out = o1(model, lhs, op, rhs, **kwargs)
         if out is not None:
             seen["unary_adder"] += 1
         return out
 
-    def w2(model, lhs, op, rhs):
-        out = o2(model, lhs, op, rhs)
+    def w2(*args, **kwargs):
+        out = o2(*args, **kwargs)
         if out is not None:
             seen["trivariate"] += 1
         return out
@@ -426,14 +426,14 @@ def test_dispatch_precedence_boolsum_over_univariate():
     o1 = _EncoderDispatch._try_int_equals_unit_bool_sum_fastpath
     o2 = _EncoderDispatch._try_small_integer_fastpath
 
-    def w1(model, lhs, op, rhs):
-        out = o1(model, lhs, op, rhs)
+    def w1(model, lhs, op, rhs, **kwargs):
+        out = o1(model, lhs, op, rhs, **kwargs)
         if out is not None:
             seen["boolsum"] += 1
         return out
 
-    def w2(model, lhs, op, rhs):
-        out = o2(model, lhs, op, rhs)
+    def w2(*args, **kwargs):
+        out = o2(*args, **kwargs)
         if out is not None:
             seen["univariate"] += 1
         return out

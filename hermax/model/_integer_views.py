@@ -16,8 +16,10 @@ def binary_view(owner: "IntVar") -> tuple[int, ...]:
     if len(chain) <= 1:
         view = tuple(chain)
     else:
-        literals = [model.fresh_internal_bool() for _ in range(len(chain).bit_length())]
-        bits = tuple(lit.id for lit in literals)
+        width = len(chain).bit_length()
+        literals = [model.fresh_internal_bool() for _ in range(width - 1)]
+        # The highest bit is the existing threshold at its power of two.
+        bits = (*[lit.id for lit in literals], chain[(1 << (width - 1)) - 1])
         definitions = dict(bit_channels(chain, bits))
         # Definitions stay unconditional when the arithmetic constraint is guarded.
         for lit in literals:
@@ -36,5 +38,5 @@ def binary_view_ready(owner: "IntVar") -> bool:
         return True
     view = owner._binary_view
     return view is not None and all(
-        bit in owner._model._realized_literal_defs for bit in view
+        bit in owner._model._realized_literal_defs for bit in view[:-1]
     )

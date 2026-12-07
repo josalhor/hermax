@@ -1,5 +1,6 @@
 from __future__ import annotations
 import math
+import warnings
 from copy import copy
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
@@ -173,32 +174,44 @@ def sum_expr(iterable, start=0):
 
 
 class ClauseGroup:
-    """Immutable collection of CNF clauses stored in DIMACS form."""
+    """Model-relative enforcement clauses, stored in DIMACS form.
+
+    A group can rely on model-owned literal definitions, variable domains
+    and previously asserted structure. Post the group to its model, then
+    export with model.to_cnf() or model.to_wcnf(). Raw enforcement rows
+    are available for inspection, not as an independent SAT formula.
+    """
 
     __slots__ = ("_model", "_clauses", "_amo_groups", "_eo_groups")
 
     def __init__(
         self,
         model: "Model",
-        clauses: Sequence["Clause | Sequence[int]"] | None = None,
+        clauses: "ClauseGroup | Sequence[Clause | Sequence[int]] | None" = None,
         *,
         amo_groups: Sequence[Sequence[int]] | None = None,
         eo_groups: Sequence[Sequence[int]] | None = None,
         reserve_aux_ids: bool = True,
     ):
         self._model = model
-        def normalized():
-            for clause in clauses or ():
-                if isinstance(clause, Clause):
-                    _ensure_same_model_pair_fast(self, clause)
-                    yield clause.dimacs
-                else:
-                    dims = tuple(_normalize_dimacs_literal(x) for x in clause)
-                    if reserve_aux_ids and dims:
-                        self._model._reserve_literal_ids_up_to(max(abs(x) for x in dims))
-                    yield dims
+        if isinstance(clauses, ClauseGroup):
+            _ensure_same_model_pair_fast(self, clauses)
+            self._clauses = _ClauseStorage(clauses._enforcement_rows())
+            if reserve_aux_ids:
+                self._model._reserve_literal_ids_up_to(self._clauses.max_var)
+        else:
+            def normalized():
+                for clause in clauses or ():
+                    if isinstance(clause, Clause):
+                        _ensure_same_model_pair_fast(self, clause)
+                        yield clause.dimacs
+                    else:
+                        dims = tuple(_normalize_dimacs_literal(x) for x in clause)
+                        if reserve_aux_ids and dims:
+                            self._model._reserve_literal_ids_up_to(max(abs(x) for x in dims))
+                        yield dims
 
-        self._clauses = _ClauseStorage(normalized())
+            self._clauses = _ClauseStorage(normalized())
         self._amo_groups = [list(group) for group in (amo_groups or [])]
         self._eo_groups = [list(group) for group in (eo_groups or [])]
 
@@ -236,23 +249,40 @@ class ClauseGroup:
             eo_groups=self._copy_groups(self._eo_groups),
         )
 
-    def __len__(self) -> int:
-        return len(self._clauses)
+    def _enforcement_rows(self):
+        """Internal CNF fragment. Definitions remain owned by the model."""
+        return self._clauses
 
-    def __iter__(self):
-        return iter(self._clauses)
+    def __len__(self) -> int:
+        return len(self._enforcement_rows())
 
     def is_empty(self) -> bool:
-        return len(self._clauses) == 0
+        return not self._enforcement_rows()
 
     def single_clause_or_none(self) -> "tuple[int, ...] | None":
-        return self._clauses[0] if len(self._clauses) == 1 else None
+        """Return the single enforcement row, if there is exactly one."""
+        rows = self._enforcement_rows()
+        return rows[0] if len(rows) == 1 else None
+
+    def iter_enforcement_dimacs(self):
+        """Inspect enforcement rows, without model context or definitions."""
+        return iter(self._enforcement_rows())
 
     def iter_dimacs(self):
-        return iter(self._clauses)
+        """Iterate enforcement rows; these may not form a complete encoding."""
+        warnings.warn(
+            "ClauseGroup is model-relative; its rows may omit required definitions "
+            "or rely on existing model constraints. For complete CNF/WCNF, post "
+            "the group and export the model. For inspection, use iter_enforcement_dimacs().",
+            UserWarning,
+            stacklevel=2,
+        )
+        return self.iter_enforcement_dimacs()
+
+    __iter__ = iter_dimacs
 
     def materialize_semantic(self) -> tuple["Clause", ...]:
-        return tuple(Clause.from_dimacs(self._model, clause) for clause in self._clauses)
+        return tuple(Clause.from_dimacs(self._model, clause) for clause in self._enforcement_rows())
 
     def _combined_groups(self, other) -> tuple[list[list[int]], list[list[int]]]:
         amo_groups = self._copy_groups(self._amo_groups)
@@ -287,7 +317,7 @@ class ClauseGroup:
         source = _snapshot_formula(self)
 
         def build() -> ClauseGroup:
-            clauses = tuple(source.iter_dimacs())
+            clauses = tuple(source._enforcement_rows())
             flag = self._model._lit_to_dimacs(indicator)
             if any(not clause for clause in clauses):
                 return ClauseGroup._from_dimacs_trusted(self._model, ((-flag,),))
@@ -418,23 +448,8 @@ class DeferredClauseGroup(ClauseGroup):
             self._eo_groups = self._copy_groups(group._eo_groups)
         return self._compiled
 
-    def __len__(self) -> int:
-        return len(self._realize())
-
-    def __iter__(self):
-        return iter(self._realize())
-
-    def is_empty(self) -> bool:
-        return self._realize().is_empty()
-
-    def single_clause_or_none(self) -> "tuple[int, ...] | None":
-        return self._realize().single_clause_or_none()
-
-    def iter_dimacs(self):
-        return self._realize().iter_dimacs()
-
-    def materialize_semantic(self) -> tuple["Clause", ...]:
-        return self._realize().materialize_semantic()
+    def _enforcement_rows(self):
+        return self._realize()._enforcement_rows()
 
     def only_if(self, condition: "Literal") -> "ClauseGroup":
         if not isinstance(condition, Literal):
@@ -670,7 +685,7 @@ class IntRelation(_Reifiable, ClauseGroup):
 
     __slots__ = ("lhs", "rhs", "op", "offset", "_reification_valid")
 
-    def __init__(self, model: "Model", clauses: Sequence["Clause"], lhs: "IntVar", rhs: "IntVar", op: str, offset: int = 0):
+    def __init__(self, model: "Model", clauses: "ClauseGroup | Sequence[Clause | Sequence[int]]", lhs: "IntVar", rhs: "IntVar", op: str, offset: int = 0):
         super().__init__(model, clauses)
         self.lhs = lhs
         self.rhs = rhs
@@ -881,9 +896,9 @@ class Clause:
             if isinstance(out, Clause):
                 parts.append(out)
             elif isinstance(out, ClauseGroup):
-                parts.extend(out)
+                parts.extend(out._enforcement_rows())
             elif isinstance(out, PBConstraint):
-                parts.extend(out.clauses())
+                parts.extend(out.clauses()._enforcement_rows())
             else:
                 raise TypeError("Unsupported implication target.")
         return ClauseGroup(self._model, parts)
@@ -946,7 +961,7 @@ class Literal:
             return ClauseGroup(self._model, [Clause(self._model, [self]), other])
         if isinstance(other, ClauseGroup):
             _ensure_same_model_pair_fast(self, other)
-            return ClauseGroup(self._model, [Clause(self._model, [self]), *other])
+            return ClauseGroup(self._model, [Clause(self._model, [self]), *other._enforcement_rows()])
         raise TypeError("AND only supports Literal operands.")
 
     def _constant_boolean_comparison(self, op: str, other):
@@ -1718,11 +1733,11 @@ class PBExpr(_PBComparable):
             return self
         _ensure_model(model, self)
         base = PBExpr._from_terms_trusted(model, self.terms, self.constant, collapsed=self._collapsed)
-        return sum_expr(
-            (coeff * (item._realize() if isinstance(item, _LazyIntExpr) else item)._as_pbexpr()
-             for coeff, item in self.int_terms),
-            start=base,
-        )
+        def lower_term(coeff, item):
+            source = (item._realize() if isinstance(item, _LazyIntExpr) else item)._as_pbexpr()
+            return source if type(coeff) is int and coeff == 1 else coeff * source
+
+        return sum_expr((lower_term(coeff, item) for coeff, item in self.int_terms), start=base)
 
     def __add__(self, other):
         return self._merge(PBExpr.from_item(other), +1)

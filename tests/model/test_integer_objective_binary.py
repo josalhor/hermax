@@ -114,7 +114,8 @@ def test_binary_objective_reuses_view_and_realizes_channel():
     m.obj += x
     assert x._binary_view is bits
     assert m._top_id() == top
-    assert all(bit in m._realized_literal_defs for bit in bits)
+    assert all(bit in m._realized_literal_defs for bit in bits[:-1])
+    assert bits[-1] == x._threshold_ids()[15]
     m &= x >= 13
     result = m.solve()
     assert result.ok and result[x] == 13 and result.cost == 13
@@ -165,10 +166,10 @@ def test_direct_integer_objective_preserves_lazy_thresholds(lb, width, cached, s
         m.obj = x
     else:
         m.tier_obj.add(x, weight=2, tier=0)
-    assert not x._threshold_lits._cache
+    assert set(x._threshold_lits._cache) <= {(1 << (width.bit_length() - 1)) - 1}
     if style != "tier":
         m.to_wcnf()
-        assert not x._threshold_lits._cache
+        assert set(x._threshold_lits._cache) <= {(1 << (width.bit_length() - 1)) - 1}
         result = m.solve()
         assert result[x] == lb
         assert result.cost == lb * (2 if style == "add" else 1)

@@ -2,6 +2,7 @@
 from numbers import Integral
 from .expressions import Clause, ClauseGroup, _BooleanComposition, DeferredClauseGroup, Literal, sum_expr
 from .variables import IntVar
+from ._circuit import ExactCircuit
 
 
 def _items(model, items):
@@ -46,34 +47,15 @@ def _group(model, parts):
 
 
 def _or_indicator(model, literals):
-    if not literals:
-        return model._get_bool_constant_literal(False)
-    if len(literals) == 1:
-        return literals[0]
-    dims = tuple(sorted({model._lit_to_dimacs(literal) for literal in literals}))
-    if len(dims) == 1:
-        return literals[0]
-    return model.canonical_internal_bool(
-        ("global_or", dims),
-        definition=lambda flag: Clause._from_dimacs_trusted(model, dims).iff(flag),
-    )
+    with ExactCircuit(model, shared=True) as circuit:
+        result = circuit.or_many(literals)
+    return model._get_bool_constant_literal(result) if isinstance(result, bool) else result
 
 
 def _and_indicator(model, left, right):
-    a, b = model._lit_to_dimacs(left), model._lit_to_dimacs(right)
-    if a == b:
-        return left
-    if a == -b:
-        return model._get_bool_constant_literal(False)
-    a, b = sorted((a, b))
-
-    def definition(flag):
-        out = flag.id
-        return ClauseGroup._from_dimacs_trusted(
-            model, ((-out, a), (-out, b), (out, -a, -b))
-        )
-
-    return model.canonical_internal_bool(("global_and", a, b), definition=definition)
+    with ExactCircuit(model, shared=True) as circuit:
+        result = circuit.and2(left,right)
+    return model._get_bool_constant_literal(result) if isinstance(result, bool) else result
 
 
 def _and_matching_labels(model, shared, matches):

@@ -5,6 +5,7 @@ from functools import lru_cache
 import hermax_pycard
 
 from hermax.internal import _encoding_policy as limits
+from hermax.internal import _pbamo
 
 
 @lru_cache(maxsize=4096)
@@ -27,10 +28,9 @@ def sequential_size(count: int, bound: int) -> tuple[int, int]:
     return bound * (count - bound), (2 * bound + 1) * (count - bound) - bound
 
 
+@lru_cache(maxsize=4096)
 def shared_equality_size(count: int, bound: int) -> tuple[int, int]:
-    # Unit-weight RGGT after fixed-root support filtering.
-    product = bound * (count - bound)
-    return product - 1, 5 * product - count - 1
+    return _pbamo._unit_equality_size(count, min(bound, count-bound))
 
 
 def _dominates(candidate, current):
@@ -57,10 +57,15 @@ def prefer_shared_equality(count: int, bound: int) -> bool:
     compact = _modulo_equality_size(count, bound)
     if _dominates(candidate, compact):
         return True
+    # Preserve the established eligibility envelope for a propagation-
+    # motivated trade-off. The optimal tree's exact size is used for
+    # actual estimates and for dominance; it does not by itself expand
+    # the set of non-dominating hard encodings we select.
     variables, clauses = candidate
-    _, compact_clauses = compact
+    product = bound * (count - bound)
     return not limits.exceeds_limits(
-        states=variables, clauses=max(0, clauses - compact_clauses),
+        states=max(variables, product - 1),
+        clauses=max(0, clauses - compact[1], 5 * product - count - 1 - compact[1]),
     )
 
 

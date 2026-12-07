@@ -122,14 +122,14 @@ def test_model_owns_posted_clauses_independently_of_later_group_mutation():
     a, b = m.bool("a"), m.bool("b")
     group = ClauseGroup(m, [Clause(m, [a])])
     m &= group
-    iterator = group.iter_dimacs()
+    iterator = group.iter_enforcement_dimacs()
     group.extend(~a, inplace=True)
     assert list(iterator) == [(a.id,)]
     assert m.to_cnf().clauses == [[a.id]]
     assert m.solve().ok
     extended = group & b
-    assert tuple(group) == ((a.id,), (-a.id,))
-    assert tuple(extended) == ((a.id,), (-a.id,), (b.id,))
+    assert tuple(group.iter_enforcement_dimacs()) == ((a.id,), (-a.id,))
+    assert tuple(extended.iter_enforcement_dimacs()) == ((a.id,), (-a.id,), (b.id,))
     m &= extended
     assert not m.solve().ok
 
@@ -139,7 +139,7 @@ def test_group_public_exports_preserve_arbitrary_precision_literal_ids():
     huge = 2**100
     group = ClauseGroup(m, [[huge, -huge]])
     m &= group
-    assert tuple(group) == ((huge, -huge),)
+    assert tuple(group.iter_enforcement_dimacs()) == ((huge, -huge),)
     assert group.single_clause_or_none() == (huge, -huge)
     assert group.materialize_semantic()[0].dimacs == (huge, -huge)
     assert m.to_cnf().clauses == [[huge, -huge]]
@@ -151,9 +151,9 @@ def test_extending_storage_realizes_deferred_group_before_reading_its_clauses():
     a, gate = m.bool("a"), m.bool("gate")
     condition = (a == 2).only_if(gate)
     storage = ClauseStorage()
-    storage.extend(condition)
+    storage.extend(condition.iter_enforcement_dimacs())
     assert list(storage) == [(-gate.id,)]
-    assert list(ClauseStorage(condition)) == [(-gate.id,)]
+    assert list(ClauseStorage(condition.iter_enforcement_dimacs())) == [(-gate.id,)]
 
 
 def test_extending_from_a_partial_iterator_consumes_only_remaining_clauses():

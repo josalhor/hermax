@@ -126,6 +126,8 @@ Node* build_min_ratio_tree(std::vector<std::vector<TermRef>> const& groups,
             // Only the root's overflow predicate matters, not its sumset.
             storage.push_back(std::move(node));
             return storage.back().get();
+        }, [&](const Node* node) {
+            return node->vals.size() - 1 == cap;
         });
     root->is_root = true;
     return root;

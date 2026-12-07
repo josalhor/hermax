@@ -1,3 +1,4 @@
+from hermax.model._integer_affine import analyze_affine_side
 """Weighted equality fast path: routing, semantics, gating and fallback."""
 
 import itertools
@@ -90,7 +91,7 @@ def test_unsupported_restricted_domain_is_read_only_and_uses_budgeted_fallback()
     total = model.int("t", 0, 60)
     expr = sum(w * b for w, b in zip([13, 21, 34], bits))
     before = model._top_id(), tuple(model._hard)
-    result = _EncoderDispatch._try_weighted_sum_eq_fastpath(model, total._as_pbexpr(), "==", expr)
+    result = _EncoderDispatch._try_weighted_sum_eq_fastpath(model, analyze_affine_side(model, total._as_pbexpr()), "==", analyze_affine_side(model, expr))
     assert result is None
     assert (model._top_id(), tuple(model._hard)) == before
     with patch.object(
@@ -186,7 +187,7 @@ def test_both_candidates_are_built_but_only_the_winner_is_committed():
 
     with patch.object(_weighted_sum, "encode_candidate", side_effect=observe):
         result = _EncoderDispatch._try_weighted_sum_eq_fastpath(
-            model, total._as_pbexpr(), "==", expression
+            model, analyze_affine_side(model, total._as_pbexpr()), "==", analyze_affine_side(model, expression)
         )
     assert {type(plan) for plan, _ in built} == {GraphPlan, GroupedPlan}
     winner = min((cnf for _, cnf in built), key=lambda cnf: (len(cnf.clauses), cnf.nv))

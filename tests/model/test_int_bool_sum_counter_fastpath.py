@@ -223,8 +223,8 @@ def test_bool_sum_intvar_rejects_unit_counter_for_unsupported_shapes(monkeypatch
     # Unsupported forms must not accidentally use the unit-counter fastpath.
     called = []
     original = _EncoderDispatch._try_int_equals_unit_bool_sum_fastpath
-    def rejected(*args):
-        result = original(*args)
+    def rejected(*args, **kwargs):
+        result = original(*args, **kwargs)
         assert result is None
         called.append(True)
         return result
@@ -349,8 +349,8 @@ def test_bool_sum_intvar_fastpath_does_not_trigger_with_int_terms_on_bool_side(m
     from hermax.model.encoders import _EncoderDispatch
     called = []
     original = _EncoderDispatch._try_int_equals_unit_bool_sum_fastpath
-    def rejected(*args):
-        result = original(*args)
+    def rejected(*args, **kwargs):
+        result = original(*args, **kwargs)
         assert result is None
         called.append(True)
         return result

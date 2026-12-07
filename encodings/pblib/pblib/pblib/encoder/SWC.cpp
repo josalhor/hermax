@@ -40,6 +40,150 @@ void SWC_Encoder::encode_intern(const SimplePBConstraint& pbconstraint, ClauseDa
     // only when it and the entire remaining suffix exceed k. Project away
     // all other counter cells (including the unused final row). The first
     // row's live thresholds can all use the first input literal directly.
+
+    const auto has_sparse_suffix = [&]() {
+        int64_t covered = 0;
+        for (int i = n - 1; i > 0; --i) {
+            const auto weight = lits[i].weight;
+            if (weight - 1 > covered)
+                return true;
+            covered += weight;
+        }
+        // Every suffix realizes each sum from zero to its maximum.
+        // Every cell in the original live interval is demanded.
+        return false;
+    };
+    if (!encodeComplete && k >= 32 && n >= 3 && has_sparse_suffix()) {
+        struct Run {
+            int64_t lo, hi;
+        };
+        struct DemandRow {
+            vector<Run> runs;
+            uint64_t count = 0;
+            void add(int64_t lo, int64_t hi) {
+                if (lo > hi)
+                    return;
+                if (!runs.empty() && lo - runs.back().hi <= 1) {
+                    if (hi > runs.back().hi) {
+                        count += static_cast<uint64_t>(hi - runs.back().hi);
+                        runs.back().hi = hi;
+                    }
+                } else {
+                    runs.push_back({lo, hi});
+                    count += static_cast<uint64_t>(hi - lo + 1);
+                }
+            }
+        };
+        vector<DemandRow> plan(n);
+        vector<Run> limits(n);
+        int64_t prefix = 0;
+        int64_t suffix = pbconstraint.getMaxSum();
+        long double dense_cells = 0;
+        for (int i = 0; i < n; ++i) {
+            prefix += lits[i].weight;
+            suffix -= lits[i].weight;
+            limits[i] = {max<int64_t>(1, k - suffix + 1), min(k, prefix)};
+            if (i && limits[i].lo <= limits[i].hi)
+                dense_cells += limits[i].hi - limits[i].lo + 1;
+        }
+        // Only a bounded number of interval records may be planned.
+        // On dense cases the rows are single ranges.
+        constexpr size_t max_plan_runs = 262144;
+        size_t plan_runs = 0;
+        long double sparse_cells = 0;
+        bool usable = true;
+        for (int i = n - 1; i > 0; --i) {
+            const auto& next = plan[i].runs;
+            auto& row = plan[i - 1];
+            const auto w = lits[i].weight;
+            const auto limit = limits[i - 1];
+            size_t a = 0, b = 0;
+            bool overflow = true;
+            const auto of = k - w + 1;
+            // Merge next, next-w, and the overflow threshold in
+            // sorted order. Clip before storing the union.
+            while (a < next.size() || b < next.size() || overflow) {
+                const auto x = a < next.size() ? next[a].lo : INT64_MAX;
+                const auto y = b < next.size() ? next[b].lo - w : INT64_MAX;
+                Run r;
+                if (overflow && of <= x && of <= y) {
+                    r = {of, of};
+                    overflow = false;
+                } else if (x <= y && a < next.size()) {
+                    r = next[a++];
+                } else {
+                    r = {next[b].lo - w, next[b].hi - w};
+                    ++b;
+                }
+                row.add(max(r.lo, limit.lo), min(r.hi, limit.hi));
+                if (row.runs.size() > max_plan_runs - plan_runs) {
+                    usable = false;
+                    break;
+                }
+            }
+            if (!usable)
+                break;
+            plan_runs += row.runs.size();
+            if (i > 1)
+                sparse_cells += row.count;
+        }
+        // If there are no meaningful savings, preserve the original
+        // streaming path to avoid paying sparse indexing costs for dense rows.
+        if (usable && sparse_cells < dense_cells * 0.90L) {
+            struct SparseRow {
+                vector<int64_t> ranks;
+                vector<int32_t> vars;
+                int32_t at(int64_t rank) const {
+                    auto it = lower_bound(ranks.begin(), ranks.end(), rank);
+                    return it != ranks.end() && *it == rank ? vars[it - ranks.begin()] : 0;
+                }
+            };
+            SparseRow previous;
+            for (int i = 0; i < n; ++i) {
+                const auto w = lits[i].weight;
+                const auto x = lits[i].lit;
+                SparseRow current;
+                current.ranks.reserve(plan[i].count);
+                current.vars.reserve(plan[i].count);
+                for (auto run : plan[i].runs) {
+                    for (int64_t j = run.lo;; ++j) {
+                        current.ranks.push_back(j);
+                        current.vars.push_back(i == 0 ? x : auxvars.getVariable());
+                        if (j == run.hi)
+                            break;
+                    }
+                }
+                if (i > 0) {
+                    size_t a = 0, b = 0;
+                    for (size_t t = 0; t < previous.ranks.size(); ++t) {
+                        const auto j = previous.ranks[t];
+                        const auto old = previous.vars[t];
+                        while (a < current.ranks.size() && current.ranks[a] < j)
+                            ++a;
+                        if (a < current.ranks.size() && current.ranks[a] == j)
+                            formula.addClause(-old, current.vars[a]);
+                        if (j <= k - w) {
+                            while (b < current.ranks.size() && current.ranks[b] < j + w)
+                                ++b;
+                            if (b < current.ranks.size() && current.ranks[b] == j + w)
+                                formula.addClause(-old, -x, current.vars[b]);
+                        }
+                    }
+                    for (size_t j = 0; j < current.ranks.size() && current.ranks[j] <= w; ++j)
+                        formula.addClause(-x, current.vars[j]);
+                    if (const auto threshold = previous.at(k - w + 1)) {
+                        formula.addConditionals(pbconstraint.getConditionals());
+                        formula.addClause(-threshold, -x);
+                        for (size_t j = 0; j < pbconstraint.getConditionals().size(); ++j)
+                            formula.getConditionals().pop_back();
+                    }
+                }
+                previous = std::move(current);
+            }
+            return;
+        }
+    }
+
     if (!encodeComplete) {
         struct Row {
             int64_t lo = 1;

@@ -15,7 +15,7 @@ def test_failed_deferred_pb_commit_preserves_pending_constraint(monkeypatch):
     def fail(*_args, **_kwargs):
         raise RuntimeError("synthetic encoder failure")
 
-    monkeypatch.setattr(PBCompiler, "compile_batch_with_options", staticmethod(fail))
+    monkeypatch.setattr(PBCompiler, "_compile_prepared", staticmethod(fail))
     with pytest.raises(RuntimeError, match="synthetic encoder failure"):
         model._commit_pb()
 
@@ -30,7 +30,7 @@ def test_late_deferred_pb_failure_does_not_leave_partial_hard_formula(monkeypatc
     model &= c + d <= 1
     before_pending = list(model._pending_pb_constraints)
 
-    original = PBCompiler.compile_batch_with_options
+    original = PBCompiler._compile_prepared
     calls = 0
 
     def fail_on_second(*args, **kwargs):
@@ -40,7 +40,7 @@ def test_late_deferred_pb_failure_does_not_leave_partial_hard_formula(monkeypatc
             raise RuntimeError("synthetic late encoder failure")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(PBCompiler, "compile_batch_with_options", staticmethod(fail_on_second))
+    monkeypatch.setattr(PBCompiler, "_compile_prepared", staticmethod(fail_on_second))
     with pytest.raises(RuntimeError, match="synthetic late encoder failure"):
         model._commit_pb()
 
@@ -60,7 +60,7 @@ def test_retry_after_deferred_pb_failure_preserves_constraints(monkeypatch, batc
     model &= 2 * b + 3 * c + 4 * d <= 5
 
     if failure == "compile":
-        owner, method = PBCompiler, "compile_batch_with_options"
+        owner, method = PBCompiler, "_compile_prepared"
     else:
         owner, method = Model, "_cnfplus_to_clausegroup"
     original = getattr(owner, method)
@@ -106,7 +106,7 @@ def test_conjunction_captures_clause_before_inplace_mutation(materialize):
     clause = a | b
     derived = clause & xs.all_different()
     if materialize:
-        tuple(derived)
+        tuple(derived.iter_enforcement_dimacs())
     clause.append(c, inplace=True)
     m &= derived
     assert m.solve(assumptions=[~a, ~b, c]).status == "unsat"

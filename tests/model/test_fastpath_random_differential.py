@@ -45,8 +45,8 @@ def _solve_with_path_control(
     orig = getattr(_EncoderDispatch, fastpath_name)
     matched = {"n": 0}
 
-    def wrapped(model, lhs, op, rhs):
-        out = orig(model, lhs, op, rhs)
+    def wrapped(*args, **kwargs):
+        out = orig(*args, **kwargs)
         if out is not None:
             matched["n"] += 1
         return out
