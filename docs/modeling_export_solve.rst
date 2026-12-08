@@ -75,7 +75,7 @@ Solve strategies:
 * ``model.solve(lex_strategy="incremental")``: sequential lex optimization (default)
 * ``model.solve(lex_strategy="stratified")``: one solve call with scaled weights
 
-Tiered solving requires a solver class.
+Sequential tiered solving requires a solver class or factory.
 
 If stratified scaling would overflow integer bounds, solving raises a
 ``ValueError``/``OverflowError``; use ``lex_strategy="incremental"`` in that case.
@@ -136,12 +136,11 @@ Convenience Solving
 Behavior:
 
 * hard-only models: incremental SAT backend (PySAT, default ``g4``)
-* soft models with default ``backend="auto"`` and no explicit solver:
-  one-shot Hermax RC2 path (via ``hermax.non_incremental.RC2``)
-* explicit ``backend="maxsat"`` with incremental mode:
-  requires a Hermax ``IPAMIRSolver`` class/factory or instance
-* explicit ``solver=...`` with ``backend="auto"`` and no bound backend:
-  one-shot solve through that solver
+* soft models: incremental CoreTrail by default; select RC2 with
+  ``maxsat_backend="rc2"`` or another IPAMIR backend with ``solver=...``
+* hard-only models with an explicit ``solver=...``, ``backend="auto"`` and no
+  existing binding: one-shot solve through that solver
+* ``backend="maxsat"`` explicitly selects MaxSAT, including for hard-only models
 
 Returns :class:`hermax.model.SolveResult` with:
 
@@ -178,6 +177,20 @@ Backend transition rules:
   by default, next ``solve()`` upgrades to MaxSAT (``sat_upgrade="upgrade"``)
 * use ``sat_upgrade="error"`` to make SAT->MaxSAT upgrade fail explicitly
 * MaxSAT-bound model cannot switch to SAT backend
+
+Performance testing
+-------------------
+
+Some constraints are compiled as the model is built, others are deferred.
+To measure compilation, start timing before creating the model and stop
+after ``model.compile()``. To exclude formula loading and solver
+initialization from the solving time, call ``model.prepare(solver=...)``
+before timing ``model.solve()``.
+
+Both calls are optional; ``model.solve(solver=...)`` still works directly.
+Use a fresh model for each independent run. Replay-based solvers may
+still initialize their underlying engine during solving, and
+``prepare()`` currently supports incremental, non-tiered solving only.
 
 Assumptions
 -----------
@@ -221,8 +234,8 @@ Set decimal precision before adding numeric costs:
    model.set_objective_precision(decimals=2)
    model.obj = 1.25 * x
 
-Weights are rounded to the configured precision. Without this setting, weights
-must be integers. Clear the objective before changing precision.
+Weights are rounded to the configured precision. Without this setting,
+fractional weights require a backend supporting native floating-point weights. Clear the objective before changing precision.
 PB/Card constraints still require integer coefficients and constants.
 
 Hermax solver integration
@@ -233,8 +246,7 @@ solver interface defined in :mod:`hermax.core.ipamir_solver_interface`.
 
 Supported forms:
 
-* pass a solver **class** / factory (the model exports WCNF and the solver is
-  constructed with ``formula=...``)
+* pass a solver **class** / factory (Hermax constructs and loads the solver)
 * pass a fresh solver **instance** (the model is replayed into that instance
   through the IPAMIR API).
 
@@ -242,7 +254,7 @@ Examples:
 
 .. code-block:: python
 
-   from hermax.incremental.UWrMaxSAT import UWrMaxSAT
+   from hermax.incremental import UWrMaxSAT
 
    r = m.solve(solver=UWrMaxSAT)
    print(r.status, r.cost)
@@ -259,7 +271,7 @@ implements the same IPAMIR solver interface:
 .. code-block:: python
 
    from hermax.portfolio import PortfolioSolver
-   from hermax.incremental.UWrMaxSAT import UWrMaxSAT
+   from hermax.incremental import UWrMaxSAT
 
    r = m.solve(
        solver=PortfolioSolver,
@@ -273,8 +285,7 @@ implements the same IPAMIR solver interface:
 Time limits
 -----------
 
-Pass a positive number of seconds with ``time_limit`` when using a timed
-one-shot solve:
+Pass a positive number of seconds with ``time_limit`` on a supported backend:
 
 .. code-block:: python
 
@@ -290,8 +301,6 @@ When a search stops after finding an incumbent, ``result.status`` is
 Notes:
 
 * ``solver_kwargs`` is only valid when ``solver`` is a class/factory.
-* ``backend="maxsat"`` in incremental mode requires a Hermax IPAMIR solver.
-* default ``backend="auto"`` uses CoreTrail for soft models.
 
 Example
 -------
@@ -318,6 +327,6 @@ For explicit solver control, export and solve manually:
 
    wcnf = m.to_wcnf()
    from pysat.examples.rc2 import RC2
-   with RC2(wcnf) as rc2:
+   with RC2(wcnf.to_pysat()) as rc2:
        raw = rc2.compute()
        assignment = m.decode_model(raw)

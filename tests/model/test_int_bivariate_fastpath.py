@@ -116,9 +116,13 @@ def test_bivariate_int_fastpath_bypasses_pb_and_card_encoders(monkeypatch):
     def fail_pb(*args, **kwargs):
         raise AssertionError("PBEnc should not be called for bivariate Int fast path")
 
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
@@ -162,6 +166,8 @@ def test_bivariate_fastpath_handles_infeasible_eq_branch_without_pb(monkeypatch)
     def fail_pb(*args, **kwargs):
         raise AssertionError("PBEnc should not be called")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))

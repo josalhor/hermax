@@ -392,9 +392,9 @@ EncodeResult RggtEncoder::encode(const GroupedLeqConstraint& constraint,
     constraint.validate();
     if (constraint.bound == std::numeric_limits<Weight>::max())
         return MddEncoder().encode(constraint, options);
-    const int top_id = constraint.effective_top_id(options.top_id);
+    const int top_id = options.effective_top_id(constraint);
 
-    EncodeResult result(options.clause_memory);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     VariableManager vm(top_id);
     result.cnf.num_vars = top_id;
     add_amo_groups(constraint, result.cnf, vm);
@@ -418,7 +418,7 @@ EncodeResult RggtEncoder::encode(const GroupedLeqConstraint& constraint,
     if (built.root->leaf) {
         for (const auto& term : built.root->terms) {
             if (term.weight > prepared.constraint.bound) {
-                result.cnf.add_clause({-term.lit});
+                result.cnf.add_enforcement({-term.lit});
             }
         }
         result.cnf.num_vars = std::max(result.cnf.num_vars, vm.max_var());
@@ -437,7 +437,7 @@ EncodeResult RggtEncoder::encode(const GroupedLeqConstraint& constraint,
             if (built.root->intervals[idx].lo == cap) {
                 const int overflow = root_it->second.interval_vars[idx];
                 if (overflow != 0) {
-                    result.cnf.add_clause({-overflow});
+                    result.cnf.add_enforcement({-overflow});
                 }
             }
         }

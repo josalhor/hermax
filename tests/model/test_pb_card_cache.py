@@ -7,7 +7,8 @@ import hermax.model as model_mod
 from hermax.internal.card import CardEnc
 from hermax.internal.pb import PBEnc
 import hermax.encoder.pbamo as pbamo_mod
-from hermax.encoder.pbamo import PBAMOEnc
+from hermax.encoder._packed import PBEnc as PackedPBEnc, CardEnc as PackedCardEnc
+from hermax.encoder._packed import _ModelPBAMOEnc as PBAMOEnc
 
 
 def _count_calls(monkeypatch):
@@ -23,8 +24,8 @@ def _count_calls(monkeypatch):
         "pb_equals": 0,
     }
 
-    orig_auto_leq = PBAMOEnc.auto_leq
-    orig_auto_eq = getattr(PBAMOEnc, "auto_eq", None)
+    orig_auto_leq = PBAMOEnc._auto_leq_prepared
+    orig_auto_eq = getattr(PBAMOEnc, "_auto_eq_prepared", None)
     orig_atmost = CardEnc.atmost
     orig_atleast = CardEnc.atleast
     orig_ceq = CardEnc.equals
@@ -71,12 +72,26 @@ def _count_calls(monkeypatch):
         calls["pb_equals"] += 1
         return orig_peq(*args, **kwargs)
 
-    monkeypatch.setattr(PBAMOEnc, "auto_leq", staticmethod(auto_leq))
-    monkeypatch.setattr(PBAMOEnc, "auto_eq", staticmethod(auto_eq), raising=False)
+    monkeypatch.setattr(PBAMOEnc, "_auto_leq_prepared", staticmethod(auto_leq))
+    monkeypatch.setattr(PBAMOEnc, "_auto_eq_prepared", staticmethod(auto_eq), raising=False)
     monkeypatch.setattr(pbamo_mod, "_append_amo", amo)
+    original_card_prepared = PackedCardEnc.encode_prepared
+
+    def card_prepared(lits, bound, comparator, top_id, encoding):
+        calls[{"<": "card_atmost", ">": "card_atleast", "=": "card_equals"}[comparator]] += 1
+        return original_card_prepared(lits, bound, comparator, top_id, encoding)
+
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(card_prepared))
     monkeypatch.setattr(CardEnc, "atmost", atmost)
     monkeypatch.setattr(CardEnc, "atleast", atleast)
     monkeypatch.setattr(CardEnc, "equals", ceq)
+    original_prepared = PackedPBEnc.encode_prepared
+
+    def prepared(lits, weights, bound, comparator, top_id, encoding, **kwargs):
+        calls[{"<": "pb_leq", ">": "pb_geq", "=": "pb_equals"}[comparator]] += 1
+        return original_prepared(lits, weights, bound, comparator, top_id, encoding, **kwargs)
+
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(prepared))
     monkeypatch.setattr(PBEnc, "leq", leq)
     monkeypatch.setattr(PBEnc, "geq", geq)
     monkeypatch.setattr(PBEnc, "equals", peq)

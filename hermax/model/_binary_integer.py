@@ -173,10 +173,11 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
         return ClauseGroup._from_dimacs_trusted(model, [] if reduced.truth else [[]])
     if model._inc_state.bound:
         model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
-    method = {"<=": PBEnc.leq, ">=": PBEnc.geq, "==": PBEnc.equals}[comparator]
-    cnf = method(lits=[model._lit_to_dimacs(lit) for lit in normalized.literals],
-                 weights=list(reduced.weights), bound=reduced.bound,
-                 top_id=model._top_id(), encoding=EncType.bounded)
+    cnf = PBEnc.encode_prepared(
+        [model._lit_to_dimacs(lit) for lit in normalized.literals],
+        reduced.weights, reduced.bound, {"<=": "<", ">=": ">", "==": "="}[comparator],
+        model._top_id(), EncType.bounded,
+    )
     model._debug(model.DEBUG_COMPILE, f"encode path=binary_int_bounded op={op} clauses={len(cnf.clauses)}")
     return model._cnfplus_to_clausegroup(cnf)
 
@@ -202,9 +203,10 @@ def reify_order(left, right, offset, out):
                 groups.append(ClauseGroup._from_dimacs_trusted(model, [(-model._lit_to_dimacs(flag),)]))
             continue
         lits, weights, _, bound = comparison.for_batch()
-        cnf = PBEnc.leq(lits=[model._lit_to_dimacs(lit) for lit in lits],
-                        weights=weights, bound=bound, top_id=model._top_id(),
-                        encoding=EncType.bounded, conditionals=[model._lit_to_dimacs(flag)])
+        cnf = PBEnc.encode_prepared(
+            [model._lit_to_dimacs(lit) for lit in lits], weights, bound, "<",
+            model._top_id(), EncType.bounded, conditions=(model._lit_to_dimacs(flag),),
+        )
         groups.append(model._cnfplus_to_clausegroup(cnf))
     return ClauseGroup._from_dimacs_trusted(model, [row for group in groups for row in group._enforcement_rows()])
 

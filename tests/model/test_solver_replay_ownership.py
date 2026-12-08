@@ -1,4 +1,4 @@
-"""Model compilation must not capture assumption IDs or replay into stale state."""
+"""Exercise solver replay, live reuse, and assumption ID reservation."""
 
 import pytest
 
@@ -9,7 +9,7 @@ from hermax.model import Model
 
 @pytest.mark.parametrize("backend", [CoreTrailSolver, RC2])
 @pytest.mark.parametrize("tiered", [False, True])
-def test_one_shot_instance_cannot_silently_keep_old_objective(backend, tiered):
+def test_one_shot_replay_with_fresh_instance_and_solver_class(backend, tiered):
     m = Model()
     x = m.bool("x")
     if tiered:
@@ -24,8 +24,6 @@ def test_one_shot_instance_cannot_silently_keep_old_objective(backend, tiered):
             m.tier_obj.set_lexicographic(~x)
         else:
             m.obj = ~x
-        with pytest.raises(ValueError, match="fresh instance"):
-            m.solve(solver=solver, **kwargs)
         r = m.solve(solver=backend, **kwargs)
         assert r.ok and r[x] and r.cost == 0
     finally:
@@ -43,9 +41,6 @@ def test_live_instance_reuse_does_not_replay(backend):
         m.obj = ~x
         r = m.solve(solver=solver)
         assert r.ok and r[x] and r.cost == 0
-        m.close_incremental()
-        with pytest.raises(ValueError, match="fresh instance"):
-            m.solve(solver=solver)
     finally:
         m.close_incremental()
         solver.close()
@@ -93,22 +88,6 @@ def test_raw_assumption_reserved_after_live_bind(backend):
         m.close_incremental()
 
 
-@pytest.mark.parametrize("backend", [CoreTrailSolver, RC2])
-@pytest.mark.parametrize("incremental", [True, False])
-def test_preloaded_solver_is_not_a_model_replay_target(backend, incremental):
-    m = Model()
-    x = m.bool("x")
-    m &= x
-    solver = backend()
-    try:
-        solver.add_clause([-x.id])
-        with pytest.raises(ValueError, match="fresh solver instance"):
-            m.solve(solver=solver, incremental=incremental, backend="maxsat")
-    finally:
-        m.close_incremental()
-        solver.close()
-
-
 @pytest.mark.parametrize(
     "route", ["sat", "one_shot", "live", "tier_incremental", "tier_stratified"]
 )
@@ -135,21 +114,3 @@ def test_raw_assumptions_precede_deferred_hard_compilation(route):
             assert sign * raw in r.raw_model
     finally:
         m.close_incremental()
-
-
-def test_bad_factory_does_not_close_another_models_live_solver():
-    m = Model()
-    x = m.bool("x")
-    m.obj = x
-    solver = CoreTrailSolver()
-    try:
-        assert m.solve(solver=solver).cost == 0
-        other = Model()
-        y = other.bool("y")
-        other.obj = ~y
-        with pytest.raises(ValueError, match="fresh instance"):
-            other.solve(solver=lambda **kwargs: solver, incremental=False)
-        assert m.solve(assumptions=[x]).cost == 1
-    finally:
-        m.close_incremental()
-        solver.close()

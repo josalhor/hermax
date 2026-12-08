@@ -7,27 +7,27 @@ module owns the semantic rewrite that makes a signed Boolean sum canonical:
 
 from dataclasses import dataclass
 from math import gcd
-from typing import Callable, Hashable, Iterable, TypeVar
+from typing import Callable, Generic, Hashable, Iterable, TypeVar
 
 
 _Literal = TypeVar("_Literal")
 
 
 @dataclass(frozen=True)
-class NormalizedPBTerms:
+class NormalizedPBTerms(Generic[_Literal]):
     """A positive-coefficient Boolean sum plus its constant offset."""
 
-    terms: tuple[tuple[int, object], ...]
+    terms: tuple[tuple[int, _Literal], ...]
     constant: int
 
 
 def normalize_signed_terms(
-    terms: Iterable[tuple[int, _Literal]],
+    terms: Iterable[tuple[int | float, _Literal]],
     constant: int,
     *,
     flip: Callable[[_Literal], _Literal],
     key: Callable[[_Literal], Hashable] | None = None,
-) -> NormalizedPBTerms:
+) -> NormalizedPBTerms[_Literal]:
     """Return an equivalent sum with strictly positive coefficients.
 
     The input represents ``constant + sum(weight * literal)``.  Negative
@@ -127,13 +127,13 @@ class ReducedCountBound:
     bound: int
     positive: ReducedPBBound
 
-    def oriented(self, comparator):
+    def oriented(self, comparator: str) -> tuple[tuple[int, ...], int]:
         if comparator == ">=":
             return tuple(-c for c in self.coefficients), self.positive.total - self.positive.bound
         return self.coefficients, self.positive.bound
 
 
-def reduce_count_bound(widths, coefficients, comparator, bound):
+def reduce_count_bound(widths, coefficients, comparator, bound) -> ReducedCountBound:
     """Reuse the PB lattice reduction, with a multiplicity per rank."""
     coefficients = tuple(coefficients)
     widths = tuple(widths)

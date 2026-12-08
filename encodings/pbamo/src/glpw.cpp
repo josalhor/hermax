@@ -200,8 +200,8 @@ class SharedWatchdogs {
 EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
                                  const EncodeOptions& options) const {
     constraint.validate();
-    const int top_id = constraint.effective_top_id(options.top_id);
-    EncodeResult result(options.clause_memory);
+    const int top_id = options.effective_top_id(constraint);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     result.cnf.num_vars = top_id;
     VariableManager variables(top_id);
     add_amo_groups(constraint, result.cnf, variables);
@@ -216,7 +216,7 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
         for (int lit : constraint.groups[i]) {
             const Weight weight = weights.at(lit);
             if (weight > constraint.bound) {
-                result.cnf.add_clause({-lit});
+                result.cnf.add_enforcement({-lit});
             } else {
                 groups[i].push_back({lit, weight});
                 maxima[i] = std::max(maxima[i], weight);
@@ -307,9 +307,9 @@ EncodeResult GlpwEncoder::encode(const GroupedLeqConstraint& constraint,
                 if (quotient < sum.size()) {
                     const auto overflow = sum[static_cast<std::size_t>(quotient)];
                     if (overflow == 0)
-                        result.cnf.add_clause({-term.lit});
+                        result.cnf.add_enforcement({-term.lit});
                     else
-                        result.cnf.add_clause({-term.lit, -shared.materialize(overflow)});
+                        result.cnf.add_enforcement({-term.lit, -shared.materialize(overflow)});
                 }
             }
         }

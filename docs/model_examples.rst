@@ -411,6 +411,8 @@ The chosen shift is guaranteed to belong to the allowed subset.
    :language: console
 
 
+.. _global-table-example:
+
 Example 07: Allowed Configurations
 -----------------------------------------------------------
 
@@ -461,6 +463,8 @@ The selected configuration is one of the allowed table rows.
 .. literalinclude:: _generated/example_outputs/07_table_allowed_configs.txt
    :language: console
 
+
+.. _global-element-example:
 
 Example 08: Element Constraint (``@``)
 ---------------------------------------------------------
@@ -618,6 +622,8 @@ Solution
 
    *Visualization omitted from PDF build (sudoku solution). See the HTML docs for the diagram.*
 
+
+.. _global-no-overlap-example:
 
 Example 10: No Overlap Scheduling
 --------------------------------------------
@@ -800,12 +806,6 @@ Next
 ----
 
 Advanced modelling examples continue in :doc:`model_examples_tricks`.
-
-.. raw:: html
-
-   <p class="next-button"><a href="model_examples_tricks.html">Next: Advanced modelling examples</a></p>
-
-
 
 References
 ----------

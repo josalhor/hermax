@@ -62,8 +62,8 @@ Useful Next Steps
 -----------------
 
 * :doc:`portfolio` for multi-solver execution and preset portfolios.
-* :doc:`incremental` for incremental MaxSAT workflows and assumptions.
-* :doc:`bindings` for backend-specific notes and solver availability.
+* :doc:`solvers` for available MaxSAT backends.
+* :doc:`interface` for incremental MaxSAT workflows and assumptions.
 * :doc:`api` if you want the full API reference.
 * :doc:`changelog` for versioned user-facing changes.
 

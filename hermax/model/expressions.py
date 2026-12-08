@@ -7,12 +7,9 @@ from typing import Iterable, Optional, Sequence
 from hermax.utils import batcher_odd_even_unary_add_network
 from hermax.internal._clause_storage import ClauseStorage as _ClauseStorage
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
-    from .expressions import *
-    from .variables import *
-    from .encoders import *
-    from .core import *
+    from .core import Model
 
 FLOAT_ZERO_TOL = 1e-12
 
@@ -70,8 +67,8 @@ def _ensure_model(model: "Model", *objs) -> None:
             raise ValueError("Variables belong to different models.")
 
 
-def _ensure_same_model(*objs) -> "Model":
-    model = None
+def _ensure_same_model(*objs) -> Model | None:
+    model: Model | None = None
     for obj in objs:
         if obj is None:
             continue
@@ -184,6 +181,9 @@ class ClauseGroup:
 
     __slots__ = ("_model", "_clauses", "_amo_groups", "_eo_groups")
 
+    _amo_groups: list[Sequence[int]]
+    _eo_groups: list[Sequence[int]]
+
     def __init__(
         self,
         model: "Model",
@@ -219,7 +219,7 @@ class ClauseGroup:
     def _from_dimacs_trusted(
         cls,
         model: "Model",
-        clauses: Sequence[Sequence[int]],
+        clauses: Iterable[Sequence[int]],
         *,
         amo_groups: Sequence[Sequence[int]] | None = None,
         eo_groups: Sequence[Sequence[int]] | None = None,
@@ -232,12 +232,12 @@ class ClauseGroup:
         group = cls.__new__(cls)
         group._model = model
         group._clauses = _ClauseStorage(clauses)
-        group._amo_groups = [] if amo_groups is None else amo_groups
-        group._eo_groups = [] if eo_groups is None else eo_groups
+        group._amo_groups = amo_groups if isinstance(amo_groups, list) else list(amo_groups or ())
+        group._eo_groups = eo_groups if isinstance(eo_groups, list) else list(eo_groups or ())
         return group
 
     @staticmethod
-    def _copy_groups(groups: Sequence[Sequence[int]]) -> list[list[int]]:
+    def _copy_groups(groups: Sequence[Sequence[int]]) -> list[Sequence[int]]:
         return [list(group) for group in groups]
 
     def _copy(self) -> "ClauseGroup":
@@ -284,7 +284,7 @@ class ClauseGroup:
     def materialize_semantic(self) -> tuple["Clause", ...]:
         return tuple(Clause.from_dimacs(self._model, clause) for clause in self._enforcement_rows())
 
-    def _combined_groups(self, other) -> tuple[list[list[int]], list[list[int]]]:
+    def _combined_groups(self, other) -> tuple[list[Sequence[int]], list[Sequence[int]]]:
         amo_groups = self._copy_groups(self._amo_groups)
         eo_groups = self._copy_groups(self._eo_groups)
         if isinstance(other, ClauseGroup):
@@ -304,7 +304,7 @@ class ClauseGroup:
         """Reject ClauseGroup-as-condition usage in this modeling API."""
         raise _detection_error()
 
-    def iff(self, indicator: "Literal") -> "ClauseGroup":
+    def iff(self, indicator: "Literal") -> _ReifiableClauseGroup:
         """Reify the conjunction of the clauses in this group.
 
         The reverse direction chooses a clause to falsify.  The group is
@@ -524,7 +524,8 @@ class _Reifiable:
         if not isinstance(condition, Literal):
             raise _detection_error()
         _ensure_same_model_pair_fast(self, condition)
-        positive = super().only_if(condition)
+        # The next class in the MRO supplies the positive clause encoding.
+        positive = super().only_if(condition)  # type: ignore[misc]
         return _semantic_group(
             self,
             lambda: positive,
@@ -542,7 +543,7 @@ class _Reifiable:
             lambda: self.only_if(~target) & ~target,
         )
 
-    def iff(self, indicator: "Literal") -> ClauseGroup:
+    def iff(self, indicator: "Literal") -> _ReifiableClauseGroup:
         """Return ``indicator <-> self`` without posting it to the model."""
         return self.only_if(indicator) & self.implies(indicator)
 
@@ -554,7 +555,7 @@ class _ReifiableClauseGroup(_Reifiable, DeferredClauseGroup):
 
     def __init__(self, model: "Model", positive_builder, negative_builder):
         super().__init__(model, positive_builder)
-        self._negative = DeferredClauseGroup(model, negative_builder)
+        self._negative: DeferredClauseGroup | None = DeferredClauseGroup(model, negative_builder)
 
     def _negated(self) -> ClauseGroup:
         if self._negative is None:
@@ -736,8 +737,8 @@ class Clause:
                 raise TypeError("Clause expects Literal operands.")
             _ensure_same_model_pair_fast(self, lit)
             dims.append(model._lit_to_dimacs(lit))
-        self._dimacs = tuple(int(x) for x in dims)
-        self._literals_cache = list(literals)
+        self._dimacs: tuple[int, ...] | list[int] = tuple(int(x) for x in dims)
+        self._literals_cache: list[Literal] | None = list(literals)
 
     @classmethod
     def from_dimacs(cls, model: "Model", ints: Sequence[int]) -> "Clause":
@@ -794,7 +795,7 @@ class Clause:
         lits = list(literals)
         if not lits:
             raise ValueError("Clause.from_iterable requires at least one literal")
-        model = _ensure_same_model(*lits)
+        model = cast("Model", _ensure_same_model(*lits))
         return cls(model, lits)
 
     def __or__(self, other):
@@ -1265,7 +1266,7 @@ class _LazyIntExpr(_PBComparable):
             raise ValueError("Scale factor must be nonzero.")
         return ScaleExpr(self, factor)
 
-    def __mod__(self, divisor: int):
+    def __mod__(self: _LazyIntExpr | IntVar, divisor: int) -> ModExpr:
         if isinstance(divisor, (Literal, Term, PBExpr, IntVar, _LazyIntExpr)):
             raise _nonlinear_error(self, divisor, op="%")
         if isinstance(divisor, bool):
@@ -1457,7 +1458,7 @@ class PBExpr(_PBComparable):
 
     def __init__(
         self,
-        model: "Model",
+        model: Model | None,
         terms: Sequence[Term] | None = None,
         constant: int = 0,
         int_terms: Sequence[tuple[int, IntVar | _LazyIntExpr]] | None = None,
@@ -1469,13 +1470,13 @@ class PBExpr(_PBComparable):
         self.constant = int(constant)
         self.int_terms = [(int(c), v) for c, v in (int_terms or []) if int(c) != 0]
         self._collapsed = True
-        self._term_index = None
+        self._term_index: dict[tuple[int, bool], int] | None = None
         self._literal_ceiling = max((t.literal.id for t in self.terms), default=0)
 
     @classmethod
     def _from_terms_trusted(
         cls,
-        model: "Model",
+        model: Model | None,
         terms: Sequence[Term],
         constant: int = 0,
         *,
@@ -1631,10 +1632,10 @@ class PBExpr(_PBComparable):
             if isinstance(t.coefficient, float):
                 all_int_coeffs = False
                 break
+        lit_ref: dict[tuple[int, bool], Literal] = {}
+        order: list[tuple[int, bool]] = []
         if all_int_coeffs:
             acc_i: dict[tuple[int, bool], int] = {}
-            lit_ref: dict[tuple[int, bool], Literal] = {}
-            order: list[tuple[int, bool]] = []
             for t in terms:
                 key = (t.literal.id, t.literal.polarity)
                 prev = acc_i.get(key)
@@ -1651,20 +1652,18 @@ class PBExpr(_PBComparable):
                     out_i.append(Term._unsafe_new(coeff, lit_ref[key]))
             return out_i
         acc: dict[tuple[int, bool], int | float] = {}
-        lit_ref: dict[tuple[int, bool], Literal] = {}
-        order: list[tuple[int, bool]] = []
         for t in terms:
             key = (t.literal.id, t.literal.polarity)
             if key not in acc:
                 acc[key] = 0
                 lit_ref[key] = t.literal
                 order.append(key)
-            prev = acc[key]
+            previous = acc[key]
             coeff = t.coefficient
-            if isinstance(prev, float) or isinstance(coeff, float):
-                acc[key] = float(prev) + float(coeff)
+            if isinstance(previous, float) or isinstance(coeff, float):
+                acc[key] = float(previous) + float(coeff)
             else:
-                acc[key] = int(prev) + int(coeff)
+                acc[key] = int(previous) + int(coeff)
         out: list[Term] = []
         for key in order:
             coeff = acc[key]
@@ -1698,7 +1697,7 @@ class PBExpr(_PBComparable):
         if isinstance(item, int) and not isinstance(item, bool):
             # PB constraints use integer constants. Do not accept floats here:
             # converting them with int() would silently change the constraint.
-            return cls._from_terms_trusted(None, [], item, collapsed=True)  # type: ignore[arg-type]
+            return cls._from_terms_trusted(None, [], item, collapsed=True)
         raise TypeError(f"Unsupported PB item: {type(item)!r}")
 
     @staticmethod
@@ -1964,7 +1963,7 @@ class PBConstraint:
             lambda: self.clauses() & ~target,
         )
 
-    def iff(self, indicator: Literal) -> ClauseGroup:
+    def iff(self, indicator: Literal) -> _ReifiableClauseGroup:
         """Return a lazy encoding of ``indicator <-> self``.
 
         For a gated PB constraint, the represented formula is the implication
@@ -1994,10 +1993,9 @@ class PBConstraint:
     def clauses(self) -> ClauseGroup:
         """Return an independently mutable clause group from the cached encoding."""
         if self._compiled is None:
-            group = self._model._compile_pb_compare(self._lhs, self._op, self._rhs)
-            for cond in self._conditions:
-                group = group.only_if(cond)
-            self._compiled = group
+            self._compiled = self._model._compile_pb_compare(
+                self._lhs, self._op, self._rhs, conditions=self._conditions,
+            )
         return self._compiled._copy()
 
     def __repr__(self) -> str:

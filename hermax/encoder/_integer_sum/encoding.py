@@ -6,7 +6,8 @@ from hermax.formula import CNFPlus
 
 from hermax.internal import _integer_sum_native as native
 from hermax.internal._clause_storage import ClauseStorage
-from hermax.encoder._packed import PBEnc, _EncodedCNF
+from hermax.encoder._packed import PBEnc
+from hermax.encoder._compiled import EncodedConstraint
 from hermax.encoder.pb_enc import EncType as PBEncType
 
 LEAF = "leaf"
@@ -44,15 +45,17 @@ def encode_order(
     modulus: int = 0,
     *,
     _packed: bool = False,
-) -> CNFPlus | _EncodedCNF:
+) -> CNFPlus | EncodedConstraint:
     if kind not in (LEAF, WHOLE):
         raise ValueError("expected an order-sum encoder")
     encode = native._encode_order_sum_packed if _packed else native.encode_order_sum
     clauses, nv = encode(
         chains, bound, top_id, int(kind == WHOLE), modulus
     )
-    cnf = _EncodedCNF() if _packed else CNFPlus()
-    cnf.clauses = ClauseStorage._wrap(clauses) if _packed else clauses
+    if _packed:
+        return EncodedConstraint(ClauseStorage._wrap(clauses), nv)
+    cnf = CNFPlus()
+    cnf.clauses = clauses
     cnf.nv = nv
     return cnf
 
@@ -98,7 +101,7 @@ def binary_pb(
     top_id: int,
     *,
     encoding: int = PBEncType.best,
-) -> CNFPlus:
+) -> EncodedConstraint:
     """Encode arithmetic over cached views; definitions are owned by callers."""
     if len(views) != len(coefficients):
         raise ValueError("one coefficient per binary view is required")
@@ -127,13 +130,12 @@ def binary_pb(
         or (comparator == "==" and not 0 <= bound <= total)
     )
     if satisfied or impossible:
-        cnf = _EncodedCNF()
-        cnf.nv = top_id
-        if impossible:
-            cnf.clauses.append([])
-        return cnf
-    fn = {"<=": PBEnc.leq, ">=": PBEnc.geq, "==": PBEnc.equals}[comparator]
-    return fn(lits, weights=weights, bound=bound, top_id=top_id, encoding=encoding)
+        return EncodedConstraint(ClauseStorage(((),) if impossible else ()), top_id)
+    top_id = max(top_id, max(map(abs, lits), default=0))
+    return PBEnc.encode_prepared(
+        lits, weights, bound, {"<=": "<", ">=": ">", "==": "="}[comparator],
+        top_id, encoding,
+    )
 
 
 def encode_binary(

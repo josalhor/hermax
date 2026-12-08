@@ -16,12 +16,9 @@ from hermax.utils import batcher_odd_even_unary_add_network
 from pysat.solvers import Solver as PySATSolver
 from hermax.non_incremental import RC2 as HermaxRC2
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 if TYPE_CHECKING:
-    from .expressions import *
-    from .variables import *
-    from .encoders import *
-    from .core import *
+    from .core import Model
 
 from .expressions import *
 from .expressions import (
@@ -306,6 +303,7 @@ class IntSetVar:
                     group = ClauseGroup(self._model, [Clause(self._model, [~r])])
                 else:
                     source = b if a is None else a
+                    assert source is not None
                     group = self._model._equiv_literals_group(r, source)
             elif op == "union":
                 group = ClauseGroup(
@@ -595,7 +593,7 @@ class _EnumRelation(ClauseGroup):
         super().__init__(model, clauses)
         self._opposite: Callable[[], ClauseGroup] | None = opposite
 
-    def iff(self, indicator: Literal) -> ClauseGroup:
+    def iff(self, indicator: Literal) -> _ReifiableClauseGroup:
         if self._opposite is None or not self._clauses:
             return super().iff(indicator)
         if not isinstance(indicator, Literal):
@@ -623,6 +621,13 @@ class _IndexedInt:
 
     __slots__ = ()
 
+    _comparison_label: ClassVar[str]
+    _index_var: IntVar
+    _model: Model
+
+    def _item_at(self, index: int) -> int | IntVar:
+        raise NotImplementedError
+
     def _evaluate_comparator(self, op: str, rhs) -> ClauseGroup:
         if not (isinstance(rhs, IntVar) or isinstance(rhs, int) and not isinstance(rhs, bool)):
             raise TypeError(f"{self._comparison_label} comparison does not support RHS {type(rhs)!r}")
@@ -630,7 +635,7 @@ class _IndexedInt:
         def build(operation: str) -> ClauseGroup:
             if isinstance(rhs, IntVar):
                 _ensure_same_model_pair_fast(self, rhs)
-            clauses: list[Clause] = []
+            clauses: list[Clause | Sequence[int]] = []
             idx = self._index_var
             compare = _INTEGER_COMPARISONS[operation]
             for k in range(idx.lb, idx.ub + 1):
@@ -796,10 +801,10 @@ class IntVar:
         self._threshold_lits = thresholds
         self._is_view = is_view
         self._binary_primary = False
-        self._encoding_source = None
+        self._encoding_source: IntVar | None = None
         self._binary_view: tuple[int, ...] | None = None
         self._eq_lits: dict[int, Literal] = {}
-        self._cmp_cache: dict[tuple[str, int], Literal] = {}
+        self._cmp_cache: dict[tuple[str, int] | tuple[str, int, int], Literal] = {}
         self._binary_comparisons = None
 
     def _threshold_ids(self) -> Sequence[int]:
@@ -1118,7 +1123,7 @@ class IntVar:
             return (bits.start + index if isinstance(bits, ThresholdLiterals)
                     else x._model._lit_to_dimacs(bits[index]))
 
-        clauses = []
+        clauses: list[tuple[int, ...]] = []
         # The threshold chains propagate each boundary unit through its region.
         if self.lb > other.lb + shift:
             clauses.append((threshold_id(other, self.lb - shift),))
@@ -1136,8 +1141,10 @@ class IntVar:
         if value < self.lb or value > self.ub:
             raise ValueError(f"value {value} is outside domain [{self.lb}, {self.ub}]")
         if self._binary_primary:
+            bits = self._binary_view
+            assert bits is not None
             return [self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
-                    for i, bit in enumerate(self._binary_view)]
+                    for i, bit in enumerate(bits)]
         span = self._span()
         if span == 1:
             return []
@@ -1207,7 +1214,7 @@ class IntVar:
             raise TypeError("Integer membership requires integer values.")
         return self._allowed_values(int(v) for v in values if self.lb <= v <= self.ub)
 
-    def _allowed_values(self, values: Iterable[int]) -> ClauseGroup:
+    def _allowed_values(self, values: Iterable[int]) -> _ReifiableClauseGroup:
         """Encode membership in validated domain values using forbidden runs."""
         runs = _integer_runs(sorted(set(values)))
         gaps = []
@@ -1341,7 +1348,7 @@ class IntVar:
             self._cmp_cache[key] = e
         return self._cmp_cache[key]
 
-    def __le__(self, value: int):
+    def __le__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1354,7 +1361,7 @@ class IntVar:
             return PBExpr.from_item(self)._finalize_compare("<=", value)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __lt__(self, value: int):
+    def __lt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1367,7 +1374,7 @@ class IntVar:
             return PBExpr.from_item(self)._finalize_compare("<", value)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __ge__(self, value: int):
+    def __ge__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1380,7 +1387,7 @@ class IntVar:
             return PBExpr.from_item(self)._finalize_compare(">=", value)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __gt__(self, value: int):
+    def __gt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1564,7 +1571,7 @@ def _validate_element_index(vector, index):
 class _BaseVector:
     """Base class for typed immutable vector containers."""
     __slots__ = ("_model", "name", "_items")
-    _item_type = object
+    _item_type: ClassVar[type[object]] = object
 
     def __init__(self, model: "Model", name: str, items: Sequence):
         self._model = model
@@ -1574,7 +1581,7 @@ class _BaseVector:
         for item in self._items:
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects items of type {expected.__name__}")
-            if item._model is not model:
+            if getattr(item, "_model") is not model:
                 raise ValueError("Vector items must belong to the same model.")
 
     def __len__(self):
@@ -1637,7 +1644,7 @@ class _BaseVector:
                 return item._exact_value_atoms(value)
             return [item._none_indicator() if value is None else item._choice_lits[value]]
 
-        columns = {}
+        columns: dict[object, list[IntVar | EnumVar]] = {}
         for item, domain, kept in zip(self, domains, supported):
             if kept is not domain:
                 if integers:
@@ -1668,7 +1675,8 @@ class _BaseVector:
                     patterns = [atoms(item, value) for item in owners]
                     clauses.append(tuple(model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern))
                 else:
-                    col = [model._lit_to_dimacs(item._none_indicator() if value is None else item == value)
+                    col = [model._lit_to_dimacs(cast(EnumVar, item)._none_indicator() if value is None
+                                                else cast(Literal, item == value))
                            for item in owners]
                     cnf = _encode_amo(col, model._top_id())
                     clauses.extend(model._cnfplus_to_clausegroup(cnf)._enforcement_rows())
@@ -1716,7 +1724,7 @@ class _BaseVector:
 class _BaseDict:
     """Base class for typed immutable keyed containers."""
     __slots__ = ("_model", "name", "_map")
-    _item_type = object
+    _item_type: ClassVar[type[object]] = object
 
     def __init__(self, model: "Model", name: str, mapping: dict):
         self._model = model
@@ -1726,7 +1734,7 @@ class _BaseDict:
         for item in self._map.values():
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects values of type {expected.__name__}")
-            if item._model is not model:
+            if getattr(item, "_model") is not model:
                 raise ValueError("Dictionary values must belong to the same model.")
 
     def __getitem__(self, key):
@@ -2201,7 +2209,7 @@ class _BaseMatrixView:
     """Typed matrix view supporting NumPy-like slicing and flattening."""
     __slots__ = ("_model", "name", "_grid", "_rows", "_cols")
     _vector_type = _BaseVector
-    _matrix_view_type = None
+    _matrix_view_type: ClassVar[type[_BaseMatrixView] | None] = None
 
     def __init__(self, model: "Model", name: str, grid: Sequence[Sequence]):
         self._model = model
@@ -2258,17 +2266,14 @@ class _BaseMatrixView:
 
 class IntMatrixView(_BaseMatrixView):
     _vector_type = IntVector
-    _matrix_view_type = None
 
 
 class BoolMatrixView(_BaseMatrixView):
     _vector_type = BoolVector
-    _matrix_view_type = None
 
 
 class EnumMatrixView(_BaseMatrixView):
     _vector_type = EnumVector
-    _matrix_view_type = None
 
 
 class IntMatrix(_BaseMatrixView):
@@ -2403,14 +2408,16 @@ class AssignmentView:
 
     def _decode_integer(self, integer: IntVar) -> int:
         if integer._binary_primary:
-            for bit in integer._binary_view:
+            binary_bits = integer._binary_view
+            assert binary_bits is not None
+            for bit in binary_bits:
                 self._check_snapshot(bit)
             for value, literal in integer._eq_lits.items():
                 if literal.id <= self._top_id and self._true_vars.get(literal.id, False):
                     return value
-            value = integer.lb + sum(1 << i for i, bit in enumerate(integer._binary_view)
-                                     if self._true_vars.get(bit, False))
-            return min(value, integer.ub)
+            decoded = integer.lb + sum((1 << i for i, bit in enumerate(binary_bits)
+                                        if self._true_vars.get(bit, False)), 0)
+            return min(decoded, integer.ub)
         bits = integer._threshold_lits
         if isinstance(bits, ThresholdLiterals):
             self._check_snapshot(bits.start)

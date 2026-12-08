@@ -46,12 +46,12 @@ def test_repeated_reification_reuses_predicate_and_definitions(monkeypatch):
     flags = [m.bool() for _ in range(3)]
     gate = m.bool()
     expr = sum(w*x for w,x in zip((8,2,2,5,1),xs))
-    original = _ModelPBAMOEnc.auto_leq
+    original = _ModelPBAMOEnc._auto_leq_prepared
     calls = []
     def record(*args, **kwargs):
         calls.append(kwargs)
         return original(*args, **kwargs)
-    monkeypatch.setattr(_ModelPBAMOEnc,"auto_leq", record)
+    monkeypatch.setattr(_ModelPBAMOEnc,"_auto_leq_prepared", record)
     before = m._top_id(),len(m._hard),len(m._pending_literal_defs)
     group = (expr <= 2).iff(flags[0])
     assert before == (m._top_id(),len(m._hard),len(m._pending_literal_defs))
@@ -78,11 +78,11 @@ def test_repeated_reification_reuses_predicate_and_definitions(monkeypatch):
 def test_overlapping_guard_keeps_existing_encoding(monkeypatch):
     m = Model()
     a,b,c,f = [m.bool() for _ in range(4)]
-    original = _ModelPBAMOEnc.auto_leq
+    original = _ModelPBAMOEnc._auto_leq_prepared
     def check(*args,**kwargs):
         assert not kwargs.get("_conditions")
         return original(*args,**kwargs)
-    monkeypatch.setattr(_ModelPBAMOEnc,"auto_leq",check)
+    monkeypatch.setattr(_ModelPBAMOEnc,"_auto_leq_prepared",check)
     m &= (3*a+4*b+8*c<=5).only_if(a).iff(f)
     assert not m._pending_literal_defs
 
@@ -91,7 +91,7 @@ def test_weighted_predicate_construction_failure_is_not_cached(monkeypatch):
     m = Model()
     a,b,c,d,f = [m.bool() for _ in range(5)]
     expr = 3*a+4*b+5*c+8*d <= 7
-    original = _ModelPBAMOEnc.auto_leq
+    original = _ModelPBAMOEnc._auto_leq_prepared
     calls = 0
     def fail(*args,**kwargs):
         nonlocal calls
@@ -99,14 +99,14 @@ def test_weighted_predicate_construction_failure_is_not_cached(monkeypatch):
         if calls==2:
             raise MemoryError("injected")
         return original(*args,**kwargs)
-    monkeypatch.setattr(_ModelPBAMOEnc,"auto_leq",fail)
+    monkeypatch.setattr(_ModelPBAMOEnc,"_auto_leq_prepared",fail)
     group = expr.iff(f)
     with pytest.raises(MemoryError):
         m.__iand__(group)
     assert not m._pending_literal_defs
     assert not m._hard
     assert not m._canonical_internal_lits
-    monkeypatch.setattr(_ModelPBAMOEnc,"auto_leq",original)
+    monkeypatch.setattr(_ModelPBAMOEnc,"_auto_leq_prepared",original)
     m &= group
     assert m.solve(assumptions=[~a,~b,~c,~d,~f]).status=="unsat"
 

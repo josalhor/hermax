@@ -109,9 +109,13 @@ def test_offset_fast_path_bypasses_card_and_pb_encoders(monkeypatch):
         calls.append("pb")
         raise AssertionError("PBEnc should not be called for IntVar+offset<=IntVar fast path")
 
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))

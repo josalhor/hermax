@@ -609,7 +609,22 @@ static PyObject* m_close(PyCoreTrail* self, PyObject* args) {
     Py_RETURN_NONE;
 }
 
+static PyObject* m_flush(PyCoreTrail* self, PyObject*) {
+    auto* solver = get_solver(self);
+    if (!solver) return nullptr;
+    try {
+        solver->flush();
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef CoreTrail_methods[] = {
+    {"flush", (PyCFunction)m_flush, METH_NOARGS, "Submit buffered hard clauses without search."},
 #ifdef HERMAX_NATIVE_CLAUSE_READ
     {"_add_hard_packed", (PyCFunction)m_add_hard_packed, METH_O, nullptr},
 #endif

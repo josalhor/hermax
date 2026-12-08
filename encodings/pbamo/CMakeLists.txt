@@ -17,7 +17,8 @@ set(PBAMO_CORE_SOURCES
     "${PBAMO_SRC_DIR}/gmto.cpp"
     "${PBAMO_SRC_DIR}/rggt.cpp"
     "${PBAMO_SRC_DIR}/rggt_equality.cpp"
-    "${PBAMO_SRC_DIR}/registry.cpp")
+    "${PBAMO_SRC_DIR}/registry.cpp"
+    "${PBAMO_SRC_DIR}/partition.cpp")
 
 if(HERMAX_CORE_ARCHIVE)
     add_library(pbamo_core STATIC IMPORTED GLOBAL)

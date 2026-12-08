@@ -16,14 +16,14 @@ if TYPE_CHECKING:
 class ThresholdLiterals(Sequence[Literal]):
     """Create and cache a literal pair only when its threshold is requested."""
 
-    __slots__ = ("model", "name", "start", "count", "_cache")
+    __slots__ = ("model", "name", "start", "_count", "_cache")
 
     def __init__(self, model: Model, name: str, start: int, count: int):
-        self.model, self.name, self.start, self.count = model, name, start, count
+        self.model, self.name, self.start, self._count = model, name, start, count
         self._cache: dict[int, Literal] = {}
 
     def __len__(self) -> int:
-        return self.count
+        return self._count
 
     @overload
     def __getitem__(self, index: int) -> Literal: ...
@@ -33,12 +33,12 @@ class ThresholdLiterals(Sequence[Literal]):
 
     def __getitem__(self, index: int | slice) -> Literal | list[Literal]:
         if isinstance(index, slice):
-            return [self[i] for i in range(*index.indices(self.count))]
+            return [self[i] for i in range(*index.indices(self._count))]
         if not isinstance(index, int):
             raise TypeError("threshold indices must be integers or slices")
         if index < 0:
-            index += self.count
-        if index < 0 or index >= self.count:
+            index += self._count
+        if index < 0 or index >= self._count:
             raise IndexError("threshold index out of range")
         lit = self._cache.get(index)
         if lit is None:

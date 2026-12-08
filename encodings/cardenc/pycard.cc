@@ -131,6 +131,11 @@ static PyObject* py_encode_atmost(PyObject*, PyObject*);
 static PyObject* py_encode_atleast(PyObject*, PyObject*);
 static PyObject* py_encode_atmost_packed(PyObject*, PyObject*);
 static PyObject* py_encode_atleast_packed(PyObject*, PyObject*);
+static PyObject* py_exact_pool(PyObject*, PyObject*);
+static PyObject* py_exact_root(PyObject*, PyObject*);
+static PyObject* py_exact_join(PyObject*, PyObject*);
+static PyObject* py_exact_prepare(PyObject*, PyObject*);
+static PyObject* py_exact_commit(PyObject*, PyObject*);
 static PyObject* py_itot_new(PyObject*, PyObject*);
 static PyObject* py_itot_new_packed(PyObject*, PyObject*);
 static PyObject* py_itot_epoch(PyObject*, PyObject*);
@@ -164,6 +169,11 @@ static PyMethodDef module_methods[] = {
     {"encode_atleast", py_encode_atleast, METH_VARARGS, atleast_docstring},
     {"itot_new", py_itot_new, METH_VARARGS, itot_new_docstring},
     {"_itot_new_packed", py_itot_new_packed, METH_VARARGS, NULL},
+    {"_exact_pool", py_exact_pool, METH_NOARGS, NULL},
+    {"_exact_root", py_exact_root, METH_VARARGS, NULL},
+    {"_exact_join", py_exact_join, METH_VARARGS, NULL},
+    {"_exact_prepare", py_exact_prepare, METH_VARARGS, NULL},
+    {"_exact_commit", py_exact_commit, METH_O, NULL},
     {"_itot_epoch", py_itot_epoch, METH_VARARGS, NULL},
     {"_itot_mrg_packed", py_itot_mrg_packed, METH_VARARGS, NULL},
     {"_itot_ext_packed", py_itot_ext_packed, METH_VARARGS, NULL},
@@ -694,7 +704,23 @@ static PyObject* py_encode_atleast_packed(PyObject*, PyObject* args) {
 
 } // extern "C"
 #include "itot.hh"
+#include "itot_exact.hh"
 extern "C" {
+static PyObject* py_exact_pool(PyObject* s, PyObject* a) {
+    return hermax::itot_exact::make_pool(s, a);
+}
+static PyObject* py_exact_root(PyObject* s, PyObject* a) {
+    return hermax::itot_exact::make_root(s, a);
+}
+static PyObject* py_exact_join(PyObject* s, PyObject* a) {
+    return hermax::itot_exact::join_roots(s, a);
+}
+static PyObject* py_exact_prepare(PyObject* s, PyObject* a) {
+    return hermax::itot_exact::prepare(s, a);
+}
+static PyObject* py_exact_commit(PyObject* s, PyObject* a) {
+    return hermax::itot_exact::commit(s, a);
+}
 static PyObject* py_itot_new(PyObject* s, PyObject* a) {
     return hermax::itot_native::make_list(s, a);
 }

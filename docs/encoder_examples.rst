@@ -86,7 +86,3 @@ Next
 ----
 
 For the structured PB(AMO) API, continue to :doc:`encoder_pbamo`.
-
-.. raw:: html
-
-   <p class="next-button"><a href="encoder_pbamo.html">Next: PB(AMO) API</a></p>

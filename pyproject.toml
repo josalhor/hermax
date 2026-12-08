@@ -90,6 +90,14 @@ HERMAX_SOLVER_INCLUDE = "none"
 HERMAX_CIBW_TEST_PROFILE = "pyodide"
 HERMAX_CIBW_ALLOW_TEST_FAILURE = "0"
 
+[tool.mypy]
+# Keep diagnostics on the requested modules while using types from their imports.
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["pysat", "pysat.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

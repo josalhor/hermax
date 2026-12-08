@@ -109,7 +109,7 @@ weights. It retains its native search state between solves.
    :caption: examples/coretrail_incremental.py
 
 The example reports costs 3 and 6 for its first two queries, then 2 after
-the weight update. See :doc:`incremental` for the API and solver citation.
+the weight update. See :doc:`solvers` for the solver API.
 
 RC2
 ---------------------------------------
@@ -120,7 +120,7 @@ non incremental wrapper keeps the same API and fits one time solves better
 than repeated incremental queries. It uses PySAT's ``WCNF`` representation [3]_
 with RC2 [2]_.
 
-Related API: :class:`hermax.non_incremental.RC2`, :doc:`rc2`.
+Related API: :class:`hermax.non_incremental.RC2`.
 
 .. literalinclude:: ../examples/non_incremental_rc2_reentrant.py
    :language: python
@@ -219,10 +219,6 @@ Next
 ----
 
 For advanced modelling examples, continue to :doc:`model_examples_tricks`.
-
-.. raw:: html
-
-   <p class="next-button"><a href="model_examples_tricks.html">Next: Advanced modelling examples</a></p>
 
 References
 ----------

@@ -7,6 +7,7 @@ import hermax.model as hm
 from hermax.internal.card import CardEnc
 from hermax.internal.pb import PBEnc
 import hermax.encoder.pbamo as pbamo_mod
+from hermax.encoder._packed import PBEnc as PackedPBEnc, CardEnc as PackedCardEnc, _ModelPBAMOEnc
 from hermax.model import Model
 from hermax.model.expressions import sum_expr
 
@@ -48,6 +49,14 @@ def _patch_card_methods(monkeypatch, calls):
         calls.append(("card.equals", list(lits), int(bound), int(top_id)))
         return real_equals(*args, **kwargs)
 
+    real_prepared = PackedCardEnc.encode_prepared
+
+    def prepared(lits, bound, comparator, top_id, encoding):
+        name = {"<": "card.atmost", ">": "card.atleast", "=": "card.equals"}[comparator]
+        calls.append((name, list(lits), int(bound), int(top_id)))
+        return real_prepared(lits, bound, comparator, top_id, encoding)
+
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(prepared))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(atmost))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(atleast))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(equals))
@@ -83,15 +92,23 @@ def _patch_pb_methods(monkeypatch, calls):
         calls.append(("pb.equals", list(lits), list(weights), int(bound), int(top_id)))
         return real_equals(*args, **kwargs)
 
+    real_prepared = PackedPBEnc.encode_prepared
+
+    def prepared(lits, weights, bound, comparator, top_id, encoding, **kwargs):
+        name = {"<": "pb.leq", ">": "pb.geq", "=": "pb.equals"}[comparator]
+        calls.append((name, list(lits), list(weights), int(bound), int(top_id)))
+        return real_prepared(lits, weights, bound, comparator, top_id, encoding, **kwargs)
+
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(prepared))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(leq))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(geq))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(equals))
 
 
 def _patch_structured_auto(monkeypatch, calls):
-    real_multi_leq = pbamo_mod.PBAMOEnc.multi_leq
-    real_auto_leq = pbamo_mod.PBAMOEnc.auto_leq
-    real_auto_eq = pbamo_mod.PBAMOEnc.auto_eq
+    real_multi_leq = _ModelPBAMOEnc.multi_leq
+    real_auto_leq = _ModelPBAMOEnc._auto_leq_prepared
+    real_auto_eq = _ModelPBAMOEnc._auto_eq_prepared
 
     def wrapped_multi_leq(*args, **kwargs):
         lits = list(kwargs.get("lits", args[0] if len(args) > 0 else []))
@@ -127,7 +144,7 @@ def _patch_structured_auto(monkeypatch, calls):
         return real_multi_leq(*args, **kwargs)
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
+        _ModelPBAMOEnc,
         "multi_leq",
         classmethod(lambda cls, *a, **kw: wrapped_multi_leq(*a, **kw)),
     )
@@ -139,15 +156,15 @@ def _patch_structured_auto(monkeypatch, calls):
                 list(kwargs["lits"]),
                 list(kwargs["weights"]),
                 int(kwargs["bound"]),
-                [list(group) for group in kwargs.get("amo_groups", [])],
-                [list(group) for group in kwargs.get("eo_groups", [])],
+                [list(group) for group in kwargs["structure"].amo_groups],
+                [list(group) for group in kwargs["structure"].eo_groups],
             )
         )
         return real_auto_leq(*args, **kwargs)
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_leq",
+        _ModelPBAMOEnc,
+        "_auto_leq_prepared",
         classmethod(lambda cls, *a, **kw: wrapped_auto_leq(*a, **kw)),
     )
 
@@ -158,15 +175,15 @@ def _patch_structured_auto(monkeypatch, calls):
                 list(kwargs["lits"]),
                 list(kwargs["weights"]),
                 int(kwargs["bound"]),
-                [list(group) for group in kwargs.get("amo_groups", [])],
-                [list(group) for group in kwargs.get("eo_groups", [])],
+                [list(group) for group in kwargs["structure"].amo_groups],
+                [list(group) for group in kwargs["structure"].eo_groups],
             )
         )
         return real_auto_eq(*args, **kwargs)
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_eq",
+        _ModelPBAMOEnc,
+        "_auto_eq_prepared",
         classmethod(lambda cls, *a, **kw: wrapped_auto_eq(*a, **kw)),
     )
 
@@ -496,20 +513,18 @@ def test_gcd_reduction_applies_before_cardinality_fastpath_on_expr_vs_expr(monke
 def test_encoder_generated_aux_ids_are_imported_into_model_registry(monkeypatch):
     calls = []
 
-    class _FakeCNF:
-        def __init__(self, clauses):
-            self.clauses = clauses
-            self.nv = max((abs(x) for cl in clauses for x in cl), default=0)
+    from hermax.encoder._compiled import EncodedConstraint
+    from hermax.internal._clause_storage import ClauseStorage
 
     def fake_auto_leq(*args, **kwargs):
         calls.append(("structured.auto_leq", list(kwargs["lits"]), list(kwargs["weights"]), int(kwargs["bound"])))
         # Force introduction of a fresh auxiliary var id (top_id + 1).
         top_id = int(kwargs["top_id"])
-        return _FakeCNF([[top_id + 1]])
+        return EncodedConstraint(ClauseStorage([(top_id + 1,)]), top_id + 1)
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_leq",
+        _ModelPBAMOEnc,
+        "_auto_leq_prepared",
         classmethod(lambda cls, *a, **kw: fake_auto_leq(*a, **kw)),
     )
 
@@ -517,6 +532,7 @@ def test_encoder_generated_aux_ids_are_imported_into_model_registry(monkeypatch)
     def fail_pb(*args, **kwargs):  # pragma: no cover - sanity guard
         raise AssertionError("PB encoder should not be called in unit-coeff test")
 
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))

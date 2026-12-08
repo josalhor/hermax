@@ -3,29 +3,7 @@
 Utilities
 =========
 
-List of Functions
------------------
-
-.. autosummary::
-   :nosignatures:
-
-   hermax.core.utils.normalize_wcnf_formula
-
-Module Description
-------------------
-
-Hermax supports PySAT WCNF formulas natively and can optionally accept
-OptiLog WCNF formulas when OptiLog is installed [1]_ [2]_.
-
-The function :func:`hermax.core.utils.normalize_wcnf_formula` provides the
-central conversion path used by solver constructors:
-
-* PySAT ``WCNF``/``WCNFPlus`` inputs are passed through unchanged
-* OptiLog ``WCNF`` inputs are converted into Hermax formula objects
-* ``None`` is preserved.
-
-This keeps solver wrappers simple and ensures consistent behavior across all
-Hermax backends.
+See :doc:`formula` for the public formula API.
 
 Optional OptiLog Compatibility
 ------------------------------
@@ -40,18 +18,11 @@ OptiLog support is optional because OptiLog has **its own licensing model**.
 PySAT remains a required dependency of Hermax.
 
 Based on OptiLog's documented ``WCNF`` API (`hard_clauses` and
-`soft_clauses`), Hermax converts:
+`soft_clauses`), Hermax converts OptiLog formulas [1]_ [2]_ as follows:
 
 * each item in ``hard_clauses`` into a hard clause
 * each pair ``(weight, clause)`` in ``soft_clauses`` into a soft clause
   with that weight.
-
-API Details
------------
-
-.. automodule:: hermax.core.utils
-   :members:
-   :undoc-members:
 
 References
 ----------

@@ -338,6 +338,8 @@ The watermark vector is the running prefix maximum of the input timeline.
    :language: console
 
 
+.. _global-all-different-example:
+
 Example 19: ``all_different``
 ------------------------------------------------
 

@@ -1,17 +1,6 @@
 Solver Interface
 ================
 
-List of Classes and Helpers
----------------------------
-
-.. autosummary::
-   :nosignatures:
-
-   hermax.core.ipamir_solver_interface.SolveStatus
-   hermax.core.ipamir_solver_interface.IPAMIRSolver
-   hermax.core.ipamir_solver_interface.is_feasible
-   hermax.core.ipamir_solver_interface.is_final
-
 Module Description
 ------------------
 

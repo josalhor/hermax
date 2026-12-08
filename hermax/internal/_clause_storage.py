@@ -56,8 +56,10 @@ class ClauseStorage:
         source = clauses._storage if isinstance(clauses, ClauseStorage) else clauses
         self._storage.extend(source)
 
-    def with_literal(self, literal):
-        return self._wrap(self._storage.with_literal(literal))
+    def with_literal(self, literal, *, rows=None):
+        if rows is None:
+            return self._wrap(self._storage.with_literal(literal))
+        return self._wrap(self._storage.with_literal(literal, rows))
 
     def iter_from(self, first):
         return self._storage.iter_from(first)

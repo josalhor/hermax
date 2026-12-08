@@ -1,5 +1,8 @@
 from __future__ import annotations
 from ._definitions import LiteralDefinitions
+from ._compiled_constraint import CompiledConstraint
+from hermax.encoder._compiled import EncodedConstraint
+from ._incremental_counting import IncrementalCount
 import math
 import sys
 import time
@@ -7,7 +10,7 @@ import warnings
 from numbers import Integral
 from contextlib import contextmanager
 from functools import reduce
-from typing import Callable, Iterable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Optional, Sequence, TypedDict, cast
 from hermax.formula import CNF, WCNF
 from hermax.utils import batcher_odd_even_unary_add_network
 from pysat.solvers import Solver as PySATSolver
@@ -19,12 +22,8 @@ from hermax.core.ipamir_solver_interface import IPAMIRSolver, is_feasible
 from hermax.internal.pysat_execution import solve_pysat_with_time_limit
 from hermax.internal.sat_replay import PySATReplaySolver
 
-from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
-    from .expressions import *
-    from .variables import *
-    from .encoders import *
-    from .core import *
+    from hermax.encoder import ExactTotalizerPool
 
 from .expressions import *
 from .expressions import _detection_error, _nonlinear_error, _ensure_model, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr, _ReifiableClauseGroup, _PredicateLiteral, FLOAT_ZERO_TOL
@@ -64,6 +63,14 @@ from hermax.internal.kmerge import DEFAULT_KMERGE_CONFIG, KMergeConfig
 
 
 _TABLE_IMPOSSIBLE = object()
+
+
+def _resolve_maxsat_backend(name: str):
+    if name.lower() == "rc2":
+        return HermaxRC2
+    if name.lower() == "coretrail":
+        return None  # Use the default solver.
+    raise ValueError("Unsupported maxsat backend.")
 
 
 def _realize_integer_source(source):
@@ -261,19 +268,23 @@ class _ObjectiveProxy:
         return self
 
 
+class _TierEntry(TypedDict):
+    lit_weights: dict[int, int | float]
+    offset: int | float
+
+
 class _TierObjectiveProxy:
     __slots__ = ("_model", "_tiers", "_generation")
 
     def __init__(self, model: "Model"):
         self._model = model
-        # tier -> {"lit_weights": dict[dimacs, int], "offset": int}
-        self._tiers: dict[int, dict[str, object]] = {}
+        self._tiers: dict[int, _TierEntry] = {}
         self._generation = 0
 
     def _normalize_expr(self, constraint, *, weight):
         return normalize_objective(self._model, constraint, weight=weight)
 
-    def _ensure_tier(self, tier: int) -> dict[str, object]:
+    def _ensure_tier(self, tier: int) -> _TierEntry:
         if isinstance(tier, bool) or not isinstance(tier, int):
             raise TypeError("tier index must be an integer.")
         if tier < 0:
@@ -483,27 +494,6 @@ class SoftRef:
         return f"SoftRef(group_id={self.group_id}, soft_ids={list(self.soft_ids)})"
 
 
-def _require_fresh_solver_for_model_replay(solver: IPAMIRSolver) -> None:
-    """An IPAMIR instance cannot be emptied by the Model API.
-
-    A live binding can be reused by its coordinator, but replaying into
-    that same instance again can retain old hard and soft constraints.
-    """
-    if getattr(solver, "_model_replay_claimed", False):
-        raise ValueError(
-            "Solver instance was already used for model replay; "
-            "use a fresh instance, a solver class or factory, or keep the live binding."
-        )
-    # Built-in adapters expose their allocated variable count. An empty
-    # hard clause can also make a journal nonempty without allocating IDs.
-    count = getattr(solver, "num_vars", getattr(solver, "_num_vars", 0))
-    journal = getattr(solver, "_journal", None)
-    if (isinstance(count, int) and count > 0) or (
-        journal is not None and (journal.hard_clauses or journal.soft_units or journal.soft_nonunit)
-    ):
-        raise ValueError("Model replay requires a fresh solver instance.")
-
-
 class _IncrementalCoordinator:
     """Internal stateful coordinator for Model-native incremental solving."""
 
@@ -529,7 +519,7 @@ class _IncrementalCoordinator:
         self.mode: str | None = None  # None | sat | maxsat
         self.sat_solver = None
         self.sat_solver_name: str | None = None
-        self.ip_solver = None
+        self.ip_solver: IPAMIRSolver | None = None
         self.ip_created = False
         self.solver_factory = None
         self.solver_kwargs: dict = {}
@@ -656,7 +646,7 @@ class _IncrementalCoordinator:
             self.hard_routed = len(m._hard)
             self.soft_routed = len(m._soft)
 
-    def bind_sat(self, sat_solver_name: str) -> None:
+    def bind_sat(self, sat_solver_name: str | None) -> None:
         """Bind an incremental SAT backend on current hard clauses."""
         if self.mode == "sat":
             return
@@ -695,15 +685,12 @@ class _IncrementalCoordinator:
                     self._safe_call(ip_solver.close)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
-        _require_fresh_solver_for_model_replay(ip_solver)
         if any(isinstance(w, float) for w, _ in m._soft) and not bool(getattr(ip_solver, "supports_float_weights", False)):
             if created:
                 m._safe_close_backend(ip_solver)
             raise ValueError("Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver.")
 
-        # Never replay onto another model's solver state.
         m._prepare_encoding()
-        ip_solver._model_replay_claimed = True
         # Make the backend visible to the allocator while reserving the
         # model's existing variable IDs.  Otherwise reservation would only
         # advance the coordinator counter and not the backend journal.
@@ -809,6 +796,73 @@ class _IncrementalCoordinator:
             self.ip_solver.set_soft(int(lit), total)
             self.soft_weight_by_lit[lit] = total
 
+    def prepare(
+        self, *, sat_solver_name: str | None, backend: str, solver,
+        solver_kwargs: dict | None, sat_upgrade: str,
+        explicit: bool = False, assumptions: Optional[Sequence[object]] = None,
+    ) -> None:
+        """Bind and synchronize the model without searching."""
+        m = self._model
+        has_soft = bool(m._soft)
+        b = (backend or "auto").lower()
+        if b not in {"auto", "sat", "maxsat"}:
+            raise ValueError("backend must be one of: auto, sat, maxsat")
+        su = (sat_upgrade or "upgrade").lower()
+        if su not in {"upgrade", "error"}:
+            raise ValueError("sat_upgrade must be one of: upgrade, error")
+
+        if explicit and (solver is not None or solver_kwargs is not None):
+            if b == "sat":
+                raise ValueError("MaxSAT solver options are incompatible with backend='sat'.")
+            b = "maxsat"
+
+        target = "maxsat" if has_soft or b == "maxsat" or self.mode == "maxsat" else "sat"
+        if b == "sat" and target == "maxsat":
+            if explicit:
+                raise ValueError("Cannot prepare SAT with soft constraints or a MaxSAT binding.")
+            if self.mode is None:
+                raise ValueError("Cannot bind SAT backend when model has soft clauses.")
+            if self.mode == "maxsat":
+                raise ValueError("Cannot change incremental backend from MaxSAT to SAT.")
+            # Preserve solve()'s legacy upgrade of a bound SAT model with soft clauses.
+
+        if self.mode == "sat" and target == "maxsat" and su == "error":
+            if explicit:
+                raise ValueError("SAT-to-MaxSAT upgrade is disabled.")
+            if has_soft:
+                raise ValueError("Model is locked to SAT incremental backend; soft constraints are not allowed after SAT bind.")
+            raise ValueError("Cannot change incremental backend from SAT to MaxSAT without soft constraints.")
+
+        if explicit:
+            self._check_binding_options(target, sat_solver_name, solver, solver_kwargs)
+            m.compile(assumptions=assumptions)
+
+        if target != self.mode:
+            if target == "sat":
+                self.bind_sat((sat_solver_name or "g4") if explicit else sat_solver_name)
+            else:
+                self.bind_maxsat(solver, solver_kwargs)
+        m._prepare_encoding()
+        self.route_deltas(len(m._hard), len(m._soft))
+
+        if explicit and self.mode == "maxsat":
+            assert self.ip_solver is not None
+            self._reserve_ip_vars(m._top_id())
+            self.ip_solver.flush()
+
+    def _check_binding_options(self, target, sat_solver_name, solver, solver_kwargs):
+        """Explicit preparation must not silently ignore solver options."""
+        if sat_solver_name is not None:
+            if target == "maxsat":
+                raise ValueError("sat_solver_name is incompatible with a MaxSAT binding.")
+            if self.mode == "sat" and sat_solver_name != self.sat_solver_name:
+                raise ValueError("Close the existing solver with close_incremental() first.")
+        if self.mode == "maxsat":
+            if solver is not None and solver is not self.solver_factory and solver is not self.ip_solver:
+                raise ValueError("Close the existing solver with close_incremental() first.")
+            if solver_kwargs is not None and solver_kwargs != self.solver_kwargs:
+                raise ValueError("Close the existing solver with close_incremental() first.")
+
     def solve(
         self,
         *,
@@ -826,41 +880,8 @@ class _IncrementalCoordinator:
 
         m = self._model
         assumptions_dimacs = m._coerce_assumptions(assumptions)
-        has_soft = len(m._soft) > 0
-        b = (backend or "auto").lower()
-        if b not in {"auto", "sat", "maxsat"}:
-            raise ValueError("backend must be one of: auto, sat, maxsat")
-        su = (sat_upgrade or "upgrade").lower()
-        if su not in {"upgrade", "error"}:
-            raise ValueError("sat_upgrade must be one of: upgrade, error")
-
-        if self.mode is None:
-            if b == "sat":
-                if has_soft:
-                    raise ValueError("Cannot bind SAT backend when model has soft clauses.")
-                self.bind_sat(sat_solver_name)
-            elif b == "maxsat":
-                self.bind_maxsat(solver, solver_kwargs)
-            else:  # auto
-                if has_soft:
-                    self.bind_maxsat(solver, solver_kwargs)
-                else:
-                    self.bind_sat(sat_solver_name)
-        elif self.mode == "sat" and has_soft:
-            if su == "upgrade":
-                self.bind_maxsat(solver, solver_kwargs)
-            else:
-                raise ValueError("Model is locked to SAT incremental backend; soft constraints are not allowed after SAT bind.")
-        elif self.mode == "sat" and b == "maxsat":
-            if su == "upgrade":
-                self.bind_maxsat(solver, solver_kwargs)
-            else:
-                raise ValueError("Cannot change incremental backend from SAT to MaxSAT without soft constraints.")
-        elif self.mode == "maxsat" and b == "sat":
-            raise ValueError("Cannot change incremental backend from MaxSAT to SAT.")
-
-        m._prepare_encoding()
-        self.route_deltas(len(m._hard), len(m._soft))
+        self.prepare(sat_solver_name=sat_solver_name, backend=backend,
+                     solver=solver, solver_kwargs=solver_kwargs, sat_upgrade=sat_upgrade)
 
         if self.mode == "sat":
             return self._solve_live_sat(assumptions_dimacs, time_limit)
@@ -926,6 +947,7 @@ class Model:
         "_intvar_eq_owner_by_litid",
         "_container_names",
         "_definitions",
+        "_count_encoder",
         "_anon_counter",
         "_hard",
         "_soft",
@@ -971,8 +993,8 @@ class Model:
     DEBUG_COMPILE = 2
     DEBUG_VERBOSE = 3
 
-    def __init__(self):
-        self._binary_min_domain = 64
+    def __init__(self) -> None:
+        self._binary_min_domain: int | None = 64
         self._binary_int_bits: set[int] = set()
         self._next_id = 1
         self._registry: dict[str, Literal] = {}
@@ -981,6 +1003,7 @@ class Model:
         self._intvar_eq_owner_by_litid: dict[int, tuple["IntVar", int]] = {}
         self._container_names: set[str] = set()
         self._definitions = LiteralDefinitions()
+        self._count_encoder: ExactTotalizerPool | None = None
         self._anon_counter = 0
         self._hard = _ClauseStorage()
         self._soft: list[tuple[int | float, tuple[int, ...]]] = []
@@ -997,7 +1020,7 @@ class Model:
         self._rebuild_on_interrupt = False
         self._obj_proxy = _ObjectiveProxy(self)
         self._tier_obj_proxy = _TierObjectiveProxy(self)
-        self._pb_clause_cache: dict[tuple, ClauseGroup] = {}
+        self._pb_clause_cache: dict[tuple, CompiledConstraint] = {}
         self._operation_cache = OperationCache()
         self._structure_facts = StructureFacts()
         self._pending_pb_constraints: list[_DeferredPBEntry] = []
@@ -1193,7 +1216,7 @@ class Model:
             raise ValueError("Objective weight must be a number, not bool.")
         if self._objective_precision_decimals is None:
             if isinstance(weight, int):
-                w = int(weight)
+                w: int | float = int(weight)
             else:
                 if not isinstance(weight, float):
                     raise ValueError("weight must be an int or float")
@@ -1561,6 +1584,10 @@ class Model:
                 self._debug(self.DEBUG_VERBOSE, f"  clause[{i}]={self._clause_to_dimacs_list(c)}")
         return ClauseGroup._from_dimacs_trusted(self, raw_clauses)
 
+    def _compiled_pb_from_encoding(self, encoding: EncodedConstraint) -> CompiledConstraint:
+        group = self._cnfplus_to_clausegroup(encoding)
+        return CompiledConstraint.from_group(group, encoding.enforcement_rows)
+
     def _register_literal_definition(self, lit: Literal, group: ClauseGroup) -> None:
         self._definitions.register(self, lit, group)
 
@@ -1591,18 +1618,6 @@ class Model:
         for eo_group in group._eo_groups:
             self._register_amo_group(eo_group, exactly_one=True)
 
-    def bool(self, name: Optional[str] = None) -> Literal:
-        """Create a Boolean variable and return its positive literal.
-
-        Args:
-            name: Optional user-facing identifier. If omitted, an anonymous
-                variable name is generated.
-        """
-        final_name = self._reserve_name(name)
-        lit = self._new_literal_pair(final_name)
-        self._registry[final_name] = lit
-        return lit
-
     def _predicate_bool(self, evaluate, name: Optional[str] = None) -> Literal:
         final_name = self._reserve_name(name)
         lit = self._new_literal_pair(final_name, evaluate=evaluate)
@@ -1618,12 +1633,6 @@ class Model:
         self._validate_enum_domain(choices, nullable)
         self._reserve_container_name(name)
         return EnumVar(self, name, choices=choices, nullable=nullable)
-
-    def int(self, name: str, lb: int, ub: int) -> IntVar:
-        """Create an integer over ``[lb, ub]`` using the automatic model policy."""
-        self._validate_int_domain(lb, ub)
-        self._reserve_container_name(name)
-        return IntVar(self, name, lb=lb, ub=ub)
 
     def int_set(
         self,
@@ -1800,9 +1809,9 @@ class Model:
         if out.lb == out.ub:
             return out
         if x._binary_primary or out._binary_primary:
-            quotient = self.int(self._reserve_name(None), x.lb // divisor, x.ub // divisor)
+            division_var = self.int(self._reserve_name(None), x.lb // divisor, x.ub // divisor)
             out._register_value_definition(self._compile_pb_compare(
-                PBExpr.from_item(x), "==", PBExpr.from_item(divisor * quotient + out)
+                PBExpr.from_item(x), "==", PBExpr.from_item(divisor * division_var + out)
             ))
             return out
         clauses = []
@@ -2081,6 +2090,10 @@ class Model:
         self._reserve_container_name(name)
         return IntervalVar(self, name, start=start, duration=duration, end=end)
 
+    def count(self, literals: Iterable[Literal]) -> IncrementalCount:
+        """Return a reusable, incrementally encoded Boolean count."""
+        return IncrementalCount(self, literals)
+
     @cached_operation(normalize={"items": tuple}, unordered=("items",))
     def sum_var(self, items: Sequence[IntVar | Literal], name: Optional[str] = None) -> IntVar:
         """Return one ``IntVar`` equal to the sum of integers and Boolean literals.
@@ -2088,13 +2101,13 @@ class Model:
         Boolean counts are encoded directly. Wider integers are merged in
         order of increasing domain width.
         """
-        items_list = list(items)
-        if not items_list:
+        operands = list(items)
+        if not operands:
             raise ValueError("sum_var() cannot sum an empty sequence.")
-        _ensure_model(self, *items_list)
-        if any(not isinstance(x, (IntVar, Literal)) for x in items_list):
+        _ensure_model(self, *operands)
+        if any(not isinstance(x, (IntVar, Literal)) for x in operands):
             raise TypeError("sum_var() expects IntVar or Literal items.")
-        items_list = [self.as_int(x) if isinstance(x, Literal) else x for x in items_list]
+        items_list = [self.as_int(x) if isinstance(x, Literal) else x for x in operands]
         if len(items_list) == 1:
             return items_list[0]
 
@@ -2175,27 +2188,64 @@ class Model:
         return all_equal_except(self, items, excluded)
 
     def all_different_except(self, items, excluded=(0,)):
-        """Return distinctness except for repeatable excluded integer values."""
+        """Return distinctness except for repeatable excluded integer values.
+
+        For example, ``all_different_except(items, excluded=(0,))`` allows
+        repeated zeros but no repeated nonzero values.
+        """
         from ._globals import all_different_except
         return all_different_except(self, items, excluded)
 
     def precedence(self, items, values):
-        """Return value precedence using shared prefix signals."""
+        """Require earlier values to appear before later values.
+
+        With ``values=[1, 2, 3]``, every occurrence of 2 must have a 1
+        before it, and every occurrence of 3 must have a 2 before it.
+        Values need not occur.
+        """
         from ._globals import precedence
         return precedence(self, items, values)
 
     def regular(self, items, transitions, start, accepting):
-        """Return finite-automaton membership; transitions are (source, value, target)."""
+        """Require the integer sequence to be accepted by a finite automaton.
+
+        Transitions are ``(source, value, target)`` triples, with integer
+        labels. A path starts at ``start``, reads one value per item and ends
+        in a state from ``accepting``.
+
+        For example, accept two binary values with exactly one 1::
+
+            model &= model.regular(
+                x, [(0, 0, 0), (0, 1, 1), (1, 0, 1)], 0, [1]
+            )
+        """
         from ._globals import regular
         return regular(self, items, transitions, start, accepting)
 
     def mdd(self, items, transitions, start):
-        """Return membership in a deterministic layered MDD with one terminal."""
+        """Require a path through a deterministic layered decision diagram.
+
+        Transitions are ``(source, value, target)`` triples. Each layer
+        corresponds to one integer item; the last layer has one terminal
+        without outgoing edges.
+
+        For two items, this diagram permits (0, 1) and (1, 0)::
+
+            model &= model.mdd(
+                x, [("r", 0, "a"), ("r", 1, "b"),
+                    ("a", 1, "t"), ("b", 0, "t")], "r"
+            )
+        """
         from ._globals import mdd
         return mdd(self, items, transitions, start)
 
     def no_overlap(self, starts, durations, *, backend="auto"):
-        """Return non-overlap of nonnegative durations; zero occupies no time."""
+        """Require tasks with the given starts and durations not to overlap.
+
+        Durations may be nonnegative integers or same-model IntVars.
+        Tasks may touch; zero-duration tasks occupy no time.
+        See :meth:`cumulative` for backend selection.
+        """
         starts = tuple(starts)
         return self.cumulative(starts, durations, [1] * len(starts), 1, backend=backend)
 
@@ -2208,7 +2258,10 @@ class Model:
         *,
         backend: str = "auto",
     ) -> ClauseGroup:
-        """Return a resource constraint; post it with ``model &=``.
+        """Require total demand of running tasks not to exceed capacity.
+
+        A task runs from its start (inclusive) to start + duration (exclusive).
+        Post the returned constraint with ``model &=``.
 
         Durations, demands and capacity accept integers or same-model IntVars.
         Variable values must be nonnegative when the constraint holds; zero
@@ -2360,7 +2413,7 @@ class Model:
             norm_rows.append(norm_row)
 
         if width == 1 and isinstance(items_list[0], IntVar):
-            return items_list[0]._allowed_values(row[0] for row in norm_rows)
+            return items_list[0]._allowed_values(cast(int, row[0]) for row in norm_rows)
 
         row_atoms = None
 
@@ -2694,18 +2747,20 @@ class Model:
             return shared
         return _EncoderDispatch._try_reify_weighted(self, constraint, indicator, normalized=normalized)
 
-    def _compile_pb_compare(self, lhs: PBExpr, op: str, rhs: PBExpr) -> ClauseGroup:
+    def _compile_pb_compare(self, lhs: PBExpr, op: str, rhs: PBExpr, *, conditions=()) -> ClauseGroup:
         with self.profile_scope("compile_pb_compare", metadata={"op": op}):
             _ensure_model(self, lhs, rhs)
             semantic = plan_comparison(self, lhs, op, rhs)
             if semantic is not None:
-                return semantic.emit(self)
-            direct = self._compile_semantic_affine(lhs, op, rhs)
+                return CompiledConstraint.guard(semantic.emit(self), conditions)
+            direct = self._compile_semantic_affine(lhs, op, rhs, conditions=conditions)
             if direct is not None:
                 return direct
-            return self._compile_lowered_pb(self._lower_hard_pb(lhs), op, self._lower_hard_pb(rhs))
+            return self._compile_lowered_pb(
+                self._lower_hard_pb(lhs), op, self._lower_hard_pb(rhs), conditions=conditions,
+            )
 
-    def _compile_semantic_affine(self, lhs, op, rhs, *, posting=False, affine=None, shared=False):
+    def _compile_semantic_affine(self, lhs, op, rhs, *, posting=False, affine=None, shared=False, conditions=()):
         if op == "!=" or self._debug_level >= self.DEBUG_COMPILE:
             # Preserve the detailed literal-level diagnostic output.
             return None
@@ -2718,22 +2773,25 @@ class Model:
         if posting:
             specialized = _EncoderDispatch.try_specialized(self, lhs, op, rhs, shared=shared)
             if specialized is not None:
-                return specialized
+                return CompiledConstraint.guard(specialized, conditions)
         key = _affine_pb_cache_key(affine, op)
         cached = self._pb_clause_cache.get(key)
         if cached is not None:
-            return cached._copy()
+            return cached.materialize(conditions)
         if not posting:
             specialized = _EncoderDispatch.try_specialized(self, lhs, op, rhs)
             if specialized is not None:
-                self._pb_clause_cache[key] = specialized._copy()
-                return specialized
+                compiled = CompiledConstraint.from_group(specialized)
+                self._pb_clause_cache[key] = compiled
+                return compiled.materialize(conditions)
         # The same count-based affine normal form as legacy extraction.
         counts = affine.count_sum(self)
         group = _EncoderDispatch.compile_affine_sum(self, counts, op)
         if group is not None:
-            self._pb_clause_cache[key] = group._copy()
-        return group
+            compiled = CompiledConstraint.from_group(group)
+            self._pb_clause_cache[key] = compiled
+            return compiled.materialize(conditions)
+        return None
 
     def _debug_normalized_comparison(self, op, normalized, lits=None):
         if self._debug_level >= self.DEBUG_COMPILE:
@@ -2742,12 +2800,12 @@ class Model:
             terms = ", ".join(f"{w}*{l}" for w, l in zip(normalized.weights, lits))
             self._debug(self.DEBUG_COMPILE, f"pb_normalize raw_op={op} -> op={normalized.comparator} bound={normalized.bound} terms=[{terms}]")
 
-    def _compile_lowered_pb(self, lhs, op, rhs, *, normalized=None, specialized_checked=False):
+    def _compile_lowered_pb(self, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()):
         if op == "!=":
             sel = self.bool()
             g_lt = self._compile_lowered_pb(lhs, "<", rhs).only_if(sel)
             g_gt = self._compile_lowered_pb(lhs, ">", rhs).only_if(~sel)
-            return g_lt & g_gt
+            return CompiledConstraint.guard(g_lt & g_gt, conditions)
         if normalized is None:
             normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
         lits = [self._lit_to_dimacs(lit) for lit in normalized.literals]
@@ -2756,12 +2814,12 @@ class Model:
         cached = self._pb_clause_cache.get(key)
         if cached is not None:
             self._debug(self.DEBUG_COMPILE, "pb_cache hit")
-            return cached._copy()
+            return cached.materialize(conditions)
         self._debug(self.DEBUG_COMPILE, "pb_cache miss")
-        group = _EncoderDispatch.compile_lowered(self, lhs, op, rhs, normalized=normalized,
-                                                 specialized_checked=specialized_checked)
-        self._pb_clause_cache[key] = group._copy()
-        return group
+        compiled = _EncoderDispatch.compile_template(self, lhs, op, rhs, normalized=normalized,
+                                                     specialized_checked=specialized_checked)
+        self._pb_clause_cache[key] = compiled
+        return compiled.materialize(conditions)
 
     def _defer_pb_constraint(self, constraint: _PendingPB) -> None:
         """Queue an already normalized comparison; facts and policy remain live."""
@@ -2849,9 +2907,7 @@ class Model:
             lhs, op, rhs = constraint._lhs, constraint._op, constraint._rhs
 
             def gated(group):
-                for cond in constraint._conditions:
-                    group = group.only_if(cond)
-                return group
+                return CompiledConstraint.guard(group, constraint._conditions)
 
             semantic = plan_comparison(self, lhs, op, rhs)
             if semantic is not None:
@@ -2859,10 +2915,10 @@ class Model:
 
             affine = semantic_affine_pair(lhs, rhs) if lhs.int_terms or rhs.int_terms else None
             if affine is not None:
-                direct = self._compile_semantic_affine(lhs, op, rhs, posting=True, affine=affine, shared=shared)
+                direct = self._compile_semantic_affine(lhs, op, rhs, posting=True, affine=affine, shared=shared, conditions=constraint._conditions)
                 if direct is not None:
                     inferred = self._infer_semantic_amo_fact(constraint, affine) if infer_facts else None
-                    return gated(direct), inferred
+                    return direct, inferred
 
             lazy = any(isinstance(item, _LazyIntExpr) for expr in (lhs, rhs) for _, item in expr.int_terms)
             lhs_r, rhs_r = self._lower_hard_pb(lhs), self._lower_hard_pb(rhs)
@@ -2878,8 +2934,7 @@ class Model:
             def compile_eager(checked=False):
                 with self.profile_scope("compile_pb_compare", metadata={"op": op}):
                     group = self._compile_lowered_pb(lhs_r, op, rhs_r, normalized=normalized,
-                                                     specialized_checked=checked)
-                group = gated(group)
+                                                     specialized_checked=checked, conditions=constraint._conditions)
                 if lazy:
                     constraint._compiled = group._copy()
                 return group, inferred
@@ -2904,6 +2959,13 @@ class Model:
                 normalized = _EncoderDispatch.normalize_comparison(lhs_r, op, rhs_r)
             self._debug_normalized_comparison(op, normalized)
             if normalized.reduced.truth is not None:
+                return compile_eager(checked=True)
+            # A pending unit AMO/EO emits its own clauses independently of
+            # structural facts. A weighted comparison might instead consume
+            # its inferred AMO/EO and omit those clauses. Establish its CNF
+            # before publishing the fact, so the encoder cannot use itself
+            # as a premise.
+            if inferred is not None and not all(w == 1 for w in normalized.weights):
                 return compile_eager(checked=True)
             return _PendingPB(normalized, constraint._conditions), inferred
 
@@ -2939,13 +3001,11 @@ class Model:
                     elif item.cmp_op == "==":
                         self._register_amo_group(item.lits, exactly_one=True)
 
-            def _stage_group(group: ClauseGroup, conditions: Sequence[Literal] = ()) -> None:
-                for cond in conditions:
-                    group = group.only_if(cond)
+            def _stage_group(group: ClauseGroup) -> None:
                 self._hard.extend(group._enforcement_rows())
                 staged_groups.append(group)
 
-            def _compile_single(item: PBItem) -> ClauseGroup:
+            def _compile_single(item: PBItem) -> CompiledConstraint:
                 if self._debug_level >= self.DEBUG_COMPILE:
                     if item.is_cardinality:
                         self._debug(
@@ -2960,9 +3020,9 @@ class Model:
                 try:
                     cnf = PBCompiler._compile_prepared(
                         item.lits, item.get_weights(), item.bound, item.cmp_op,
-                        self._structure_facts, self._top_id(),
+                        self._structure_facts, self._top_id(), track_enforcement=True,
                     )
-                    return self._cnfplus_to_clausegroup(cnf)
+                    return self._compiled_pb_from_encoding(cnf)
                 except Exception:
                     _rollback()
                     raise
@@ -3001,16 +3061,16 @@ class Model:
                     if cached is not None:
                         if self._debug_level >= self.DEBUG_COMPILE:
                             self._debug(self.DEBUG_COMPILE, "pb_cache hit")
-                        _stage_group(cached, entry.constraint.conditions)
+                        _stage_group(cached.materialize(entry.constraint.conditions))
                         _register_post_compile(pb_item, allow=not has_conditions)
                         continue
                     if self._debug_level >= self.DEBUG_COMPILE:
                         self._debug(self.DEBUG_COMPILE, "pb_cache miss")
 
                     if has_conditions:
-                        group = _compile_single(pb_item)
-                        self._pb_clause_cache[cache_key] = group
-                        _stage_group(group, entry.constraint.conditions)
+                        compiled = _compile_single(pb_item)
+                        self._pb_clause_cache[cache_key] = compiled
+                        _stage_group(compiled.materialize(entry.constraint.conditions))
                         _register_post_compile(pb_item, allow=False)
                         continue
 
@@ -3024,9 +3084,9 @@ class Model:
                         batch_entries.append((entry, pb_item))
                         continue
 
-                    group = _compile_single(pb_item)
-                    self._pb_clause_cache[cache_key] = group
-                    _stage_group(group)
+                    compiled = _compile_single(pb_item)
+                    self._pb_clause_cache[cache_key] = compiled
+                    _stage_group(compiled.materialize())
                     _register_post_compile(pb_item, allow=True)
 
             if batch_entries:
@@ -3060,9 +3120,52 @@ class Model:
             if route:
                 self._inc_state.route_deltas(hard0, soft0)
 
-    def _prepare_encoding(self) -> None:
-        self._commit_pb()
+    def _prepare_encoding(self, *, route: bool = True) -> None:
+        self._commit_pb(route=route)
         self._ensure_all_pending_literal_defs_realized()
+
+    def compile(self, *, assumptions: Optional[Sequence[object]] = None) -> None:
+        """Finish pending constraint compilation without binding or loading a solver.
+
+        Call after posting all constraints to preserve batching opportunities.
+        Existing eager compilation and routing are unaffected. Repeated calls
+        are no-ops until the model changes. Assumptions only reserve variable
+        IDs; they are not posted and must be passed again to solve().
+        """
+        self._assert_lex_exclusive_usage()
+        self._coerce_assumptions(assumptions)
+        self._prepare_encoding(route=False)
+
+    def prepare(
+        self, *, backend: str = "auto", sat_solver_name: Optional[str] = None,
+        maxsat_backend: Optional[str] = None, solver=None,
+        solver_kwargs: Optional[dict] = None,
+        assumptions: Optional[Sequence[object]] = None,
+        sat_upgrade: str = "upgrade",
+    ) -> None:
+        """Compile and load the current formula into a bound solver, without search.
+
+        Explicit solver or maxsat_backend selects MaxSAT in auto mode.
+        Reuse an existing binding unless a SAT-to-MaxSAT upgrade is needed.
+        Close it with close_incremental() before selecting a different solver.
+        When supplying a solver for a new MaxSAT binding, pass a fresh instance
+        or a factory that creates a fresh instance on each call.
+        Assumptions reserve IDs only; supply them again to solve(). Replay
+        backends may construct their underlying engine during solve().
+        Tiered objectives currently do not support prepare().
+        """
+        self._assert_lex_exclusive_usage()
+        if self._tier_obj_proxy.is_active():
+            raise NotImplementedError("prepare() does not support tiered objectives.")
+        if maxsat_backend is not None:
+            if solver is not None:
+                raise ValueError("Specify solver or maxsat_backend, not both.")
+            solver = _resolve_maxsat_backend(maxsat_backend) or DefaultMaxSATSolver
+        self._inc_state.prepare(
+            sat_solver_name=sat_solver_name, backend=backend, solver=solver,
+            solver_kwargs=solver_kwargs, sat_upgrade=sat_upgrade,
+            explicit=True, assumptions=assumptions,
+        )
 
     def to_cnf(self) -> CNF:
         """Export the current hard constraints to a native Hermax CNF.
@@ -3135,7 +3238,7 @@ class Model:
         """Return a decoded assignment view for a raw solver model."""
         return AssignmentView(self, model_lits)
 
-    def _tier_entry_to_pbexpr(self, lit_weights: dict[int, int | float], offset: int | float) -> PBExpr:
+    def _tier_entry_to_pbexpr(self, lit_weights: dict[int, int | float], offset: int) -> PBExpr:
         terms: list[Term] = []
         for dim, w in lit_weights.items():
             if w <= 0:
@@ -3412,6 +3515,9 @@ class Model:
 
         By default, hard-only models use PySAT and models with soft clauses use
         CoreTrail. Pass ``solver`` to select another Hermax IPAMIR solver.
+        Whenever the model loads a formula into a supplied solver, the caller
+        must pass a fresh instance or a factory that creates a fresh instance
+        on each call. A live incremental binding reuses its solver.
 
         Notes:
             Assumptions accept integer DIMACS literals, :class:`Literal`, or
@@ -3460,10 +3566,7 @@ class Model:
             )
 
         if solver is None and self._soft:
-            if maxsat_backend.lower() == "rc2":
-                solver = HermaxRC2
-            elif maxsat_backend.lower() != "coretrail":
-                raise ValueError("Unsupported maxsat backend for Model.solve().")
+            solver = _resolve_maxsat_backend(maxsat_backend)
 
         use_incremental = bool(incremental or self._inc_state.bound)
         # One-shot explicit solver path for backend='auto' when caller
@@ -3517,7 +3620,7 @@ class Model:
             assumptions=self._coerce_assumptions(assumptions),
             time_limit=limit,
         )
-        sat_status = result.status
+        sat_status: str = result.status
         objective_cost = None
         if sat_status == "sat" and self._objective_constant != 0:
             # A constant objective has no soft clauses. SAT can still report
@@ -3625,16 +3728,12 @@ class Model:
                     self._safe_close_backend(ip_solver)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
-        # A factory may accidentally return an already-bound solver. Do not
-        # close or modify that instance merely because replay was requested.
-        _require_fresh_solver_for_model_replay(ip_solver)
         try:
             if any(isinstance(w, float) for w in formula.wght) and not bool(getattr(ip_solver, "supports_float_weights", False)):
                 raise ValueError(
                     f"{ip_solver.signature()} does not support native floating-point weights; "
                     "call set_objective_precision() or choose a compatible solver."
                 )
-            ip_solver._model_replay_claimed = True
             _replay_into_existing_instance(ip_solver, formula)
             ip_solver.solve(
                 assumptions=assumptions_dimacs,
@@ -3665,5 +3764,21 @@ class Model:
             if created:
                 self._safe_close_backend(ip_solver)
 
+    # Keep these factories last so earlier annotations resolve to the built-in types.
+    def bool(self, name: Optional[str] = None) -> Literal:
+        """Create a Boolean variable and return its positive literal.
 
+        Args:
+            name: Optional user-facing identifier. If omitted, an anonymous
+                variable name is generated.
+        """
+        final_name = self._reserve_name(name)
+        lit = self._new_literal_pair(final_name)
+        self._registry[final_name] = lit
+        return lit
 
+    def int(self, name: str, lb: int, ub: int) -> IntVar:
+        """Create an integer over ``[lb, ub]`` using the automatic model policy."""
+        self._validate_int_domain(lb, ub)
+        self._reserve_container_name(name)
+        return IntVar(self, name, lb=lb, ub=ub)

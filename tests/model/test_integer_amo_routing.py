@@ -104,20 +104,20 @@ def test_uniform_integer_amo_sums_keep_the_existing_selector(strategy, monkeypat
 
 
 def test_pure_boolean_weighted_amo_keeps_pbamo_routing(monkeypatch):
-    from hermax.encoder.pbamo import PBAMOEnc
+    from hermax.encoder._packed import _ModelPBAMOEnc as PBAMOEnc
 
     m = Model()
     bs = m.bool_vector("b", 4)
     m &= bs[0] + bs[1] <= 1
     m.to_cnf()
     calls = []
-    original = PBAMOEnc.auto_leq
+    original = PBAMOEnc._auto_leq_prepared
 
     def wrapped(*args, **kwargs):
         calls.append(True)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(PBAMOEnc, "auto_leq", staticmethod(wrapped))
+    monkeypatch.setattr(PBAMOEnc, "_auto_leq_prepared", staticmethod(wrapped))
     monkeypatch.setattr(weighted, "encode_thresholds", no_threshold_attempt)
     m &= 2 * bs[0] + 3 * bs[1] + 5 * bs[2] + 7 * bs[3] <= 8
     cnf = m.to_cnf()

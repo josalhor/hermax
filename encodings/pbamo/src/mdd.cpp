@@ -132,6 +132,7 @@ class Diagram {
         decltype(interval_states_)().swap(interval_states_);
         factor_ordered_nodes();
         assign_variables(root, cnf);
+        factor_transition_runs(cnf);
         for (auto& node : nodes_) {
             emit_node(node, cnf);
             // Later nodes need only this node's variable ID.
@@ -612,11 +613,11 @@ class Diagram {
             }
         };
         if (root == kFalseTerminal)
-            cnf.add_clause({});
+            cnf.add_enforcement({});
         else if (root >= 0) {
             const auto& node = nodes_[static_cast<std::size_t>(root)];
             if (node.layer < 0)
-                cnf.add_clause({-node.var});
+                cnf.add_enforcement({-node.var});
             else
                 force_false(root);
         }
@@ -635,6 +636,45 @@ class Diagram {
         }
     }
 
+    using RunKey = std::pair<int, int>;
+    struct RunUse {
+        std::size_t count = 0;
+        int var = 0;
+    };
+
+    // Each run is a disjunction of input literals. Reuse it only when
+    // the forward definition plus consumers strictly reduces total size.
+    void factor_transition_runs(CnfFormula& cnf) {
+        run_uses_.resize(groups_.size());
+        for (const auto& node : nodes_) {
+            if (node.layer < 0)
+                continue;
+            for (std::size_t i = 0; i < node.arcs.size(); ++i) {
+                const auto [first, child] = node.arcs[i];
+                if (first < 0 || child == kTrueTerminal ||
+                    (child >= 0 && !nodes_[child].var))
+                    continue;
+                const int end = i + 1 < node.arcs.size() && node.arcs[i + 1].first >= 0
+                                    ? node.arcs[i + 1].first : node.end;
+                if (end - first > 1)
+                    ++run_uses_[node.layer][{first, end}].count;
+            }
+        }
+        for (std::size_t layer = 0; layer < groups_.size(); ++layer) {
+            for (auto& [range, use] : run_uses_[layer]) {
+                const auto [first, end] = range;
+                const auto width = static_cast<std::size_t>(end - first);
+                // width*count clauses -> width+count clauses and one var.
+                // Avoid multiplication overflow by dividing the inequality.
+                if (use.count < 2 || (width - 1) <= 2 / (use.count - 1))
+                    continue;
+                use.var = variables_.new_var();
+                for (int j = first; j < end; ++j)
+                    cnf.add_clause({-groups_[layer].terms[j].lit, use.var});
+            }
+        }
+    }
+
     void emit_node(const Node& node, CnfFormula& cnf) const {
         if (node.layer < 0)
             return;
@@ -647,7 +687,7 @@ class Diagram {
             if (node.var)
                 cnf.add_clause({-v, node.var});
             else
-                cnf.add_clause({-v});
+                cnf.add_enforcement({-v});
         };
         if (node.else_child >= 0)
             implication(node.else_child);
@@ -655,7 +695,7 @@ class Diagram {
             if (node.var)
                 cnf.add_clause({node.var});
             else
-                cnf.add_clause({});
+                cnf.add_enforcement({});
         }
         const auto& terms = groups_[static_cast<std::size_t>(node.layer)].terms;
         for (std::size_t i = 0; i < node.arcs.size(); ++i) {
@@ -672,18 +712,21 @@ class Diagram {
             const int v = child >= 0 ? nodes_[static_cast<std::size_t>(child)].var : 0;
             if (child >= 0 && !v)
                 continue;
-            for (int j = first; j < end; ++j) {
-                const int lit = terms[j].lit;
+            const auto& runs = run_uses_[node.layer];
+            const auto run = end - first > 1 ? runs.find({first, end}) : runs.end();
+            const int shared = run == runs.end() ? 0 : run->second.var;
+            for (int j = first; j < (shared ? first + 1 : end); ++j) {
+                const int lit = shared ? shared : terms[j].lit;
                 if (child == kFalseTerminal) {
                     if (node.var)
                         cnf.add_clause({-lit, node.var});
                     else
-                        cnf.add_clause({-lit});
+                        cnf.add_enforcement({-lit});
                 } else {
                     if (node.var)
                         cnf.add_clause({-v, -lit, node.var});
                     else
-                        cnf.add_clause({-v, -lit});
+                        cnf.add_enforcement({-v, -lit});
                 }
             }
         }
@@ -693,6 +736,7 @@ class Diagram {
     VariableManager& variables_;
     std::vector<SuffixMaximum> suffix_;
     std::vector<Node> nodes_;
+    std::vector<std::map<RunKey, RunUse>> run_uses_;
     std::vector<std::vector<std::pair<Weight, int>>> layer_nodes_;
     struct CachedInterval {
         Weight hi;
@@ -708,8 +752,8 @@ class Diagram {
 EncodeResult MddEncoder::encode(const GroupedLeqConstraint& constraint,
                                 const EncodeOptions& options) const {
     constraint.validate();
-    const int top_id = constraint.effective_top_id(options.top_id);
-    EncodeResult result(options.clause_memory);
+    const int top_id = options.effective_top_id(constraint);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     result.cnf.num_vars = top_id;
     VariableManager variables(top_id);
     add_amo_groups(constraint, result.cnf, variables);

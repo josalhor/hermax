@@ -1864,7 +1864,7 @@ SOLVER_EXTENSIONS = _filter_solver_extensions([
 
 setup(
     name="hermax",
-    version="1.3.6",
+    version="1.3.7",
     author="Josep Maria Salvia Hornos",
     author_email="josh.salvia@gmail.com",
     description="A Python library of incremental MaxSAT solvers",
@@ -1900,6 +1900,7 @@ setup(
                 "encodings/cardenc/mto.hh",
                 "encodings/cardenc/kmtotalizer_optimizer.hh",
                 "encodings/cardenc/itot.hh",
+                "encodings/cardenc/itot_exact.hh",
                 "encodings/cardenc/itot_common.hh",
                 "encodings/cardenc/clset.hh",
             ],

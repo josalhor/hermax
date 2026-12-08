@@ -94,18 +94,28 @@ class PBCompiler:
         )
 
     @classmethod
-    def _compile_prepared(cls, lits, weights, bound, cmp_op, facts, top_id, *, local=None, conditions=()):
+    def _compile_prepared(cls, lits, weights, bound, cmp_op, facts, top_id, *, local=None, conditions=(), track_enforcement=False):
         """Emit one positive-weight comparison using the current structural context.
 
         Public batch input is normalized before reaching this boundary.
         Model comparisons are already prepared. No new facts are published here.
         """
         amo, eo = facts.project(lits, local)
+        return cls._compile_projected(
+            lits, weights, bound, cmp_op, amo, eo, top_id,
+            conditions=conditions, track_enforcement=track_enforcement,
+        )
+
+    @classmethod
+    def _compile_projected(cls, lits, weights, bound, cmp_op, amo, eo, top_id, *,
+                           conditions=(), track_enforcement=False):
         kwargs = dict(lits=lits, weights=weights, bound=bound,
                       amo_groups=amo, eo_groups=eo, top_id=top_id)
         if cmp_op == "<=":
             if conditions:
                 kwargs["_conditions"] = conditions
+            if track_enforcement:
+                kwargs["_track_enforcement"] = True
             return cls._encoder.auto_leq(**kwargs)
         if conditions:
             raise ValueError("Conditional equality is not a prepared inequality.")
