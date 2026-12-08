@@ -172,9 +172,13 @@ def test_bool_sum_intvar_equality_bypasses_pb_and_card(monkeypatch):
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for x == sum(bools)")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
@@ -195,9 +199,13 @@ def test_bool_sum_intvar_equality_with_offsets_bypasses_pb_and_card(monkeypatch)
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for x+off == sum(b)+off")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
@@ -420,9 +428,13 @@ def test_bool_sum_intvar_inequalities_bypass_pb_and_card(monkeypatch, op):
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for IntVar-vs-bool-sum inequality fastpath")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))

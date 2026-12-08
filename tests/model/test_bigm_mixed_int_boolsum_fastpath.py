@@ -125,9 +125,13 @@ def test_mixed_int_boolsum_no_pb_no_card(monkeypatch, a: int, k: int, mcoef: int
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for mixed int+boolsum Big-M fast path")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
@@ -147,9 +151,13 @@ def test_mixed_int_boolsum_swapped_no_pb_no_card(monkeypatch, a: int, k: int, mc
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for swapped mixed int+boolsum Big-M fast path")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))
@@ -169,9 +177,13 @@ def test_mixed_int_boolsum_ge_no_pb_no_card(monkeypatch, a: int, k: int, mcoef: 
     def fail_card(*args, **kwargs):
         raise AssertionError("CardEnc should not be called for mixed int+boolsum >= Big-M fast path")
 
+    from hermax.encoder._packed import PBEnc as PackedPBEnc
+    monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
+    from hermax.encoder._packed import CardEnc as PackedCardEnc
+    monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "equals", staticmethod(fail_card))

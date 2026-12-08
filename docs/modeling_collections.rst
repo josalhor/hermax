@@ -64,6 +64,8 @@ IntVector helpers
 * ``running_max(name=None)``
 * ``running_min(name=None)``
 
+.. _global-element:
+
 Variable index: ``vec[idx]``
 -------------------------------------------
 

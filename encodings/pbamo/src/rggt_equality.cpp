@@ -366,6 +366,8 @@ void encode_tree(Node& node, VariableManager& vm, CnfFormula& cnf) {
 } // namespace
 
 EncodeResult encode_rggt_equality(const GroupedLeqConstraint& sum, const EncodeOptions& options) {
+    if (!options.conditions.empty())
+        throw std::invalid_argument("conditional native equality is not supported");
     sum.validate();
     const int top_id = sum.effective_top_id(options.top_id);
     EncodeResult result(options.clause_memory);

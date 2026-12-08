@@ -26,11 +26,11 @@ Users pass Python classes for example:
 .. code-block:: python
 
    from hermax.portfolio import PortfolioSolver
-   from hermax.non_incremental import CGSSSolver
+   from hermax.non_incremental import CGSS
    from hermax.non_incremental.incomplete import Loandra, OpenWBOInc, TTOpenWBOInc
 
    s = PortfolioSolver(
-       [CGSSSolver, Loandra, OpenWBOInc, TTOpenWBOInc],
+       [CGSS, Loandra, OpenWBOInc, TTOpenWBOInc],
        per_solver_time_limit_s=5.0,
        overall_time_limit_s=10.0,
        selection_policy="first_optimal_or_best_until_time_limit",
@@ -187,7 +187,7 @@ Example
        CallbackAction,
        AdjustTimeLimit,
    )
-   from hermax.non_incremental import CGSSSolver
+   from hermax.non_incremental import CGSS
    from hermax.non_incremental.incomplete import Loandra
 
    def monitor(event: PortfolioEvent):
@@ -198,7 +198,7 @@ Example
        if event.cost is not None and event.cost <= 200:
            return AdjustTimeLimit(new_time_limit_s=3.0, mode="relative")
 
-   s = PortfolioSolver([CGSSSolver, Loandra], overall_time_limit_s=20.0)
+   s = PortfolioSolver([CGSS, Loandra], overall_time_limit_s=20.0)
    s.set_callback(monitor)
    s.solve()
 
@@ -218,8 +218,6 @@ API Details
 
 .. autoclass:: hermax.portfolio.PortfolioSolver
    :members:
-   :inherited-members:
-   :undoc-members:
    :show-inheritance:
    :special-members: __init__
 

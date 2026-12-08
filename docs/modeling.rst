@@ -27,11 +27,11 @@ Core Concepts
    :maxdepth: 2
 
    modeling_overview
-   modeling_internal_overview
    modeling_boolean_pb
    modeling_modifiers
    modeling_typed
    modeling_collections
+   modeling_globals
 
 Solving And Export
 ------------------
@@ -46,7 +46,4 @@ Solving And Export
 API Reference
 -------------
 
-.. toctree::
-   :maxdepth: 2
-
-   modeling_api
+See :doc:`modeling_api` and :doc:`modeling_internal_overview`.

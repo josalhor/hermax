@@ -6,7 +6,7 @@ from hermax.formula import CNFPlus
 from hermax.internal import _integer_sum_native as native
 from hermax.internal import _encoding_policy as policy
 from hermax.internal._clause_storage import ClauseStorage
-from hermax.encoder._packed import _EncodedCNF
+from hermax.encoder._compiled import EncodedConstraint
 
 BudgetExceeded = native.EncodingBudgetExceeded
 
@@ -19,7 +19,7 @@ def encode_thresholds(
     top_id: int,
     *,
     _packed: bool = False,
-) -> CNFPlus | _EncodedCNF:
+) -> CNFPlus | EncodedConstraint:
     if len(chains) != len(coefficients):
         raise ValueError("one coefficient per chain is required")
     return _encode(
@@ -36,7 +36,7 @@ def encode_binary_views(
     top_id: int,
     *,
     _packed: bool = False,
-) -> CNFPlus | _EncodedCNF:
+) -> CNFPlus | EncodedConstraint:
     if len(views) != len(coefficients):
         raise ValueError("one coefficient per binary view is required")
     return _encode(
@@ -71,7 +71,9 @@ def _encode(terms, bound, comparator, top_id, encoder, packed):
         state_limit=policy.STATE_LIMIT,
         clause_limit=policy.CLAUSE_LIMIT,
     )
-    result = _EncodedCNF() if packed else CNFPlus()
-    result.clauses = ClauseStorage._wrap(clauses) if packed else clauses
+    if packed:
+        return EncodedConstraint(ClauseStorage._wrap(clauses), max(top, top_id))
+    result = CNFPlus()
+    result.clauses = clauses
     result.nv = max(top, top_id)
     return result

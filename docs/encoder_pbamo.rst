@@ -1,7 +1,7 @@
 PB(AMO) API
 ==================
 
-Hermax includes an internal structured pseudo-Boolean layer for constraints
+Hermax includes a structured pseudo-Boolean layer for constraints
 that can exploit known ``AMO``/``EO`` structure [1]_.
 
 This is useful for constraints of the form:
@@ -25,7 +25,7 @@ The structured PB API is part of the :mod:`hermax.encoder` package:
    from hermax.encoder.pbamo import EncType, OverlapPolicy
 
 
-Two entry points are available:
+For inequalities, two entry points are available:
 
 * ``PBAMOEnc.leq(...)`` for a disjoint AMO partition you already know
 * ``PBAMOEnc.auto_leq(...)`` for overlapping ``AMO`` / ``EO``
@@ -124,6 +124,12 @@ of that baseline:
   * larger reusable groups
 
 The paper baseline is: "place literals in order and use the first group that works"; our policy is: "place the hardest literal next, and put it where it fits best without harming future placements"
+
+API Reference
+-------------
+
+.. autoclass:: hermax.encoder.PBAMOEnc
+   :members:
 
 References
 ----------

@@ -144,7 +144,7 @@ class Watchdog {
 
     void forbid(List l) {
         if (!l.node) {
-            cnf_.add_clause({-l.first});
+            cnf_.add_enforcement({-l.first});
             return;
         }
         request(l, 0, 1);
@@ -305,7 +305,7 @@ class Watchdog {
         if (out)
             cnf_.add_clause({-a, out});
         else
-            cnf_.add_clause({-a});
+            cnf_.add_enforcement({-a});
     }
     void imply(int a, int b, int out) {
         if (a == -b)
@@ -319,7 +319,7 @@ class Watchdog {
         if (out)
             cnf_.add_clause({-a, -b, out});
         else
-            cnf_.add_clause({-a, -b});
+            cnf_.add_enforcement({-a, -b});
     }
     void emit(List l, int out) {
         const auto& n = nodes_[l.node - 1];
@@ -336,7 +336,7 @@ class Watchdog {
                     if (out)
                         cnf_.add_clause({out});
                     else
-                        cnf_.add_clause({});
+                        cnf_.add_enforcement({});
                 } else if (!x)
                     imply(value(b, y - 1), out);
                 else if (!y)
@@ -367,9 +367,9 @@ EncodeResult GgpwEncoder::encode(const GroupedLeqConstraint& constraint,
     constraint.validate();
     if (constraint.bound > std::numeric_limits<Weight>::max() - (Weight{1} << 63))
         return MddEncoder().encode(constraint, options);
-    const int top_id = constraint.effective_top_id(options.top_id);
+    const int top_id = options.effective_top_id(constraint);
 
-    EncodeResult result(options.clause_memory);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     VariableManager vm(top_id);
     result.cnf.num_vars = top_id;
     add_amo_groups(constraint, result.cnf, vm);

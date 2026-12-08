@@ -47,7 +47,7 @@ preprocess_groups(const GroupedLeqConstraint& constraint,
                     "structuredpb: literal missing weight in gmto preprocess");
             }
             if (it->second > constraint.bound) {
-                cnf.add_clause({-lit});
+                cnf.add_enforcement({-lit});
                 continue;
             }
             filtered.push_back(lit);
@@ -408,7 +408,7 @@ void add_comparator(Node* root, const std::vector<int>& base, Weight bound, CnfF
                 cl.push_back(guard);
             }
             cl.push_back(-lit);
-            cnf.add_clause(std::move(cl));
+            cnf.add_enforcement(std::move(cl));
         }
     };
 
@@ -449,9 +449,9 @@ EncodeResult GmtoEncoder::encode(const GroupedLeqConstraint& constraint,
     constraint.validate();
     if (constraint.bound == std::numeric_limits<Weight>::max())
         return MddEncoder().encode(constraint, options);
-    const int top_id = constraint.effective_top_id(options.top_id);
+    const int top_id = options.effective_top_id(constraint);
 
-    EncodeResult result(options.clause_memory);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     VariableManager vm(top_id);
     result.cnf.num_vars = top_id;
 

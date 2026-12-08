@@ -216,6 +216,11 @@ void CoreTrailSolver::erase_weight(int lit) {
     wght_order_.erase(std::remove(wght_order_.begin(), wght_order_.end(), lit), wght_order_.end());
 }
 
+void CoreTrailSolver::flush() {
+    ensure_open("flush");
+    ensure_backend_synced();
+}
+
 void CoreTrailSolver::ensure_backend_synced() {
     for (const auto& cl : pending_clauses_) {
         (void)sat_.add_clause(cl);

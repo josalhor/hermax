@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hermax.encoder.pbamo as pbamo_mod
+from hermax.encoder._packed import _ModelPBAMOEnc
 from hermax.model import Model
 
 
@@ -10,11 +11,11 @@ def _solve(m: Model):
 
 def test_nonnegative_zero_fastpath_weighted_boolsum_avoids_structured(monkeypatch):
     def fail_auto(*args, **kwargs):
-        raise AssertionError("PBAMOEnc.auto_leq should not be called for <=0 nonnegative fastpath")
+        raise AssertionError("PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath")
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_leq",
+        _ModelPBAMOEnc,
+        "_auto_leq_prepared",
         classmethod(lambda cls, *a, **kw: fail_auto(*a, **kw)),
     )
 
@@ -32,11 +33,11 @@ def test_nonnegative_zero_fastpath_weighted_boolsum_avoids_structured(monkeypatc
 
 def test_nonnegative_zero_fastpath_nonnegative_intvars_avoids_structured(monkeypatch):
     def fail_auto(*args, **kwargs):
-        raise AssertionError("PBAMOEnc.auto_leq should not be called for <=0 nonnegative fastpath")
+        raise AssertionError("PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath")
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_leq",
+        _ModelPBAMOEnc,
+        "_auto_leq_prepared",
         classmethod(lambda cls, *a, **kw: fail_auto(*a, **kw)),
     )
 
@@ -52,15 +53,15 @@ def test_nonnegative_zero_fastpath_nonnegative_intvars_avoids_structured(monkeyp
 
 def test_nonnegative_zero_fastpath_does_not_claim_nonzero_bound(monkeypatch):
     called = {"auto": 0}
-    orig_auto = pbamo_mod.PBAMOEnc.auto_leq
+    orig_auto = _ModelPBAMOEnc._auto_leq_prepared
 
     def wrapped_auto(*args, **kwargs):
         called["auto"] += 1
         return orig_auto(*args, **kwargs)
 
     monkeypatch.setattr(
-        pbamo_mod.PBAMOEnc,
-        "auto_leq",
+        _ModelPBAMOEnc,
+        "_auto_leq_prepared",
         classmethod(lambda cls, *a, **kw: wrapped_auto(*a, **kw)),
     )
 

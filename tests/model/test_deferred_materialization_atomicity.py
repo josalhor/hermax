@@ -1,6 +1,6 @@
 import pytest
 
-from hermax.encoder import PBCompiler
+from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
 from hermax.model import Model
 
 

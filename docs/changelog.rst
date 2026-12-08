@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Version 1.3.7
+-------------
+
+* Added ``Model.compile()`` and ``Model.prepare()`` for performance testing.
+* Reorganized the documentation.
+* Added ``Model.count()`` backed by native incremental exact totalizers.
+* Improved PB(AMO) guarded compilation.
+* Improved PB(AMO) compilation speed.
+
 Version 1.3.6
 -------------
 
@@ -11,7 +20,7 @@ Version 1.3.6
 * Fixed an ignored override of ``model.cumulative(..., backend="time")`` 
 
 Version 1.3.5
-----------
+-------------
 
 * Removed EvalMaxSAT and SCIP bundles
 * Updated UWrMaxSAT to 2.0.6.
@@ -88,7 +97,7 @@ Breaking changes
 See :doc:`modeling_objective_migration` for replacements.
 
 Other Highlights
-~~~~~~~~~~
+~~~~~~~~~~~~~~~~
 * Made CoreTrail the default MaxSAT solver.
 * Unified and reduced AMO and EO encodings.
 * Improved cardinality encoder selection.

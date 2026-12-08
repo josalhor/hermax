@@ -252,3 +252,15 @@ def test_native_gating_preserves_exact_truth_tables(gate):
         assert all(any(value(lit) for lit in row) for row in gated) == (
             value(gate) or all(any(value(lit) for lit in row) for row in rows)
         )
+
+
+def test_selective_with_literal_preserves_rows_and_cow():
+    rows = [(1, -2), (3,), (), (2**40,)]
+    storage = ClauseStorage(rows)
+    gated = storage.with_literal(-2**41, rows=(1, 3))
+    assert list(gated) == [rows[0], (3, -2**41), (), (2**40, -2**41)]
+    assert list(storage) == rows
+    assert list(storage.with_literal(4, rows=())) == rows
+    for invalid in ((4,), (-1,), (2,1), (2,2)):
+        with pytest.raises((ValueError, OverflowError)):
+            storage.with_literal(4, rows=invalid)

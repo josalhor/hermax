@@ -131,3 +131,9 @@ Hermax documentation set:
   Research, 85, 2026.
 * Andreas Niskanen, Jeremias Berg, Matti Järvisalo. *Enabling Incrementality in the Implicit Hitting Set Approach to MaxSAT Under Changing Weights*. CP 2021.
 * Jessica Davies. *Solving MaxSAT by Decoupling Optimization and Satisfaction*. Doctoral dissertation, 2014.
+* Jessica Davies, Fahiem Bacchus. *Exploiting the power of MIP solvers in MAXSAT*. International Conference on Theory and Applications of Satisfiability Testing, 2013.
+* Nina Narodytska, Fahiem Bacchus. *Maximum satisfiability using core-guided MaxSAT resolution*. Proceedings of the AAAI Conference on Artificial Intelligence 28(1), 2014.
+* Antonio Morgado, Mark Liffiton, Joao Marques-Silva. *MaxSAT-based MCS enumeration*. Haifa Verification Conference, 2012.
+* Joao Marques-Silva, Jordi Planes. *Algorithms for maximum satisfiability using unsatisfiable cores*. Proceedings of the Conference on Design, Automation and Test in Europe, 2008.
+* Alexander Nadel. *TT-Open-WBO-Inc: an efficient anytime MaxSAT solver*. Journal on Satisfiability, Boolean Modelling and Computation 15(1), 2024.
+* Alexander Nadel. *Polarity and Variable Selection Heuristics for SAT-Based Anytime MaxSAT: System Description*. Journal on Satisfiability, Boolean Modelling and Computation 12(1), 2020.

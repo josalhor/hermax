@@ -1,35 +1,11 @@
 Developer Docs
-=======================
-
-Build And Compilation
----------------------
+==============
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
 
    compilation
-   bindings
-
-Testing
--------
-
-.. toctree::
-   :maxdepth: 2
-
    testing
-
-Subprocess And Runtime
-----------------------
-
-.. toctree::
-   :maxdepth: 2
-
+   modeling_internal_overview
+   bindings
    incomplete_subprocess
-
-Project Notes
--------------
-
-.. toctree::
-   :maxdepth: 2
-
-   acknowledgments

@@ -46,7 +46,7 @@ def test_redundant_partition_skips_pb_backend(monkeypatch, backend, weight):
     def reject(*args, **kwargs):
         raise AssertionError("a redundant PB was routed to an encoder")
 
-    monkeypatch.setattr(pbamo, "choose_portfolio", reject)
+    monkeypatch.setattr(pbamo, "_choose_portfolio_prepared", reject)
     monkeypatch.setattr(pbamo, "choose_cardinality_portfolio", reject)
     lits = list(range(1, 201))
     cnf = backend.auto_leq(

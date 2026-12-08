@@ -14,6 +14,20 @@ namespace structuredpb {
 struct EncodeOptions {
     int top_id = 0;
     hermax::clauses::Memory clause_memory;
+    std::vector<int> conditions;
+    bool track_enforcement = false;
+
+    int effective_top_id(const GroupedLeqConstraint& constraint) const {
+        if (!conditions.empty() && constraint.emit_amo)
+            throw std::invalid_argument("conditional encoding requires caller-owned AMOs");
+        int top = constraint.effective_top_id(top_id);
+        for (int lit : conditions) {
+            if (!lit || lit == std::numeric_limits<int>::min())
+                throw std::invalid_argument("invalid conditional literal ID");
+            top = std::max(top, std::abs(lit));
+        }
+        return top;
+    }
 };
 
 struct EncodeStats {
@@ -24,7 +38,9 @@ struct EncodeStats {
 struct EncodeResult {
     CnfFormula cnf;
     EncodeStats stats;
-    explicit EncodeResult(hermax::clauses::Memory memory = {}) : cnf(memory) {}
+    explicit EncodeResult(hermax::clauses::Memory memory = {},
+                          const std::vector<int>& conditions = {}, bool track_enforcement = false)
+        : cnf(memory, conditions, track_enforcement) {}
 };
 
 class Encoder {

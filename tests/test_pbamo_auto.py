@@ -106,12 +106,12 @@ def test_overlap_partition_dynamic_future_beats_paper_baseline_on_known_case(pba
     )
 
 
-def test_auto_leq_routes_to_pblib(monkeypatch, pbamo_module) -> None:
+def test_auto_leq_small_structured_routes_to_mdd(monkeypatch, pbamo_module) -> None:
     import hermax.internal.pb as pb_mod
 
     called = {"pblib": 0, "structured": 0}
     orig_pb_leq = pb_mod.PBEnc.leq
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_pb(*args, **kwargs):
         called["pblib"] += 1
@@ -122,7 +122,7 @@ def test_auto_leq_routes_to_pblib(monkeypatch, pbamo_module) -> None:
         return orig_structured_leq(*args, **kwargs)
 
     monkeypatch.setattr(pb_mod.PBEnc, "leq", staticmethod(wrapped_pb))
-    monkeypatch.setattr(pbamo_module.PBAMOEnc, "leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
+    monkeypatch.setattr(pbamo_module.PBAMOEnc, "_encode_grouped_leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
 
     pbamo_module.PBAMOEnc.auto_leq(
         lits=[1, 2, 3, 4],
@@ -131,7 +131,7 @@ def test_auto_leq_routes_to_pblib(monkeypatch, pbamo_module) -> None:
         amo_groups=[[1, 2], [2, 3]],
     )
 
-    assert called == {"pblib": 1, "structured": 0}
+    assert called == {"pblib": 0, "structured": 1}
 
 
 def test_auto_leq_unit_weights_routes_to_card(monkeypatch, pbamo_module) -> None:
@@ -139,7 +139,7 @@ def test_auto_leq_unit_weights_routes_to_card(monkeypatch, pbamo_module) -> None
 
     called = {"card": 0, "structured": 0}
     orig_card_atmost = card_mod.CardEnc.atmost
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_card(*args, **kwargs):
         called["card"] += 1
@@ -150,7 +150,7 @@ def test_auto_leq_unit_weights_routes_to_card(monkeypatch, pbamo_module) -> None
         return orig_structured_leq(*args, **kwargs)
 
     monkeypatch.setattr(card_mod.CardEnc, "atmost", staticmethod(wrapped_card))
-    monkeypatch.setattr(pbamo_module.PBAMOEnc, "leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
+    monkeypatch.setattr(pbamo_module.PBAMOEnc, "_encode_grouped_leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
 
     pbamo_module.PBAMOEnc.auto_leq(
         lits=list(range(1, 13)),
@@ -167,7 +167,7 @@ def test_auto_leq_unit_weights_routes_to_structured(monkeypatch, pbamo_module) -
 
     called = {"card": 0, "structured": 0}
     orig_card_atmost = card_mod.CardEnc.atmost
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_card(*args, **kwargs):
         called["card"] += 1
@@ -178,7 +178,7 @@ def test_auto_leq_unit_weights_routes_to_structured(monkeypatch, pbamo_module) -
         return orig_structured_leq(*args, **kwargs)
 
     monkeypatch.setattr(card_mod.CardEnc, "atmost", staticmethod(wrapped_card))
-    monkeypatch.setattr(pbamo_module.PBAMOEnc, "leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
+    monkeypatch.setattr(pbamo_module.PBAMOEnc, "_encode_grouped_leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
 
     pbamo_module.PBAMOEnc.auto_leq(
         lits=list(range(1, 13)),
@@ -197,7 +197,7 @@ def test_auto_leq_unit_weights_routes_through_cardinality_path(monkeypatch, pbam
     called = {"card": 0, "pb": 0, "structured": 0}
     orig_card_atmost = card_mod.CardEnc.atmost
     orig_pb_leq = pb_mod.PBEnc.leq
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_card(*args, **kwargs):
         called["card"] += 1
@@ -213,7 +213,7 @@ def test_auto_leq_unit_weights_routes_through_cardinality_path(monkeypatch, pbam
 
     monkeypatch.setattr(card_mod.CardEnc, "atmost", staticmethod(wrapped_card))
     monkeypatch.setattr(pb_mod.PBEnc, "leq", staticmethod(wrapped_pb))
-    monkeypatch.setattr(pbamo_module.PBAMOEnc, "leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
+    monkeypatch.setattr(pbamo_module.PBAMOEnc, "_encode_grouped_leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
 
     pbamo_module.PBAMOEnc.auto_leq(
         lits=list(range(1, 13)),
@@ -230,7 +230,7 @@ def test_auto_leq_routes_to_structured(monkeypatch, pbamo_module) -> None:
 
     called = {"pblib": 0, "structured": 0}
     orig_pb_leq = pb_mod.PBEnc.leq
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_pb(*args, **kwargs):
         called["pblib"] += 1
@@ -241,7 +241,7 @@ def test_auto_leq_routes_to_structured(monkeypatch, pbamo_module) -> None:
         return orig_structured_leq(*args, **kwargs)
 
     monkeypatch.setattr(pb_mod.PBEnc, "leq", staticmethod(wrapped_pb))
-    monkeypatch.setattr(pbamo_module.PBAMOEnc, "leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
+    monkeypatch.setattr(pbamo_module.PBAMOEnc, "_encode_grouped_leq", classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)))
 
     pbamo_module.PBAMOEnc.auto_leq(
         lits=list(range(1, 13)),
@@ -258,7 +258,7 @@ def test_auto_eq_routes_to_pblib_equals(monkeypatch, pbamo_module) -> None:
 
     called = {"pblib_eq": 0, "structured_leq": 0}
     orig_pb_eq = pb_mod.PBEnc.equals
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_pb_eq(*args, **kwargs):
         called["pblib_eq"] += 1
@@ -271,7 +271,7 @@ def test_auto_eq_routes_to_pblib_equals(monkeypatch, pbamo_module) -> None:
     monkeypatch.setattr(pb_mod.PBEnc, "equals", staticmethod(wrapped_pb_eq))
     monkeypatch.setattr(
         pbamo_module.PBAMOEnc,
-        "leq",
+        "_encode_grouped_leq",
         classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)),
     )
 
@@ -289,7 +289,7 @@ def test_auto_eq_routes_to_structured_when_overlap_is_nontrivial(monkeypatch, pb
 
     called = {"pblib_eq": 0, "structured_leq": 0}
     orig_pb_eq = pb_mod.PBEnc.equals
-    orig_structured_leq = pbamo_module.PBAMOEnc.leq
+    orig_structured_leq = pbamo_module.PBAMOEnc._encode_grouped_leq
 
     def wrapped_pb_eq(*args, **kwargs):
         called["pblib_eq"] += 1
@@ -302,7 +302,7 @@ def test_auto_eq_routes_to_structured_when_overlap_is_nontrivial(monkeypatch, pb
     monkeypatch.setattr(pb_mod.PBEnc, "equals", staticmethod(wrapped_pb_eq))
     monkeypatch.setattr(
         pbamo_module.PBAMOEnc,
-        "leq",
+        "_encode_grouped_leq",
         classmethod(lambda cls, *a, **kw: wrapped_structured(*a, **kw)),
     )
 

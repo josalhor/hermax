@@ -114,7 +114,7 @@ bool encode_sparse_rows(const GroupedLeqConstraint& constraint, const WeightMap&
         for (int lit : constraint.groups[gi]) {
             const auto weight = weights.at(lit);
             if (weight > static_cast<Weight>(k)) {
-                cnf.add_clause({-lit});
+                cnf.add_enforcement({-lit});
                 continue;
             }
             const int w = static_cast<int>(weight);
@@ -129,7 +129,7 @@ bool encode_sparse_rows(const GroupedLeqConstraint& constraint, const WeightMap&
                 }
                 const int overflow = var(gi - 1, k - w + 1);
                 if (overflow)
-                    cnf.add_clause({-overflow, -lit});
+                    cnf.add_enforcement({-overflow, -lit});
             }
         }
     }
@@ -555,13 +555,13 @@ bool encode_domain_rows(const GroupedLeqConstraint& constraint, const WeightMap&
             for (std::size_t j = bucket.first; j < bucket.end; ++j) {
                 const int lit = group.literals[j];
                 if (!bucket.weight)
-                    cnf.add_clause({-lit});
+                    cnf.add_enforcement({-lit});
                 else if (plan.overflow[b]) {
                     const int input = in_vars[plan.overflow[b]];
                     if (input == lit)
-                        cnf.add_clause({-lit});
+                        cnf.add_enforcement({-lit});
                     else if (input != -lit)
-                        cnf.add_clause({-input, -lit});
+                        cnf.add_enforcement({-input, -lit});
                 }
             }
         }
@@ -589,9 +589,9 @@ bool encode_quotient_rows(const GroupedLeqConstraint& constraint, const WeightMa
 EncodeResult GswcEncoder::encode(const GroupedLeqConstraint& input,
                                  const EncodeOptions& options) const {
     input.validate();
-    const int top_id = input.effective_top_id(options.top_id);
+    const int top_id = options.effective_top_id(input);
 
-    EncodeResult result(options.clause_memory);
+    EncodeResult result(options.clause_memory, options.conditions, options.track_enforcement);
     VariableManager vm(top_id);
     result.cnf.num_vars = top_id;
     add_amo_groups(input, result.cnf, vm);
@@ -679,7 +679,7 @@ EncodeResult GswcEncoder::encode(const GroupedLeqConstraint& input,
         for (int lit : constraint.groups[i]) {
             const auto weight = weights.at(lit);
             if (weight > static_cast<Weight>(k)) {
-                result.cnf.add_clause({-lit});
+                result.cnf.add_enforcement({-lit});
                 continue;
             }
             const int w = static_cast<int>(weight);
@@ -689,7 +689,7 @@ EncodeResult GswcEncoder::encode(const GroupedLeqConstraint& input,
                 result.cnf.add_clause({-in.var(t), -lit, out.var(t + w)});
             const int overflow = k - w + 1;
             if (overflow >= in.lo && overflow <= in.hi)
-                result.cnf.add_clause({-in.var(overflow), -lit});
+                result.cnf.add_enforcement({-in.var(overflow), -lit});
         }
     }
 

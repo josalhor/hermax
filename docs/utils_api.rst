@@ -26,6 +26,12 @@ would touch padded wires.
 
 .. autofunction:: hermax.utils.apply_sorting_network_layers
 
+.. autofunction:: hermax.utils.batcher_odd_even_unary_add_network
+
+.. autofunction:: hermax.utils.batcher_odd_even_unary_add_network_layers
+
+.. autofunction:: hermax.utils.apply_unary_add_network
+
 .. autoclass:: hermax.utils.SortingNetwork
    :members:
    :undoc-members:

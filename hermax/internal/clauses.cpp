@@ -402,8 +402,10 @@ PyObject *storage_concat(PyObject *left, PyObject *right) {
     });
 }
 
-PyObject *storage_with_literal(Storage *self, PyObject *raw_gate) {
+PyObject *storage_with_literal(Storage *self, PyObject *args) {
     return checked([&]() -> PyObject * {
+        PyObject *raw_gate, *indices = Py_None;
+        if (!PyArg_ParseTuple(args, "O|O:with_literal", &raw_gate, &indices)) return nullptr;
         Ref gate = literal(raw_gate);
         if (!gate) return nullptr;
         int overflow = 0;
@@ -413,7 +415,27 @@ PyObject *storage_with_literal(Storage *self, PyObject *raw_gate) {
         SharedData result = empty_data();
         SharedData snapshot = self->data;
         const auto &source = *snapshot;
+        std::vector<size_t> selected;
+        if (indices != Py_None) {
+            Ref seq(PySequence_Fast(indices, "enforcement indices must be a sequence"));
+            if (!seq) return nullptr;
+            for (Py_ssize_t j = 0; j < PySequence_Fast_GET_SIZE(seq.get()); ++j) {
+                size_t index = PyLong_AsSize_t(PySequence_Fast_GET_ITEM(seq.get(), j));
+                if (PyErr_Occurred()) return nullptr;
+                if (index >= source.size() || (!selected.empty() && index <= selected.back())) {
+                    PyErr_SetString(PyExc_ValueError, "invalid enforcement indices");
+                    return nullptr;
+                }
+                selected.push_back(index);
+            }
+        }
+        size_t next = 0;
         for (size_t i = 0; i < source.size(); ++i) {
+            if (indices != Py_None && (next == selected.size() || selected[next] != i)) {
+                result->append_row(source, i);
+                continue;
+            }
+            ++next;
             if (wide_gate || source.wide.count(i)) {
                 Ref row(source.row(i));
                 if (!row) return nullptr;
@@ -456,7 +478,7 @@ PyObject *storage_max_var(Storage *self, void *) {
 PyMethodDef methods[] = {
     {"append", reinterpret_cast<PyCFunction>(storage_append), METH_O, nullptr},
     {"extend", reinterpret_cast<PyCFunction>(storage_extend), METH_O, nullptr},
-    {"with_literal", reinterpret_cast<PyCFunction>(storage_with_literal), METH_O, nullptr},
+    {"with_literal", reinterpret_cast<PyCFunction>(storage_with_literal), METH_VARARGS, nullptr},
     {"iter_from", reinterpret_cast<PyCFunction>(storage_iter_from), METH_O, nullptr},
     {"to_lists", reinterpret_cast<PyCFunction>(storage_to_lists), METH_NOARGS, nullptr},
     {"export", reinterpret_cast<PyCFunction>(storage_export), METH_NOARGS, nullptr},

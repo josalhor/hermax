@@ -9,14 +9,15 @@ from .expressions import ClauseGroup, Literal, _ensure_model
 
 
 class LiteralDefinitions:
-    __slots__ = ("canonical", "pending", "realized", "posted", "active")
+    __slots__ = ("canonical", "pending", "realized", "posted", "active", "explicit")
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.canonical: dict[object, Literal] = {}
         self.pending: dict[int, ClauseGroup] = {}
         self.realized: set[int] = set()
         self.posted: set[int] = set()
         self.active: set[int] = set()
+        self.explicit: dict[int, tuple[tuple[int, ...], range]] = {}
 
     def lookup(self, key):
         return self.canonical.get(key)
@@ -46,6 +47,31 @@ class LiteralDefinitions:
                 self.pending.pop(lit.id, None)
             raise
 
+    def publish_packed(self, model, group, first_id, top_id, dependencies):
+        """Publish a trusted packed encoder delta with explicit dependencies.
+
+        All new IDs have definitions in the group. Dependencies are older
+        IDs referenced by the group, so realization need not scan its rows
+        or construct Python Literal objects for internal signals.
+        """
+        _ensure_model(model, group)
+        ids = range(first_id, top_id + 1)
+        if not ids or first_id <= 0 or top_id > model._top_id():
+            raise ValueError("Invalid packed definition ID interval.")
+        if any(not 0 < dep < first_id for dep in dependencies):
+            raise ValueError("Packed definition dependencies must be older IDs.")
+        if any(i in self.pending for i in ids):
+            raise RuntimeError("Packed definition overlaps an existing signal.")
+        key = id(group)
+        try:
+            self.explicit[key] = (tuple(dependencies), ids)
+            self.pending.update(dict.fromkeys(ids, group))
+        except BaseException:
+            self.explicit.pop(key, None)
+            for i in ids:
+                self.pending.pop(i, None)
+            raise
+
     def register(self, model, lit: Literal, group: ClauseGroup) -> None:
         """Register deferred definition clauses for ``lit``.
 
@@ -63,6 +89,9 @@ class LiteralDefinitions:
         self.pending[lit.id] = ClauseGroup(model, [*existing._enforcement_rows(), *group._enforcement_rows()])
 
     def realize(self, model, lit: Literal) -> None:
+        self.realize_id(model, lit.id)
+
+    def realize_id(self, model, root_id: int) -> None:
         pending = self.pending
         realized = self.realized
         active = self.active
@@ -70,6 +99,10 @@ class LiteralDefinitions:
         stack = []
 
         def dependencies(group):
+            explicit = self.explicit.get(id(group))
+            if explicit is not None:
+                yield from explicit[0]
+                return
             for clause in group._enforcement_rows():
                 yield from clause
 
@@ -86,7 +119,7 @@ class LiteralDefinitions:
             return True
 
         try:
-            visit(lit.id)
+            visit(root_id)
             while stack:
                 lit_id, group, literals = stack[-1]
                 for dim in literals:
@@ -96,6 +129,9 @@ class LiteralDefinitions:
                     if id(group) not in posted:
                         model._hard.extend(group._enforcement_rows())
                         posted.add(id(group))
+                        explicit = self.explicit.get(id(group))
+                        if explicit is not None:
+                            realized.update(explicit[1])
                     realized.add(lit_id)
                     active.discard(lit_id)
                     stack.pop()
@@ -106,26 +142,22 @@ class LiteralDefinitions:
         if len(self.realized) == len(self.pending):
             return
         for lit_id in list(self.pending):
-            lit = model._find_literal_by_id(int(lit_id))
-            if lit is not None:
-                self.realize(model, lit)
+            if lit_id not in self.realized:
+                self.realize_id(model, lit_id)
 
     def realize_in(self, model, group: Iterable[Sequence[int]]) -> None:
         pending_defs = self.pending
         if len(self.realized) == len(pending_defs):
             return
         realized_defs = self.realized
-        ensure_realized = self.realize
+        ensure_realized = self.realize_id
         pending_contains = pending_defs.__contains__
         realized_contains = realized_defs.__contains__
-        get_lit = model._find_literal_by_id
         rows = group._enforcement_rows() if isinstance(group, ClauseGroup) else group
         for clause in rows:
             for dim in clause:
                 lit_id = dim if dim > 0 else -dim
                 if realized_contains(lit_id) or not pending_contains(lit_id):
                     continue
-                lit = get_lit(lit_id)
-                if lit is not None:
-                    ensure_realized(model, lit)
+                ensure_realized(model, lit_id)
 

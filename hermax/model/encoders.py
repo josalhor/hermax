@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import reduce, partial
 from typing import Iterable, Mapping, Optional, Sequence
 from hermax.encoder._packed import _ModelPBCompiler
+from ._compiled_constraint import CompiledConstraint
 from hermax.encoder import _weighted_sum
 from hermax.encoder._cardinality_policy import reified_equality_lower_bound
 from ._integer_sum import compile_sum, compile_binary_sum, addition_encoding
@@ -21,10 +22,7 @@ from hermax.internal.pb_normalize import normalize_signed_terms, reduce_positive
 
 from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
-    from .expressions import *
-    from .variables import *
-    from .encoders import *
-    from .core import *
+    from .core import Model
 
 from .expressions import *
 from .expressions import _detection_error, _nonlinear_error, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr
@@ -105,8 +103,8 @@ class EncodingProfile:
     def current_event(self) -> EncodingEvent | None:
         return self._active_stack[-1] if self._active_stack else None
 
-    def _summary(self, key_fn) -> dict[str, dict[str, object]]:
-        out: dict[str, dict[str, object]] = {}
+    def _summary(self, key_fn) -> dict[str, dict[str, int | float]]:
+        out: dict[str, dict[str, int | float]] = {}
         for ev in self.events:
             key = str(key_fn(ev))
             row = out.setdefault(
@@ -131,10 +129,10 @@ class EncodingProfile:
                 row["failures"] = int(row["failures"]) + 1
         return out
 
-    def summary_by_kind(self) -> dict[str, dict[str, object]]:
+    def summary_by_kind(self) -> dict[str, dict[str, int | float]]:
         return self._summary(lambda ev: ev.kind)
 
-    def summary_by_label(self) -> dict[str, dict[str, object]]:
+    def summary_by_label(self) -> dict[str, dict[str, int | float]]:
         return self._summary(lambda ev: ev.label if ev.label is not None else "<none>")
 
 
@@ -1049,6 +1047,7 @@ class _EncoderDispatch:
             cost = count_clause_upper(len(bool_lits), thresholds)
             if policy.exceeds_limits(clauses=cost):
                 return None
+            ge_cache: _CountOutputs | None
             clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(
                 model, bool_lits, thresholds=thresholds, shared=shared,
             )
@@ -1094,11 +1093,11 @@ class _EncoderDispatch:
             affine = semantic_affine_pair(lhs, rhs)
             if affine is None:
                 return None
-            _, bound, _, booleans = _affine_pb_normalization(affine, op)
+            _, bound, _, affine_booleans = _affine_pb_normalization(affine, op)
             if bound != 0:
                 return None
             return ClauseGroup(model, [
-                *(Clause(model, [~lit]) for _,lit in booleans),
+                *(Clause(model, [~lit]) for _, lit in affine_booleans),
                 *(Clause(model, [x <= x.lb if c > 0 else x >= x.ub])
                   for x,c in affine.items),
             ])
@@ -1175,9 +1174,10 @@ class _EncoderDispatch:
                 )
             cached = model._pb_clause_cache.get(cache_key)
             if cached is not None:
-                return cached
+                return cached.materialize()
 
-            available, used, groups = set(lits), set(), []
+            available, groups = set(lits), []
+            used: set[int] = set()
             complete = (tuple(group) for group, full in model._structure_facts.eo.project(available) if full)
             for group in sorted(complete, key=lambda g: (-len(g), g)):
                 if not used.intersection(map(abs, group)):
@@ -1193,12 +1193,14 @@ class _EncoderDispatch:
             values = {value: model._lit_to_dimacs(total == value) for value in possible}
             thresholds = [model._lit_to_dimacs(lit) for lit in total._threshold_lits]
             cnf = _weighted_sum.encode_best(plans, thresholds, model._top_id(), values)
+            if cnf is None:
+                continue
             model._debug(
                 model.DEBUG_COMPILE,
                 f"encode path=fast_weighted_sum_eq clauses={len(cnf.clauses)}",
             )
             result = model._cnfplus_to_clausegroup(cnf)
-            model._pb_clause_cache[cache_key] = result
+            model._pb_clause_cache[cache_key] = CompiledConstraint.from_group(result)
             return result
         return None
 
@@ -1542,6 +1544,24 @@ class _EncoderDispatch:
 
     @staticmethod
     def compile_lowered(model, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()):
+        return _EncoderDispatch._compile_lowered(
+            model, lhs, op, rhs, normalized=normalized,
+            specialized_checked=specialized_checked, conditions=conditions,
+        )
+
+    @staticmethod
+    def compile_template(model, lhs, op, rhs, *, normalized=None, specialized_checked=False):
+        result = _EncoderDispatch._compile_lowered(
+            model, lhs, op, rhs, normalized=normalized,
+            specialized_checked=specialized_checked, track_enforcement=True,
+        )
+        if isinstance(result, CompiledConstraint):
+            return result
+        return CompiledConstraint.from_group(result)
+
+    @staticmethod
+    def _compile_lowered(model, lhs, op, rhs, *, normalized=None, specialized_checked=False,
+                         conditions=(), track_enforcement=False):
         def guarded(group):
             for condition in conditions:
                 group = group.only_if(condition)
@@ -1580,6 +1600,11 @@ class _EncoderDispatch:
         oriented, weights, comparator, bound = normalized.for_batch()
         lits = [model._lit_to_dimacs(lit) for lit in oriented]
         if comparator == "<=":
+            if track_enforcement:
+                return model._compiled_pb_from_encoding(_ModelPBCompiler._compile_prepared(
+                    lits, list(weights), bound, "<=", model._structure_facts,
+                    model._top_id(), track_enforcement=True,
+                ))
             return _EncoderDispatch._compile_structured_auto_leq(
                 model, lits, weights, bound, **({"conditions": conditions} if conditions else {}),
             )

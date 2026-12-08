@@ -40,7 +40,7 @@ inline bool emit_if_capacity_redundant(const GroupedLeqConstraint& input,
     if (overweight) {
         for (const auto& term : input.terms)
             if (term.weight > input.bound)
-                cnf.add_clause({-term.lit});
+                cnf.add_enforcement({-term.lit});
     }
     return true;
 }
@@ -69,7 +69,7 @@ inline PreprocessedLeq preprocess_leq(const GroupedLeqConstraint& input, CnfForm
         auto current = weights.find(term.lit);
         const Weight common = std::min(current->second, opposite->second);
         if (common > output.bound) {
-            cnf.add_clause({});
+            cnf.add_enforcement({});
             return result;
         }
         output.bound -= common;
@@ -82,7 +82,7 @@ inline PreprocessedLeq preprocess_leq(const GroupedLeqConstraint& input, CnfForm
         if (!weight)
             continue;
         if (weight > output.bound)
-            cnf.add_clause({-term.lit});
+            cnf.add_enforcement({-term.lit});
         else
             output.terms.push_back({term.lit, weight});
     }

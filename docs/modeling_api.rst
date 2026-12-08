@@ -38,6 +38,29 @@ Core Objects
 PB Layer
 --------
 
+.. autofunction:: hermax.model.sum_expr
+
+.. autoclass:: hermax.model.IncrementalCount
+   :members:
+
+For repeated bounds on a Boolean count, use ``model.count(xs)`` rather
+than rebuilding a comparison of ``sum_expr(xs)``. Comparisons against
+integer constants return exact literals, usable in hard constraints,
+assumptions, reification and objectives.
+
+.. code-block:: python
+
+   count = model.count(xs)
+   model.solve(assumptions=[count <= 5])
+   model.solve(assumptions=[count <= 10])
+   model &= count >= 2
+   larger = count.extend(ys)
+   model.solve(assumptions=[larger <= 8])
+
+Extension and merging return new counts. Previously posted constraints
+continue to refer to the original input occurrences. Hard bounds cannot
+be relaxed simply by posting a new, weaker bound.
+
 .. autoclass:: hermax.model.Term
    :members:
 
@@ -45,6 +68,15 @@ PB Layer
    :members:
 
 .. autoclass:: hermax.model.PBConstraint
+   :members:
+
+.. autoclass:: hermax.model.IntRelation
+   :members:
+
+.. autoclass:: hermax.model.AbsExpr
+   :members:
+
+.. autoclass:: hermax.model.ScaleExpr
    :members:
 
 .. autoclass:: hermax.model.DivExpr
@@ -58,6 +90,9 @@ PB Layer
 
 Typed Variables
 ---------------
+
+.. autoclass:: hermax.model.IntSetVar
+   :members:
 
 .. autoclass:: hermax.model.EnumVar
    :members:
@@ -80,6 +115,9 @@ Collections
 .. autoclass:: hermax.model.IntVector
    :members:
 
+.. autoclass:: hermax.model.IntSetVector
+   :members:
+
 .. autoclass:: hermax.model.BoolDict
    :members:
 
@@ -87,6 +125,9 @@ Collections
    :members:
 
 .. autoclass:: hermax.model.IntDict
+   :members:
+
+.. autoclass:: hermax.model.IntSetDict
    :members:
 
 .. autoclass:: hermax.model.BoolMatrix
@@ -98,10 +139,25 @@ Collections
 .. autoclass:: hermax.model.IntMatrix
    :members:
 
+.. autoclass:: hermax.model.BoolMatrixView
+   :members:
+
+.. autoclass:: hermax.model.EnumMatrixView
+   :members:
+
+.. autoclass:: hermax.model.IntMatrixView
+   :members:
+
 Decode / Solve Results
 ----------------------
 
 .. autoclass:: hermax.model.AssignmentView
+   :members:
+
+.. autoclass:: hermax.model.EncodingEvent
+   :members:
+
+.. autoclass:: hermax.model.EncodingProfile
    :members:
 
 .. autoclass:: hermax.model.SolveResult

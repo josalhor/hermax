@@ -95,6 +95,8 @@ class CoreTrailSolver {
     void set_soft(int lit, Weight weight);
     void add_soft_unit(int lit, Weight weight);
 
+    void flush();
+
     // Solve API
     bool solve(const std::vector<int>& assumptions = {}, bool raise_on_abnormal = false,
                std::optional<double> time_limit = std::nullopt);

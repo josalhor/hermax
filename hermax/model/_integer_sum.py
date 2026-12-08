@@ -160,8 +160,8 @@ def compile_sum(
         or policy.exceeds_limits(clauses=sum(plan.clauses for plan in plans))
     )
     if len(items) >= 3 and max(widths, default=0) > 1:
-        orientations, direct_bound = reduced.oriented(comparator)
-        orientations = list(orientations)
+        direct_orientations, direct_bound = reduced.oriented(comparator)
+        orientations = list(direct_orientations)
         normalized_op = "<=" if comparator == ">=" else comparator
         baseline_clauses, baseline_variables = (
             _binary_sum_cost(widths, cached) if binary_fallback else

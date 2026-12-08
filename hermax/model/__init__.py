@@ -5,6 +5,7 @@ from .expressions import (
 )
 from .encoders import EncodingEvent, EncodingProfile
 from .core import SolveResult, SoftRef, Model
+from ._incremental_counting import IncrementalCount
 from ._objective import ObjectiveTerm
 from .variables import (
     IntSetVar, EnumVar, IntVar, IntervalVar, BoolVector, EnumVector,
@@ -33,6 +34,7 @@ __all__ = [
     "SoftRef",
     "ObjectiveTerm",
     "Model",
+    "IncrementalCount",
     "IntSetVar",
     "EnumVar",
     "IntVar",

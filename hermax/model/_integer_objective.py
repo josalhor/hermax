@@ -52,7 +52,7 @@ def lower_integer_objective(expr: "PBExpr | IntVar", model: "Model") -> PBExpr:
         for term in terms:
             removed.add(id(term))
             if not term.literal.polarity:
-                constant += term.coefficient
+                constant += int(term.coefficient)
         replacements.extend(_binary_terms(owner, coefficient))
     if not removed:
         return expr

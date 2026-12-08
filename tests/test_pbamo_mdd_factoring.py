@@ -100,3 +100,81 @@ def test_root_elimination_preserves_literal_alias(lit):
     clauses, top = _pbamo.encode_leq([(lit, 5), (2, 7)], [[lit], [2]], 8, 12, "mdd", False)
     assert clauses == [[-lit, -2]]
     assert top == 12
+
+
+# Original, unfactored transition clauses, before introducing run signals.
+# Include a distinct-coefficient case to pin general transition sharing.
+_TRANSITION_CASES = [
+    (5, [1, 1, 1], 2, 21, [
+        [-13, 16], [-14, 16], [-15, 16], [-16, -10, 17], [-16, -11, 17],
+        [-16, -12, 17], [-17, -7], [-17, -8], [-17, -9], [-16, 18],
+        [-10, 18], [-11, 18], [-12, 18], [-17, 19], [-18, -7, 19],
+        [-18, -8, 19], [-18, -9, 19], [-19, -4], [-19, -5], [-19, -6],
+        [-18, 20], [-7, 20], [-8, 20], [-9, 20], [-19, 21],
+        [-20, -4, 21], [-20, -5, 21], [-20, -6, 21], [-21, -1], [-21, -2],
+        [-21, -3],
+    ]),
+    (6, [100, 101, 102], 350, 27, [
+        [-18, 19], [-17, 19], [-16, 19], [-19, -15, 20], [-19, -14, 20],
+        [-19, -13, 20], [-20, -12, 21], [-20, -11, 21], [-20, -10, 21], [-21, -9],
+        [-21, -8], [-21, -7], [-19, 22], [-15, 22], [-14, 22],
+        [-13, 22], [-20, 23], [-22, -12, 23], [-22, -11, 23], [-22, -10, 23],
+        [-21, 24], [-23, -9, 24], [-23, -8, 24], [-23, -7, 24], [-24, -6],
+        [-24, -5], [-24, -4], [-22, 25], [-12, 25], [-11, 25],
+        [-10, 25], [-23, 26], [-25, -9, 26], [-25, -8, 26], [-25, -7, 26],
+        [-24, 27], [-26, -6, 27], [-26, -5, 27], [-26, -4, 27], [-27, -3],
+        [-27, -2], [-27, -1],
+    ]),
+]
+
+@pytest.mark.parametrize("n,weights,bound,old_top,original", _TRANSITION_CASES)
+@pytest.mark.parametrize("signed", [False, True])
+@pytest.mark.parametrize("emit_amo", [False, True])
+def test_transition_sharing_preserves_all_original_variables(
+    n, weights, bound, old_top, original, signed, emit_amo
+):
+    width = len(weights)
+    size = n * width
+    lits = [(-i if signed and i % 2 else i) for i in range(1, size + 1)]
+    groups = [lits[i:i + width] for i in range(0, size, width)]
+    amos = [[-a, -b] for group in groups for a, b in itertools.combinations(group, 2)]
+
+    def rename(lit):
+        if abs(lit) > size:
+            return lit
+        return lits[abs(lit) - 1] if lit > 0 else -lits[abs(lit) - 1]
+
+    previous = [[rename(lit) for lit in row] for row in original]
+    args = (list(zip(lits, weights * n)), groups, bound, size, "mdd", emit_amo)
+    clauses, top = _pbamo.encode_leq(*args)
+    packed, packed_top = _pbamo._encode_leq_packed(*args)
+    assert list(map(tuple, packed)) == list(map(tuple, clauses))
+    assert packed_top == top > old_top
+    assert len(clauses) + top < len(previous) + old_top + (len(amos) if emit_amo else 0)
+    previous += amos
+    if not emit_amo:
+        clauses += amos
+
+    # Every old clause survives or is recovered by resolving through a
+    # fresh signal. Conversely, assign each signal the OR of its inputs.
+    old_rows = {frozenset(row) for row in previous}
+    new_rows = {frozenset(row) for row in clauses}
+    recovered = set(new_rows)
+    for var in range(old_top + 1, top + 1):
+        inputs = [row - {var} for row in new_rows if var in row]
+        uses = [row - {-var} for row in new_rows if -var in row]
+        assert inputs and uses
+        assert all(len(row) == 1 and all(abs(l) <= size for l in row) for row in inputs)
+        assert all(all(abs(l) <= old_top for l in row) for row in uses)
+        recovered.update(a | b for a in inputs for b in uses)
+    assert old_rows == {row for row in recovered if all(abs(l) <= old_top for l in row)}
+
+    # Exhaustive zero-, one- and two-variable assumptions, including
+    # auxiliary-only assumptions; compare the whole old-variable closure.
+    for count in range(3):
+        for variables in itertools.combinations(range(1, old_top + 1), count):
+            for signs in itertools.product((-1, 1), repeat=count):
+                assumptions = [v * sign for v, sign in zip(variables, signs)]
+                before = unit_closure(previous, assumptions)
+                after = unit_closure(clauses, assumptions)
+                assert before == (None if after is None else {l for l in after if abs(l) <= old_top})

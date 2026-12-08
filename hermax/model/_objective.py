@@ -118,13 +118,13 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
             return scaled if coefficient > 0 else -scaled
 
         if isinstance(expr, IntVar):
-            expr = lower_integer_objective(expr, model) * quantize(1)
+            lowered: PBExpr = lower_integer_objective(expr, model) * quantize(1)
         else:
-            integer_coefficients = {}
-            for coefficient, integer in expr.int_terms:
+            integer_coefficients: dict[int, tuple[int, IntVar | _LazyIntExpr]] = {}
+            for integer_coefficient, integer in expr.int_terms:
                 old, _ = integer_coefficients.get(id(integer), (0, integer))
-                integer_coefficients[id(integer)] = (old + coefficient, integer)
-            expr = lower_integer_objective(PBExpr(
+                integer_coefficients[id(integer)] = (old + integer_coefficient, integer)
+            lowered = lower_integer_objective(PBExpr(
                 model,
                 [Term(quantize(t.coefficient), t.literal) for t in expr.terms
                  if abs(t.coefficient) > (FLOAT_ZERO_TOL if isinstance(t.coefficient, float) else 0)],
@@ -133,11 +133,11 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
             ), model)
         weight = 1
     else:
-        expr = lower_integer_objective(expr, model)
+        lowered = lower_integer_objective(expr, model)
 
     lit_weights: dict[int, int | float] = {}
-    offset = weight * expr.constant
-    for term in expr.terms:
+    offset = weight * lowered.constant
+    for term in lowered.terms:
         coefficient = term.coefficient
         if abs(coefficient) <= (FLOAT_ZERO_TOL if isinstance(coefficient, float) else 0):
             continue

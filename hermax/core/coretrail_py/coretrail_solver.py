@@ -156,6 +156,10 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
     def add_soft_unit(self, lit: int, weight: int) -> None:
         self.set_soft(lit, self._normalize_positive_weight(weight))
 
+    def flush(self) -> None:
+        self._require_open()
+        self.solver.flush()
+
     def solve(self, assumptions=None, raise_on_abnormal=False, time_limit=None) -> bool:
         self._require_open()
         limit = validate_time_limit(time_limit)

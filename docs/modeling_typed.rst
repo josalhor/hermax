@@ -525,6 +525,8 @@ This uses:
 * **O(n)** binary clauses (where ``n`` is the ladder width)
 * **zero auxiliary variables**
 
+.. _global-cumulative:
+
 Cumulative resources
 --------------------
 

@@ -1,5 +1,6 @@
 # Configuration file for the Sphinx documentation builder.
 
+import ast
 import os
 import re
 import sys
@@ -54,6 +55,8 @@ autodoc_mock_imports = [
     'hermax.core.spb_maxsat_c_fps',
     'hermax.core.nuwls_c_ibr',
     'hermax.core.loandra',
+    'hermax.internal._clauses',
+    'hermax.internal._integer_sum_native',
     'hermax.internal._pblib',
     'hermax.internal._pbamo',
     'hermax_pycard',
@@ -90,7 +93,7 @@ html_theme_options = {
             "icon": "fa-brands fa-python",
         },
     ],
-    "show_prev_next": False,
+    "show_prev_next": True,
     "navbar_start": ["navbar-logo"],
     "navbar_center": ["navbar-nav"],
     "navbar_end": ["theme-switcher", "navbar-icon-links"],
@@ -141,3 +144,27 @@ copybutton_remove_prompts = False
 ogp_site_url = html_baseurl
 ogp_site_name = "Hermax Documentation"
 ogp_use_first_image = True
+
+
+def setup(app):
+    """Keep the solver catalogue in sync with the public namespaces."""
+    from sphinx.errors import SphinxError
+
+    root = Path(__file__).resolve().parents[1]
+    catalogue = (root / "docs" / "solvers.rst").read_text(encoding="utf-8")
+    documented = set(re.findall(r"^\.\. autoclass:: (hermax\.\S+)$", catalogue, re.M))
+    expected = set()
+    for module in ("incremental", "non_incremental", "non_incremental.incomplete"):
+        source = root / "hermax" / Path(*module.split(".")) / "__init__.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        exports = next(
+            ast.literal_eval(node.value) for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
+        )
+        expected.update(f"hermax.{module}.{name}" for name in exports)
+    if documented != expected:
+        raise SphinxError(
+            f"Solver catalogue mismatch: missing={sorted(expected - documented)}, "
+            f"extra={sorted(documented - expected)}"
+        )

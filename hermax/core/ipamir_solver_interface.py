@@ -243,6 +243,9 @@ class IPAMIRSolver(abc.ABC):
         """Release underlying resources."""
         ...
 
+    def flush(self) -> None:
+        """Submit formula updates without starting a search."""
+
     # ---- Optional features ----
 
     def new_var(self) -> int:

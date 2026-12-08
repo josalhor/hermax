@@ -17,7 +17,28 @@ struct CnfFormula {
     int num_vars = 0;
     hermax::clauses::PackedClauses clauses;
 
-    explicit CnfFormula(hermax::clauses::Memory memory = {}) : clauses(memory) {}
+    explicit CnfFormula(hermax::clauses::Memory memory = {},
+                        std::vector<int> conditions = {}, bool track_enforcement = false)
+        : clauses(memory), conditions_(std::move(conditions)), track_enforcement_(track_enforcement) {}
+
+    std::vector<std::size_t> enforcement_rows;
+
+    // Definitions are emitted with add_clause; only enforcement is gated.
+    void add_enforcement(Clause clause) {
+        if (track_enforcement_) enforcement_rows.push_back(clauses.size());
+        for (int lit : conditions_)
+            clause.push_back(-lit);
+        add_clause(std::move(clause));
+    }
+
+    void add_enforcement(std::initializer_list<int> clause) {
+        if (conditions_.empty()) {
+            if (track_enforcement_) enforcement_rows.push_back(clauses.size());
+            add_clause(clause);
+        }
+        else
+            add_enforcement(Clause(clause));
+    }
 
     void add_clause(Clause clause) {
         for (int lit : clause) {
@@ -39,6 +60,9 @@ struct CnfFormula {
         }
         clauses.append(clause.begin(), clause.size());
     }
+private:
+    std::vector<int> conditions_;
+    bool track_enforcement_;
 };
 
 class VariableManager {

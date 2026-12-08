@@ -10,6 +10,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.encoder.pb_enc import PBEnc
+from hermax.encoder._packed import PBEnc as PackedPBEnc
 from hermax.encoder.pbamo import PBAMOEnc
 from hermax.encoder import _weighted_sum
 from hermax.encoder._weighted_sum.grouped import GroupedPlan
@@ -37,6 +38,7 @@ def test_assignment_uses_fast_path_without_native_encoding():
     with (
         patch.object(PBEnc, "equals", side_effect=AssertionError("PB equality encoded")),
         patch.object(PBEnc, "leq", side_effect=AssertionError("PB inequality encoded")),
+        patch.object(PackedPBEnc, "encode_prepared", side_effect=AssertionError("PB encoded")),
     ):
         model &= total == expr
     cnf = model.to_cnf()
@@ -67,6 +69,7 @@ def test_both_orientations_and_conditional_equality():
         with (
             patch.object(PBEnc, "equals", side_effect=AssertionError("PB encoded")),
             patch.object(PBEnc, "leq", side_effect=AssertionError("PB encoded")),
+            patch.object(PackedPBEnc, "encode_prepared", side_effect=AssertionError("PB encoded")),
         ):
             model &= constraint.only_if(condition) if conditional else constraint
         inputs = [x[i, j].id if i == j else -x[i, j].id for i in range(4) for j in range(4)]
