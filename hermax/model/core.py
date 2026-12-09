@@ -132,7 +132,7 @@ class _ObjectiveProxy:
         if old_weights is None:
             old_weights = {}
         targets = {}
-        for dim in weights.keys() | old_weights.keys():
+        for dim in weights | old_weights:
             old_weight = old_weights.get(dim, 0)
             new_weight = weights.get(dim, 0)
             if old_weight == new_weight:

@@ -284,6 +284,41 @@ def comparison(integer, tag, value):
     return predicate
 
 
+def ladder_ready(integer):
+    """Whether all threshold predicates of the binary encoding owner exist."""
+    owner = integer._encoding_owner()
+    comparisons = owner._binary_comparisons
+    return comparisons is not None and len(comparisons[1]) == owner.ub - owner.lb
+
+
+def materialize_ladder(integer):
+    """Complete the shared threshold cache without changing primary encoding."""
+    owner = integer._encoding_owner()
+    for value in range(owner.lb + 1, owner.ub + 1):
+        comparison(owner, ">=", value)
+
+
+def ladder_cost(integer):
+    """Upper bound on additional clauses to complete the threshold cache."""
+    owner = integer._encoding_owner()
+    width = owner.ub - owner.lb
+    if ladder_ready(owner):
+        return 0
+    bits = width.bit_length()
+    # Each nontrivial low-bit suffix has one shared three-clause AND/OR.
+    # A power-of-two suffix needs no gate. Only the highest-bit predicate
+    # requires a separate two-clause alias.
+    gates = sum(min(width, (1 << (i + 1)) - 1) - 1 for i in range(1, bits))
+    comparisons = owner._binary_comparisons
+    if comparisons is None:
+        return 3 * gates + 2 + width - 1
+    existing, thresholds = comparisons
+    missing = width - len(thresholds)
+    alias = 0 if (">=", owner.lb + (1 << (bits - 1))) in owner._cmp_cache else 2
+    # Insertion between two already-requested thresholds can add two links.
+    return 3 * (gates - len(existing)) + alias + 2 * missing
+
+
 def equality(integer, value):
     if value not in integer._eq_lits:
         model = integer._model

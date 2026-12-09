@@ -9,6 +9,7 @@ Version 1.3.7
 * Added ``Model.count()`` backed by native incremental exact totalizers.
 * Improved PB(AMO) guarded compilation.
 * Improved PB(AMO) compilation speed.
+* Improved binary all-different encoding and preserved objective insertion order.
 
 Version 1.3.6
 -------------

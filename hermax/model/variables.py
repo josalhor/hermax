@@ -40,6 +40,7 @@ from . import _binary_integer
 from ._all_different import (
     filter_domains as _filter_all_different_domains,
     prefer_bipartite as _prefer_bipartite_all_different,
+    prefer_binary_bipartite as _prefer_binary_bipartite_all_different,
 )
 
 
@@ -1110,6 +1111,10 @@ class IntVar:
                     PBExpr.from_item(self), "<=", PBExpr.from_item(other) + shift
                 )
             return group
+        return self._ladder_order_implications(other, shift)
+
+    def _ladder_order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
+        """Shared order comparison over primary ladders or complete binary views."""
         if self._threshold_lits is other._threshold_lits:
             return ClauseGroup._from_dimacs_trusted(self._model, () if self.lb <= other.lb + shift else ((),))
         if self.ub <= other.lb + shift:
@@ -1118,6 +1123,8 @@ class IntVar:
             return ClauseGroup._from_dimacs_trusted(self._model, ((),))
 
         def threshold_id(x, value):
+            if x._binary_primary:
+                return x._model._lit_to_dimacs(x >= value)
             bits = x._threshold_lits
             index = value - x.lb - 1
             return (bits.start + index if isinstance(bits, ThresholdLiterals)
@@ -1141,6 +1148,9 @@ class IntVar:
         if value < self.lb or value > self.ub:
             raise ValueError(f"value {value} is outside domain [{self.lb}, {self.ub}]")
         if self._binary_primary:
+            if _binary_integer.ladder_ready(self):
+                return ([self >= value] if value > self.lb else []) + (
+                    [self < value + 1] if value < self.ub else [])
             bits = self._binary_view
             assert bits is not None
             return [self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
@@ -1623,12 +1633,16 @@ class _BaseVector:
             return ClauseGroup(model, [Clause(model, [])])
         integers = isinstance(self._items[0], IntVar)
         if integers and any(item._binary_primary for item in self):
-            # Avoid value-column enumeration for binary domains.
-            rows = ClauseStorage()
-            for i, left in enumerate(self._items):
-                for right in self._items[i + 1:]:
-                    rows.extend((left != right)._enforcement_rows())
-            return ClauseGroup._from_dimacs_trusted(model, rows)
+            if bipartite and _prefer_binary_bipartite_all_different(self._items):
+                for item in self:
+                    _binary_integer.materialize_ladder(item)
+            else:
+                # Avoid value-column enumeration for wide or sparse domains.
+                rows = ClauseStorage()
+                for i, left in enumerate(self._items):
+                    for right in self._items[i + 1:]:
+                        rows.extend((left != right)._enforcement_rows())
+                return ClauseGroup._from_dimacs_trusted(model, rows)
         domains = ([range(x.lb, x.ub + 1) for x in self] if integers else
                    [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self])
         analysis = _filter_all_different_domains(domains)
@@ -2068,7 +2082,10 @@ class IntVector(_BaseVector):
         return self._build_all_different(bipartite=True)
 
     def _not_all_different_bipartite(self) -> ClauseGroup:
-        if any(x._binary_primary for x in self):
+        if any(x._binary_primary for x in self) and not (
+            _prefer_binary_bipartite_all_different(self._items)
+            and all(_binary_integer.ladder_ready(x) for x in self)
+        ):
             return self._not_all_different()
         return self._not_all_different_columns(self._all_different_columns())
 
@@ -2081,8 +2098,9 @@ class IntVector(_BaseVector):
             ``bipartite``: channel to exact-value indicators + column AMOs.
         """
         if backend == "auto":
-            backend = "pairwise" if any(x._binary_primary for x in self) else (
-                "bipartite" if _prefer_bipartite_all_different(self._items) else "pairwise")
+            prefer = (_prefer_binary_bipartite_all_different if any(x._binary_primary for x in self)
+                      else _prefer_bipartite_all_different)
+            backend = "bipartite" if prefer(self._items) else "pairwise"
         if backend == "pairwise":
             builder = self._all_different_pairwise
         elif backend == "bipartite":
