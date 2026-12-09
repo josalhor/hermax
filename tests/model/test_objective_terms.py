@@ -7,6 +7,13 @@ from hermax.model import Model
 from tests.model.test_soft_behavior import FakeIPSoft
 
 
+def test_numeric_objective_preserves_binary_bit_insertion_order():
+    m = Model()
+    x = m.int("x", 0, 63)
+    m.obj.add(x)
+    assert list(m.to_wcnf().wght) == [1, 2, 4, 8, 16, 32]
+
+
 @pytest.mark.parametrize("incremental", [True, False])
 def test_numeric_handle_keeps_small_replacement_weight(incremental):
     m = Model()

@@ -1,15 +1,16 @@
 
-"""Prototype: plan a comparison in the integer domain before Boolean lowering.
+"""Plan comparisons in the integer domain before Boolean lowering.
 
-Handles supported unmaterialized unary functions of one or two order domains.
-All other shapes retain the existing compiler. Planning allocates no SAT
-variables and emits no clauses.
+Handles supported unary functions of order domains and shifted comparisons
+with ready binary ladders. Other shapes retain the existing compiler.
+Planning allocates no SAT variables and emits no clauses.
 """
 from dataclasses import dataclass
 from operator import le, lt, ge, gt, eq, ne
 
 from .expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
 from .variables import IntVar
+from ._binary_integer import ladder_ready
 from ._domain_frontier import monotone_leq_cuts, complement_leq_cuts
 
 _COMPARE = {"<=": le, "<": lt, ">=": ge, ">": gt, "==": eq, "!=": ne}
@@ -92,8 +93,21 @@ class DomainComparison:
     comparator: str
 
 
+class _ComparisonPlan:
+    __slots__ = ()
+
+    def reify(self, model, indicator, conditions):
+        positive = self.emit(model).only_if(indicator)
+        for condition in conditions:
+            positive = positive.only_if(condition)
+        negative = self.emit(model, negate=True).only_if(~indicator)
+        for condition in conditions:
+            negative = negative & condition.only_if(~indicator)
+        return positive & negative
+
+
 @dataclass(frozen=True, slots=True)
-class CutPlan:
+class CutPlan(_ComparisonPlan):
     # Each cut is (root index, threshold value, positive polarity).
     # All rows are symbolic until emit, including the empty clause.
     roots: tuple[IntVar, ...]
@@ -108,14 +122,54 @@ class CutPlan:
             for row in rows
         ))
 
-    def reify(self, model, indicator, conditions):
-        positive = self.emit(model).only_if(indicator)
-        for condition in conditions:
-            positive = positive.only_if(condition)
-        negative = self.emit(model, negate=True).only_if(~indicator)
-        for condition in conditions:
-            negative = negative & condition.only_if(~indicator)
-        return positive & negative
+@dataclass(frozen=True, slots=True)
+class ShiftedOrderPlan(_ComparisonPlan):
+    left: IntVar
+    right: IntVar
+    target: int
+    comparator: str
+
+    def emit(self, model, *, negate=False):
+        x, y, c, op = self.left, self.right, self.target, self.comparator
+        if negate:
+            op = {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="}[op]
+        if op in ("<=", "<"):
+            return x._ladder_order_implications(y, c - (op == "<"))
+        if op in (">=", ">"):
+            return y._ladder_order_implications(x, -c - (op == ">"))
+        if op == "==":
+            return x._ladder_order_implications(y, c) & y._ladder_order_implications(x, -c)
+        # Negated equality is a disjunction of the two strict comparisons.
+        selector = model.fresh_internal_bool()
+        return (x._ladder_order_implications(y, c - 1).only_if(selector)
+                & y._ladder_order_implications(x, -c - 1).only_if(~selector))
+
+
+def _ready_shifted_order(model, lhs, op, rhs):
+    """Recognize x - y OP c only when both binary ladders already exist."""
+    if op not in _COMPARE or lhs.terms or rhs.terms:
+        return None
+    if len(lhs.int_terms) + len(rhs.int_terms) < 2:
+        return None
+    terms = {}
+    for expr, sign in ((lhs, 1), (rhs, -1)):
+        for coefficient, item in expr.int_terms:
+            if (not isinstance(item, IntVar) or not item._binary_primary
+                    or not ladder_ready(item) or not model._is_integral_number(coefficient)):
+                return None
+            _, previous = terms.get(id(item), (item, 0))
+            terms[id(item)] = item, previous + sign * int(coefficient)
+    parts = [(item, coefficient) for item, coefficient in terms.values() if coefficient]
+    if len(parts) != 2:
+        return None
+    (x, a), (y, b) = parts
+    if abs(a) != 1 or a != -b:
+        return None
+    model._validate_integral_pbexpr(lhs)
+    model._validate_integral_pbexpr(rhs)
+    if a < 0:
+        x, y = y, x
+    return ShiftedOrderPlan(x, y, int(rhs.constant) - int(lhs.constant), op)
 
 
 def analyze(model, lhs, op, rhs):
@@ -226,6 +280,9 @@ def _binary_plan(comparison):
 
 
 def plan_comparison(model, lhs, op, rhs):
+    shifted = _ready_shifted_order(model, lhs, op, rhs)
+    if shifted is not None:
+        return shifted
     comparison = analyze(model, lhs, op, rhs)
     if comparison is None:
         return None

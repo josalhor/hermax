@@ -1,5 +1,7 @@
 from collections import deque
 
+from . import _binary_integer
+
 
 def clause_costs(items):
     """Count pairwise clauses and bound bipartite clauses with fresh equality predicates."""
@@ -39,6 +41,49 @@ def prefer_bipartite(items):
         return True
     pairwise, bipartite = clause_costs(items)
     return bipartite < pairwise
+
+
+# Bound the total number of value-column entries, even if ladders already
+# exist. Mixed domains retain the compact pairwise route for now.
+_BINARY_COLUMN_BUDGET = 65_536
+
+
+def binary_bipartite_costs(items):
+    """Compare binary pairwise clauses with ladder completion + value AMOs.
+
+    Identical domains make both estimates cheap, without enumerating values.
+    Return None for groups outside the conservative materialization policy.
+    """
+    n = len(items)
+    if n < 3 or not all(x._binary_primary for x in items):
+        return None
+    first = items[0]
+    width = first.ub - first.lb
+    values = width + 1
+    if n * values > _BINARY_COLUMN_BUDGET or n > values:
+        return None
+    if any((x.lb, x.ub) != (first.lb, first.ub) for x in items):
+        return None
+    owners = [x._encoding_owner() for x in items]
+    if len({id(x) for x in owners}) != n:
+        return None
+    pairs = n * (n - 1) // 2
+    pairwise = pairs * (4 * width.bit_length() + 1)
+    # Reuse the order encoder's column estimate. Binary equality predicates
+    # also need positive two-clause aliases at the two domain endpoints.
+    _, columns = clause_costs(items)
+    columns += 4 * n
+    for owner in owners:
+        columns += _binary_integer.ladder_cost(owner)
+        # Existing exact-value predicates need no new defining clauses.
+        columns -= 3 * len(owner._eq_lits)
+        columns += int(owner.lb in owner._eq_lits) + int(owner.ub in owner._eq_lits)
+    return pairwise, columns
+
+
+def prefer_binary_bipartite(items):
+    costs = binary_bipartite_costs(items)
+    return costs is not None and costs[1] < costs[0]
 
 
 def filter_domains(domains):
