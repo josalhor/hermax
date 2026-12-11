@@ -77,6 +77,11 @@ def _realize_integer_source(source):
     return source._realize() if isinstance(source, _LazyIntExpr) else source
 
 
+def _trunc_quotient(value: int, positive_divisor: int) -> int:
+    magnitude = abs(value) // positive_divisor
+    return -magnitude if value < 0 else magnitude
+
+
 class _ObjectiveProxy:
     __slots__ = ("_model", "_lit_to_sid", "_lit_weights", "_offset", "_generation")
 
@@ -1732,6 +1737,93 @@ class Model:
             clauses.extend(self._equiv_literals_group(q_lit, x_lit)._enforcement_rows())
         if clauses:
             self._register_literal_definition(out._threshold_lits[0], ClauseGroup(self, clauses))
+        return out
+
+    def _trunc_div_operand(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str]) -> IntVar:
+        if not isinstance(divisor, int):
+            raise TypeError("Divisor must be an integer.")
+        if isinstance(divisor, bool) or divisor == 0:
+            raise ValueError("Divisor must be a nonzero integer.")
+        if not isinstance(x, (IntVar, _LazyIntExpr)):
+            raise TypeError("Dividend must be an integer variable or derived integer expression.")
+        _ensure_model(self, x)
+        if name is None:
+            return _realize_integer_source(x)
+        # A lazy dividend can allocate anonymous names while it is realized.
+        self._reserve_container_name(name)
+        try:
+            return _realize_integer_source(x)
+        finally:
+            self._container_names.remove(name)
+
+    def _new_trunc_remainder(self, x: IntVar, magnitude: int, name: Optional[str]) -> IntVar:
+        lb = max(min(x.lb, 0), 1 - magnitude)
+        ub = min(max(x.ub, 0), magnitude - 1)
+        return self.int(self._reserve_name(name), lb, ub)
+
+    @cached_operation()
+    def trunc_div(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str] = None) -> IntVar:
+        """Return the integer quotient rounded toward zero for a nonzero constant divisor."""
+        x = self._trunc_div_operand(x, divisor, name)
+        if divisor == -1:
+            return self.scale(x, -1, name=name)
+        if divisor == 1 or (divisor > 0 and x.lb >= 0):
+            return self.floor_div(x, divisor, name=name)
+
+        magnitude = abs(divisor)
+        lb = _trunc_quotient(x.lb, magnitude)
+        ub = _trunc_quotient(x.ub, magnitude)
+        if divisor < 0:
+            lb, ub = -ub, -lb
+        out = self.int(self._reserve_name(name), lb, ub)
+        if lb == ub:
+            return out
+
+        if x._binary_primary or out._binary_primary:
+            remainder = self._new_trunc_remainder(x, magnitude, None)
+            definition = self._compile_pb_compare(
+                PBExpr.from_item(x), "==", PBExpr.from_item(divisor * out + remainder)
+            )
+            if x.lb < 0 < x.ub:
+                nonnegative = x >= 0
+                definition = definition & ClauseGroup(self, [
+                    Clause(self, [~nonnegative, remainder >= 0]),
+                    Clause(self, [nonnegative, remainder <= 0]),
+                ])
+        else:
+            rows = []
+            for cut in range(lb + 1, ub + 1):
+                # The quotient toward zero is zero on [1 - magnitude, magnitude - 1].
+                positive_cut = cut if divisor > 0 else 1 - cut
+                boundary = positive_cut * magnitude
+                if positive_cut <= 0:
+                    boundary -= magnitude - 1
+                source = x >= boundary if divisor > 0 else x < boundary
+                rows.extend(self._equiv_literals_group(out >= cut, source)._enforcement_rows())
+            definition = ClauseGroup(self, rows)
+        out._register_value_definition(definition)
+        return out
+
+    @cached_operation()
+    def trunc_mod(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str] = None) -> IntVar:
+        """Return the remainder from truncating division, with the sign of the dividend."""
+        x = self._trunc_div_operand(x, divisor, name)
+        magnitude = abs(divisor)
+        if x.lb >= 0 or magnitude == 1:
+            return self.modulo(x, magnitude, name=name)
+
+        lb_quotient = _trunc_quotient(x.lb, magnitude)
+        if lb_quotient == _trunc_quotient(x.ub, magnitude):
+            if lb_quotient == 0 and name is None:
+                return x
+            return IntVar._from_offset(x, -lb_quotient * magnitude, self._reserve_name(name))
+
+        out = self._new_trunc_remainder(x, magnitude, name)
+        quotient = self.trunc_div(x, magnitude)
+        definition = self._compile_pb_compare(
+            PBExpr.from_item(x), "==", PBExpr.from_item(magnitude * quotient + out)
+        )
+        out._register_value_definition(definition)
         return out
 
     @cached_operation(normalize={"x": _realize_integer_source})

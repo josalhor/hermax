@@ -1,6 +1,12 @@
 Changelog
 =========
 
+Version 1.3.8
+-------------
+
+* Added ``Model.trunc_div()`` and ``Model.trunc_mod()`` for division and remainder ala C++.
+* Improved edge case consistency of floating point objectives.
+
 Version 1.3.7
 -------------
 

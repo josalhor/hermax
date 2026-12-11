@@ -410,6 +410,12 @@ Derived comparisons can be combined with a Boolean literal:
 
    model &= ((x // 3) != 2) | y
 
+Division and remainder toward zero
+----------------------------------
+
+Use ``model.trunc_div(x, d)`` and ``model.trunc_mod(x, d)`` for a C++ style truncating division and remainder
+integer constant ``d`` of either sign. These are equivalent to ``x // d`` and ``x % d`` for positive ``d``, but differ for negative divisors.
+
 Summing integers and Booleans
 -----------------------------
 
