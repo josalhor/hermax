@@ -290,7 +290,7 @@ def test_private_collapse_terms_no_duplicates_returns_terms_unchanged():
     assert out[1] is terms[1]
 
 
-def test_private_collapse_terms_float_path_drops_near_zero_coefficients():
+def test_private_collapse_terms_float_path_preserves_near_zero_coefficients():
     m = Model()
     a = m.bool("a")
     terms = [
@@ -298,7 +298,8 @@ def test_private_collapse_terms_float_path_drops_near_zero_coefficients():
         Term(-1.0 + 1e-13, a),
     ]
     out = hm.PBExpr._collapse_terms(terms)
-    assert out == []
+    assert len(out) == 1
+    assert out[0].coefficient == 1.0 + terms[1].coefficient
 
 
 def test_private_pbexpr_from_item_term_does_not_call_collapse_terms(monkeypatch):

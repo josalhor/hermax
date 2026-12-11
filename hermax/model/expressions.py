@@ -11,9 +11,6 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from .core import Model
 
-FLOAT_ZERO_TOL = 1e-12
-
-
 def _normalize_dimacs_literal(value: object) -> int:
     """Validate one raw DIMACS literal at a public modeling boundary."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -1514,11 +1511,7 @@ class PBExpr(_PBComparable):
             key = (t.literal.id, t.literal.polarity)
             pos = index.get(key)
             if pos is None:
-                coeff = t.coefficient
-                if isinstance(coeff, float):
-                    if abs(coeff) <= FLOAT_ZERO_TOL:
-                        continue
-                elif coeff == 0:
+                if t.coefficient == 0:
                     continue
                 index[key] = len(self.terms)
                 self.terms.append(t)
@@ -1530,12 +1523,10 @@ class PBExpr(_PBComparable):
             coeff = t.coefficient
             if isinstance(prev_coeff, float) or isinstance(coeff, float):
                 new_coeff = float(prev_coeff) + float(coeff)
-                zero = abs(new_coeff) <= FLOAT_ZERO_TOL
             else:
                 new_coeff = int(prev_coeff) + int(coeff)
-                zero = new_coeff == 0
 
-            if zero:
+            if new_coeff == 0:
                 self.terms.pop(pos)
                 del index[key]
                 for i in range(pos, len(self.terms)):
@@ -1601,11 +1592,7 @@ class PBExpr(_PBComparable):
         if not terms:
             return []
         if len(terms) == 1:
-            t0 = terms[0]
-            c0 = t0.coefficient
-            if isinstance(c0, float):
-                return [] if abs(c0) <= FLOAT_ZERO_TOL else terms
-            return [] if c0 == 0 else terms
+            return [] if terms[0].coefficient == 0 else terms
         # Very common fast path: no duplicate literals and no zero coefficients.
         # In this case we can keep the original term objects as-is.
         seen: set[tuple[int, bool]] = set()
@@ -1617,12 +1604,7 @@ class PBExpr(_PBComparable):
                 no_dupes = False
                 break
             seen.add(key)
-            coeff = t.coefficient
-            if isinstance(coeff, float):
-                if abs(coeff) <= FLOAT_ZERO_TOL:
-                    all_nonzero = False
-                    break
-            elif coeff == 0:
+            if t.coefficient == 0:
                 all_nonzero = False
                 break
         if no_dupes and all_nonzero:
@@ -1667,11 +1649,7 @@ class PBExpr(_PBComparable):
         out: list[Term] = []
         for key in order:
             coeff = acc[key]
-            if isinstance(coeff, float):
-                if abs(coeff) <= FLOAT_ZERO_TOL:
-                    continue
-                out.append(Term._unsafe_new(coeff, lit_ref[key]))
-            elif coeff != 0:
+            if coeff != 0:
                 out.append(Term._unsafe_new(coeff, lit_ref[key]))
         return out
 
