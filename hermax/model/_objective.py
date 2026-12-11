@@ -9,7 +9,6 @@ from .expressions import (
     Clause,
     ClauseGroup,
     _LazyIntExpr,
-    FLOAT_ZERO_TOL,
 )
 from .variables import IntVar
 from ._integer_objective import lower_integer_objective
@@ -126,8 +125,7 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
                 integer_coefficients[id(integer)] = (old + integer_coefficient, integer)
             lowered = lower_integer_objective(PBExpr(
                 model,
-                [Term(quantize(t.coefficient), t.literal) for t in expr.terms
-                 if abs(t.coefficient) > (FLOAT_ZERO_TOL if isinstance(t.coefficient, float) else 0)],
+                [Term(quantize(t.coefficient), t.literal) for t in expr.terms],
                 quantize(expr.constant),
                 int_terms=[(quantize(c), x) for c, x in integer_coefficients.values()],
             ), model)
@@ -139,7 +137,7 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
     offset = weight * lowered.constant
     for term in lowered.terms:
         coefficient = term.coefficient
-        if abs(coefficient) <= (FLOAT_ZERO_TOL if isinstance(coefficient, float) else 0):
+        if coefficient == 0:
             continue
         amount = weight * abs(coefficient)
         if isinstance(amount, float) and not math.isfinite(amount):
@@ -159,11 +157,9 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
         )
 
     # A positive constant is represented by an always-violated soft unit.
-    if offset > FLOAT_ZERO_TOL:
+    if offset > 0:
         dim_false = model._lit_to_dimacs(model._get_bool_constant_literal(False))
         lit_weights[dim_false] = lit_weights.get(dim_false, 0) + offset
-        offset = 0
-    elif offset >= -FLOAT_ZERO_TOL:
         offset = 0
     return lit_weights, offset
 

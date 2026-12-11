@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from hermax.encoder import ExactTotalizerPool
 
 from .expressions import *
-from .expressions import _detection_error, _nonlinear_error, _ensure_model, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr, _ReifiableClauseGroup, _PredicateLiteral, FLOAT_ZERO_TOL
+from .expressions import _detection_error, _nonlinear_error, _ensure_model, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr, _ReifiableClauseGroup, _PredicateLiteral
 from .variables import *
 from .variables import _BaseVector, _BaseDict, _BaseMatrixView, _MultiplexerInt, _VectorElementInt, _validate_enum_choices
 from .encoders import *
@@ -148,7 +148,7 @@ class _ObjectiveProxy:
         if old_offset != offset:
             m._objective_constant = self._offset = (self._offset - old_offset) + offset
 
-    def set(self, constraint, *, weight: int = 1):
+    def set(self, constraint, *, weight: int | float = 1):
         """Replace the entire objective with a numeric cost expression."""
         self._model._ensure_no_tier_objective_active()
         validate_numeric_objective(self._model, constraint)

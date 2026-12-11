@@ -119,11 +119,12 @@ def test_precision_works_with_incremental_ipamir_updates():
     assert s.soft_updates[-1][1] == 350
 
 
-def test_float_term_builds_but_pb_compare_fails_on_compile():
+@pytest.mark.parametrize("coefficient", [3.5, 1e-13])
+def test_float_term_builds_but_pb_compare_fails_on_compile(coefficient):
     m = Model()
     b = m.bool("b")
     x = m.int("x", 0, 5)
-    pb = 3.5 * b + x <= 2
+    pb = coefficient * b + x <= 2
     # Construction should succeed; compile should fail.
     with pytest.raises(ValueError, match="integer coefficients"):
         m &= pb
@@ -209,6 +210,55 @@ def test_native_float_weights_choose_and_update_the_optimum(backend, incremental
     check(False, 0)
     m.obj.update(ty, weight=0.375)
     check(False, 0.375)
+
+
+@pytest.mark.parametrize("backend", ["coretrail", "rc2"])
+@pytest.mark.parametrize("incremental", [False, True])
+def test_native_small_coefficients_survive_objective_replacement(backend, incremental):
+    m = Model()
+    a, b = m.bool("a"), m.bool("b")
+    m &= a | b
+    m &= ~a | ~b
+
+    def check(expected_a, expected_cost):
+        result = m.solve(maxsat_backend=backend, incremental=incremental)
+        assert result.status == "optimum"
+        assert (result[a], result[b]) == (expected_a, not expected_a)
+        assert result.cost == pytest.approx(expected_cost, rel=1e-12, abs=0)
+
+    m.obj.add(a, weight=2e-13)
+    m.obj.add(b, weight=1e-13)
+    check(False, 1e-13)
+
+    m.obj.set(1e-13 * a + 2e-13 * b)
+    check(True, 1e-13)
+
+    # Combining duplicate terms can leave a small, meaningful residual.
+    m.obj.set(a - (1.0 - 1e-13) * a + 2e-13 * b)
+    check(True, 1.0 - (1.0 - 1e-13))
+
+    # A negative coefficient requires a matching objective offset.
+    m.obj.set(-1e-13 * a)
+    check(True, -1e-13)
+
+
+@pytest.mark.parametrize("constant", [-1, 1])
+def test_native_small_weighted_constant_keeps_its_cost(constant):
+    m = Model()
+    m.obj.set(constant, weight=1e-13)
+    result = m.solve()
+    assert result.status == "optimum"
+    assert result.cost == constant * 1e-13
+
+
+def test_decimal_precision_quantizes_small_coefficients():
+    m = Model()
+    m.set_objective_precision(decimals=13)
+    a = m.bool("a")
+    m &= a
+    m.obj.set(1e-13 * a)
+    assert m.to_wcnf().wght == [1]
+    assert m.solve().cost == 1e-13
 
 
 def test_fractional_negated_threshold_objective():
