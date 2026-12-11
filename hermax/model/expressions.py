@@ -1629,9 +1629,9 @@ class PBExpr(_PBComparable):
                     acc_i[key] = prev + int(t.coefficient)
             out_i: list[Term] = []
             for key in order:
-                coeff = acc_i[key]
-                if coeff != 0:
-                    out_i.append(Term._unsafe_new(coeff, lit_ref[key]))
+                integer_coeff = acc_i[key]
+                if integer_coeff != 0:
+                    out_i.append(Term._unsafe_new(integer_coeff, lit_ref[key]))
             return out_i
         acc: dict[tuple[int, bool], int | float] = {}
         for t in terms:

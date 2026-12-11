@@ -203,8 +203,9 @@ Example:
    xmax2 = model.max(xs, name="xmax2")
    xmin2 = model.min(xs, name="xmin2")
 
-``model.max()`` also accepts integer constants, Boolean literals (0 or 1),
-and existing lazy integer operations such as ``x // 3``:
+``model.max()`` and ``model.min()`` also accept integer constants, Boolean
+literals (0 or 1), and lazy integer expressions such as ``x // 3``. To use
+a general PB expression, first bind it to an integer variable.
 
 .. code-block:: python
 
@@ -263,7 +264,9 @@ Typed vector views support allowed-combinations constraints:
 * ``EnumVector.is_in(rows)``
 * ``IntVector.is_in(rows)``
 
-This uses the model table constraint:
+Pass any iterable of rows, including a generator. Hermax can compress large
+tables with repeated structure. For a relation defined by an automaton, use
+``model.regular()`` to describe it directly.
 
 .. code-block:: python
 

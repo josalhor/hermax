@@ -472,8 +472,9 @@ Current constraints:
 * ``idx.lb >= 0``
 * vector length covers ``[idx.lb, idx.ub]``
 
-For element equality/ordering shapes, this compiles to conditional
-clauses and avoids generic PB/Card dispatch.
+An integer variable can go on either side of a comparison with an array or
+vector lookup. For example, ``a == vals[idx]`` and ``vals[idx] == a`` use
+the same conditional encoding.
 
 Intervals
 ---------

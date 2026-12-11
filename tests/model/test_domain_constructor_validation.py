@@ -37,7 +37,7 @@ def test_single_item_integer_aggregates_validate_type_and_model(method_name):
 
 
 @pytest.mark.parametrize("method_name,item", [
-    ("max", 1.5), ("min", 1), ("upper_bound", 1), ("lower_bound", 1),
+    ("max", 1.5), ("min", 1.5), ("upper_bound", 1), ("lower_bound", 1),
 ])
 def test_single_item_integer_aggregates_reject_unsupported_items(method_name, item):
     with pytest.raises(TypeError, match="IntVar|integer"):
