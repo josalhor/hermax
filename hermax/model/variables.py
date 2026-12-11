@@ -1358,7 +1358,7 @@ class IntVar:
             self._cmp_cache[key] = e
         return self._cmp_cache[key]
 
-    def __le__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
+    def __le__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr | _IndexedInt):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1369,9 +1369,11 @@ class IntVar:
         if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
             _ensure_same_model(self, value)
             return PBExpr.from_item(self)._finalize_compare("<=", value)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator(">=", self)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __lt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
+    def __lt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr | _IndexedInt):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1382,9 +1384,11 @@ class IntVar:
         if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
             _ensure_same_model(self, value)
             return PBExpr.from_item(self)._finalize_compare("<", value)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator(">", self)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __ge__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
+    def __ge__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr | _IndexedInt):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1395,9 +1399,11 @@ class IntVar:
         if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
             _ensure_same_model(self, value)
             return PBExpr.from_item(self)._finalize_compare(">=", value)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator("<=", self)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
-    def __gt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
+    def __gt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr | _IndexedInt):
         if isinstance(value, bool):
             raise TypeError("Int comparisons require an integer or PB-compatible RHS")
         if isinstance(value, IntVar):
@@ -1408,6 +1414,8 @@ class IntVar:
         if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
             _ensure_same_model(self, value)
             return PBExpr.from_item(self)._finalize_compare(">", value)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator("<", self)
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __eq__(self, value):  # type: ignore[override]
@@ -1462,6 +1470,8 @@ class IntVar:
             if () in clauses._enforcement_rows():
                 clauses = ClauseGroup._from_dimacs_trusted(self._model, ((),))
             return IntRelation(self._model, clauses, self, value, "==", 0)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator("==", self)
         result = _compare_pb_operands(self, "==", value)
         if result is NotImplemented:
             raise _unsupported_comparison_error(self, value)
@@ -1493,6 +1503,8 @@ class IntVar:
                 atoms = [*self._exact_value_atoms(v), *value._exact_value_atoms(v)]
                 clauses.append(Clause(self._model, [~lit for lit in atoms]))
             return IntRelation(self._model, clauses, self, value, "!=", 0)
+        if isinstance(value, _IndexedInt):
+            return value._evaluate_comparator("!=", self)
         result = _compare_pb_operands(self, "!=", value)
         if result is NotImplemented:
             raise _unsupported_comparison_error(self, value)

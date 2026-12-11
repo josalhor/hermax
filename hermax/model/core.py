@@ -60,9 +60,7 @@ from ._objective import (
     validate_soft_constraint,
 )
 from hermax.internal.kmerge import DEFAULT_KMERGE_CONFIG, KMergeConfig
-
-
-_TABLE_IMPOSSIBLE = object()
+from ._table import _TABLE_IMPOSSIBLE, table_constraint as _table_constraint
 
 
 def _resolve_maxsat_backend(name: str):
@@ -1927,12 +1925,12 @@ class Model:
     def _build_int_aggregate_extreme(self, items: Sequence[IntVar], kind: str, name: Optional[str] = None) -> IntVar:
         if not items:
             raise ValueError(f"Cannot compute {kind} of an empty IntVector.")
-        if kind == "max":
+        if kind in {"max", "min"}:
             if any(not isinstance(item, (IntVar, Literal, int)) for item in items):
-                raise TypeError("max requires IntVar items, Boolean literals, or integer constants.")
+                raise TypeError(f"{kind} requires IntVar items, Boolean literals, or integer constants.")
             if any(getattr(item, "_model", self) is not self for item in items):
                 raise ValueError("Variables belong to different models.")
-            items = tuple(self.as_int(item) for item in items)
+            items = tuple(item if isinstance(item, IntVar) else self.as_int(item) for item in items)
         elif any(not isinstance(item, IntVar) for item in items):
             raise TypeError(f"{kind} requires IntVar items.")
         if any(item._model is not self for item in items):
@@ -1998,22 +1996,24 @@ class Model:
             self._hard.extend(left._order_implications(right)._enforcement_rows())
         return z
 
-    def max(self, vec_or_items, name: Optional[str] = None) -> IntVar:
-        """Materialize the maximum of integer inputs, including lazy operations."""
+    def _materialize_int_extreme(self, vec_or_items, kind: str, name: Optional[str]) -> IntVar:
         items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
         if any(not isinstance(item, (IntVar, Literal, int, _LazyIntExpr)) for item in items):
-            raise TypeError("max requires integer variables, Boolean literals, constants, or lazy integer operations.")
+            raise TypeError(f"{kind} requires integer variables, Boolean literals, constants, or lazy integer operations.")
         if any(getattr(item, "_model", self) is not self for item in items):
             raise ValueError("Variables belong to different models.")
         if len(items) > 1 and name is not None:
             self._assert_names_available(name)
         items = tuple(_realize_integer_source(item) for item in items)
-        return self._build_int_aggregate_extreme(items, "max", name=name)
+        return self._build_int_aggregate_extreme(items, kind, name=name)
+
+    def max(self, vec_or_items, name: Optional[str] = None) -> IntVar:
+        """Materialize the maximum of integer variables, literals, constants, or lazy integer operations."""
+        return self._materialize_int_extreme(vec_or_items, "max", name)
 
     def min(self, vec_or_items, name: Optional[str] = None) -> IntVar:
-        """Materialize exact minimum over an IntVector or IntVar sequence."""
-        items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
-        return self._build_int_aggregate_extreme(items, "min", name=name)
+        """Materialize the minimum of integer variables, literals, constants, or lazy integer operations."""
+        return self._materialize_int_extreme(vec_or_items, "min", name)
 
     def upper_bound(self, vec_or_items, name: Optional[str] = None) -> IntVar:
         """Materialize one-sided aggregate constrained to be >= all vector items."""
@@ -2467,104 +2467,11 @@ class Model:
             allowed: Iterable of rows. Every satisfying assignment must match
                 one row after duplicate and impossible rows are removed.
 
-        The encoder is chosen from the table size. Larger tables use row
-        selectors and an at-least-one constraint. Supports ``.iff(literal)``
-        and ``.implies(literal)`` as well as conditional enforcement.
+        The encoder is selected from the table structure and estimated CNF
+        cost. Supports conditional enforcement, reification and implication.
+        Rows are validated and snapshotted before deferred compilation.
         """
-        items_list = list(items)
-        for item in items_list:
-            if not isinstance(item, (Literal, IntVar, EnumVar)):
-                raise TypeError("Model.table() items must be Literal, IntVar, or EnumVar instances.")
-            if item._model is not self:
-                raise ValueError("Table items must belong to this model.")
-
-        norm_rows: list[tuple[object, ...]] = []
-        seen: set[tuple[object, ...]] = set()
-        width = len(items_list)
-        for raw_row in allowed:
-            try:
-                row = tuple(raw_row)
-            except TypeError as exc:
-                raise TypeError("Table rows must be iterable.") from exc
-            if len(row) != width:
-                raise ValueError("Table rows must match vector length.")
-            normalized: list[object] = []
-            impossible = False
-            for item, value in zip(items_list, row):
-                normalized_value = self._table_normalize_value(item, value)
-                if normalized_value is _TABLE_IMPOSSIBLE:
-                    impossible = True
-                    break
-                normalized.append(normalized_value)
-            if impossible:
-                continue
-            norm_row = tuple(normalized)
-            if norm_row in seen:
-                continue
-            seen.add(norm_row)
-            norm_rows.append(norm_row)
-
-        if width == 1 and isinstance(items_list[0], IntVar):
-            return items_list[0]._allowed_values(cast(int, row[0]) for row in norm_rows)
-
-        row_atoms = None
-
-        def _get_row_atoms():
-            nonlocal row_atoms
-            if row_atoms is None:
-                row_atoms = [
-                    tuple(self._table_value_atom(item, value) for item, value in zip(items_list, row))
-                    for row in norm_rows
-                ]
-            return row_atoms
-
-        def _build() -> ClauseGroup:
-            if not norm_rows:
-                return ClauseGroup(self, [Clause(self, [])])
-            if width == 0:
-                return ClauseGroup(self, [])
-            row_atoms = _get_row_atoms()
-            if width == 1:
-                return ClauseGroup(self, [Clause(self, [atoms[0] for atoms in row_atoms])])
-            if width == 2:
-                clauses: list[Clause] = []
-                by_left: dict[object, tuple[Literal, list[Literal]]] = {}
-                by_right: dict[object, tuple[Literal, list[Literal]]] = {}
-                for normalized, atoms in zip(norm_rows, row_atoms):
-                    left_value, right_value = normalized
-                    left_atom, right_atom = atoms
-                    left_entry = by_left.setdefault(left_value, (left_atom, []))
-                    left_entry[1].append(right_atom)
-                    right_entry = by_right.setdefault(right_value, (right_atom, []))
-                    right_entry[1].append(left_atom)
-                clauses.append(Clause(self, [entry[0] for entry in by_left.values()]))
-                clauses.append(Clause(self, [entry[0] for entry in by_right.values()]))
-                for left_atom, right_atoms in by_left.values():
-                    if len(right_atoms) < len(by_right):
-                        clauses.append(Clause(self, [~left_atom, *right_atoms]))
-                for right_atom, left_atoms in by_right.values():
-                    if len(left_atoms) < len(by_left):
-                        clauses.append(Clause(self, [~right_atom, *left_atoms]))
-                return ClauseGroup(self, clauses)
-            if len(row_atoms) == 1:
-                return ClauseGroup(self, [Clause(self, [atom]) for atom in row_atoms[0]])
-
-            anchor = next((i for i in range(width)
-                           if len({row[i] for row in norm_rows}) == len(norm_rows)), None)
-            selectors = ([atoms[anchor] for atoms in row_atoms] if anchor is not None
-                         else [self.bool() for _ in row_atoms])
-            clauses = [Clause(self, selectors)]
-            for selector, atoms in zip(selectors, row_atoms):
-                clauses.extend(Clause(self, [~selector, atom])
-                               for i, atom in enumerate(atoms) if i != anchor)
-            return ClauseGroup(self, clauses)
-
-        def _build_negative() -> ClauseGroup:
-            return ClauseGroup(self, [
-                Clause(self, [~atom for atom in atoms]) for atoms in _get_row_atoms()
-            ])
-
-        return _ReifiableClauseGroup(self, _build, _build_negative)
+        return _table_constraint(self, items, allowed)
 
     def _as_clausegroup(self, constraint) -> ClauseGroup:
         if isinstance(constraint, bool):

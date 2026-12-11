@@ -6,6 +6,8 @@ Version 1.3.8
 
 * Added ``Model.trunc_div()`` and ``Model.trunc_mod()`` for division and remainder ala C++.
 * Improved edge case consistency of floating point objectives.
+* Added adaptive compression for structured table constraints.
+* Extended ``Model.min()`` inputs and allowed integer lookups on either side of comparisons.
 
 Version 1.3.7
 -------------
