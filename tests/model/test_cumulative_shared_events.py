@@ -2,7 +2,7 @@ import itertools
 import pytest
 from pysat.solvers import Solver
 from hermax.model import Model
-from hermax.model._cumulative import _CumulativeEncoding
+from hermax.model.globals.cumulative import _CumulativeEncoding
 
 
 def test_task_events_are_distinct_and_skip_large_gaps():

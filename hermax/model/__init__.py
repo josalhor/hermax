@@ -7,7 +7,7 @@ from .encoders import EncodingEvent, EncodingProfile
 from .core import STAR, SolveResult, SoftRef, Model
 from ._incremental_counting import IncrementalCount
 from ._objective import ObjectiveTerm
-from ._partial_integer import PartialInt
+from .globals.partial_integer import PartialInt
 from .variables import (
     IntSetVar, EnumVar, IntVar, IntervalVar, BoolVector, EnumVector,
     IntSetVector, IntVector, BoolDict, EnumDict, IntDict, IntSetDict,

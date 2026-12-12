@@ -45,7 +45,11 @@ from hermax.internal._clause_storage import (
     to_wcnf as _hard_to_wcnf,
 )
 from hermax.internal.operation_cache import OperationCache, _Identity, cached_operation
-from ._cumulative import cumulative_constraint
+from .globals import automata, circuit_arc, counting, equality, logic, nonlinear, partial_integer
+from .globals.common import _group, _integer_items, _values
+from .globals.cumulative import cumulative_constraint
+from .globals.reservoir import reservoir
+from .globals.table import STAR, table
 from ._binary_integer import uses_binary_integer
 from ._semantic_compare import plan_comparison
 from ._objective import (
@@ -60,10 +64,6 @@ from ._objective import (
     validate_soft_constraint,
 )
 from hermax.internal.kmerge import DEFAULT_KMERGE_CONFIG, KMergeConfig
-
-
-_TABLE_IMPOSSIBLE = object()
-STAR = object()
 
 
 def _resolve_maxsat_backend(name: str):
@@ -1703,8 +1703,7 @@ class Model:
 
         Boolean factors use direct gating.
         """
-        from ._nonlinear import product
-        return product(self, x, y, name=name)
+        return nonlinear.product(self, x, y, name=name)
 
     def abs(self, expr, name: Optional[str] = None) -> IntVar:
         """Return an exact absolute-value integer, independent of the objective.
@@ -1712,8 +1711,7 @@ class Model:
         ``abs(expr)`` is the lazy equivalent. Known signs fold to a linear
         expression; mixed signs use two guarded equalities.
         """
-        from ._nonlinear import absolute
-        return absolute(self, expr, name=name)
+        return nonlinear.absolute(self, expr, name=name)
 
     @cached_operation(normalize={"x": _realize_integer_source})
     def floor_div(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str] = None) -> IntVar:
@@ -1780,8 +1778,7 @@ class Model:
     @staticmethod
     def supports_variable_divisor(lower: int, upper: int) -> bool:
         """Return whether native truncating arithmetic handles this divisor domain."""
-        from ._partial_integer import supports_divisor_domain
-        return supports_divisor_domain(lower, upper)
+        return partial_integer.supports_divisor_domain(lower, upper)
 
     @cached_operation()
     def trunc_div(self, x: IntVar | _LazyIntExpr, divisor: int | IntVar, name: Optional[str] = None):
@@ -1789,8 +1786,7 @@ class Model:
         if isinstance(divisor, IntVar):
             if name is not None:
                 raise ValueError("A variable-divisor expression cannot be named.")
-            from ._partial_integer import variable_trunc
-            return variable_trunc(self, _realize_integer_source(x), divisor, remainder=False)
+            return partial_integer.variable_trunc(self, _realize_integer_source(x), divisor, remainder=False)
         x = self._trunc_div_operand(x, divisor, name)
         if divisor == -1:
             return self.scale(x, -1, name=name)
@@ -1842,8 +1838,7 @@ class Model:
         if isinstance(divisor, IntVar):
             if name is not None:
                 raise ValueError("A variable-divisor expression cannot be named.")
-            from ._partial_integer import variable_trunc
-            return variable_trunc(self, _realize_integer_source(x), divisor, remainder=True)
+            return partial_integer.variable_trunc(self, _realize_integer_source(x), divisor, remainder=True)
         x = self._trunc_div_operand(x, divisor, name)
         magnitude = abs(divisor)
         if magnitude > 1:
@@ -1969,16 +1964,6 @@ class Model:
     def _build_int_aggregate_extreme(self, items: Sequence[IntVar], kind: str, name: Optional[str] = None) -> IntVar:
         if not items:
             raise ValueError(f"Cannot compute {kind} of an empty IntVector.")
-        if kind == "max":
-            if any(not isinstance(item, (IntVar, Literal, int)) for item in items):
-                raise TypeError("max requires IntVar items, Boolean literals, or integer constants.")
-            if any(getattr(item, "_model", self) is not self for item in items):
-                raise ValueError("Variables belong to different models.")
-            items = tuple(self.as_int(item) for item in items)
-        elif any(not isinstance(item, IntVar) for item in items):
-            raise TypeError(f"{kind} requires IntVar items.")
-        if any(item._model is not self for item in items):
-            raise ValueError("Variables belong to different models.")
         if len(items) == 1:
             return items[0]
         items = tuple({id(item): item for item in items}.values())
@@ -2040,22 +2025,24 @@ class Model:
             self._hard.extend(left._order_implications(right)._enforcement_rows())
         return z
 
-    def max(self, vec_or_items, name: Optional[str] = None) -> IntVar:
-        """Materialize the maximum of integer inputs, including lazy operations."""
+    def _extreme(self, kind, vec_or_items, name: Optional[str] = None) -> IntVar:
         items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
         if any(not isinstance(item, (IntVar, Literal, int, _LazyIntExpr)) for item in items):
-            raise TypeError("max requires integer variables, Boolean literals, constants, or lazy integer operations.")
+            raise TypeError(f"{kind} requires integer variables, Boolean literals, constants, or lazy integer operations.")
         if any(getattr(item, "_model", self) is not self for item in items):
             raise ValueError("Variables belong to different models.")
         if len(items) > 1 and name is not None:
             self._assert_names_available(name)
-        items = tuple(_realize_integer_source(item) for item in items)
-        return self._build_int_aggregate_extreme(items, "max", name=name)
+        items = tuple(self.as_int(_realize_integer_source(item)) for item in items)
+        return self._build_int_aggregate_extreme(items, kind, name=name)
+
+    def max(self, vec_or_items, name: Optional[str] = None) -> IntVar:
+        """Materialize the maximum of integer inputs, including lazy operations."""
+        return self._extreme("max", vec_or_items, name)
 
     def min(self, vec_or_items, name: Optional[str] = None) -> IntVar:
-        """Materialize exact minimum over an IntVector or IntVar sequence."""
-        items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
-        return self._build_int_aggregate_extreme(items, "min", name=name)
+        """Materialize the minimum of integer inputs, including lazy operations."""
+        return self._extreme("min", vec_or_items, name)
 
     def upper_bound(self, vec_or_items, name: Optional[str] = None) -> IntVar:
         """Materialize one-sided aggregate constrained to be >= all vector items."""
@@ -2314,8 +2301,7 @@ class Model:
 
     def count_equal(self, items, value) -> PBExpr:
         """Return the number of items equal to an integer value or variable."""
-        from ._globals import count_equal
-        return count_equal(self, items, value)
+        return counting.count_equal(self, items, value)
 
     def among(self, items, values, *, backend="auto") -> PBExpr:
         """Count items in a set of integers.
@@ -2324,17 +2310,14 @@ class Model:
         ``threshold`` produces a linear expression in threshold literals, which
         can avoid membership variables for ladder-backed integers.
         """
-        from ._globals import among
-        return among(self, items, values, backend=backend)
+        return counting.among(self, items, values, backend=backend)
 
     def gcc(self, items, values, occurrences, *, closed=False) -> ClauseGroup:
         """Constrain the occurrence count of each given value."""
-        from ._globals import gcc
-        return gcc(self, items, values, occurrences, closed=closed)
+        return counting.gcc(self, items, values, occurrences, closed=closed)
 
     def nvalue(self, items, *, excluded=()):
         """Return the number of distinct values, excluding the given values."""
-        from ._globals import _integer_items, _values
         from .expressions import NValueExpr
         return NValueExpr(self, _integer_items(self, items), tuple(_values(excluded)))
 
@@ -2343,33 +2326,27 @@ class Model:
 
         The level starts at zero. An absent event contributes nothing.
         """
-        from ._globals import reservoir
         return reservoir(self, times, demands, min_capacity, max_capacity, presence)
 
     def inverse(self, forward, reverse) -> ClauseGroup:
         """Constrain two arrays to be inverse permutations of their indices."""
-        from ._globals import inverse
-        return inverse(self, forward, reverse)
+        return equality.inverse(self, forward, reverse)
 
     def xor(self, literals) -> ClauseGroup:
         """Require an odd number of the given Boolean literals to be true."""
-        from ._globals import parity
-        return parity(self, literals)
+        return logic.parity(self, literals)
 
     def ite(self, condition, if_true, if_false) -> ClauseGroup:
         """Require the Boolean branch selected by the condition to be true."""
-        from ._globals import if_then_else
-        return if_then_else(self, condition, if_true, if_false)
+        return logic.if_then_else(self, condition, if_true, if_false)
 
     def all_equal(self, items) -> ClauseGroup:
         """Require all items to have the same value."""
-        from ._globals import _group, _integer_items
         items = _integer_items(self, items)
-        return _group(self, (items[0] == item for item in items[1:]))
+        return _group(self, (left == right for left, right in zip(items, items[1:])))
 
     def increasing(self, items, *, strict=False) -> ClauseGroup:
         """Require increasing order, allowing ties unless strict is true."""
-        from ._globals import _group, _integer_items
         items = _integer_items(self, items)
         if not strict and items:
             return self.vector(items).increasing()
@@ -2381,7 +2358,6 @@ class Model:
 
     def lex_chain(self, rows, *, strict=False) -> ClauseGroup:
         """Require consecutive rows to be in lexicographic order."""
-        from ._globals import _group, _integer_items
         vectors = [IntVector(self, None, _integer_items(self, row)) for row in rows]
         return _group(self, (
             left.lexicographic_less_than(right) if strict else left.lexicographic_less_or_equal(right)
@@ -2394,8 +2370,7 @@ class Model:
         Post the returned constraint with ``model &=``. Excluded values may
         occur freely; conditional enforcement is supported with ``only_if``.
         """
-        from ._globals import all_equal_except
-        return all_equal_except(self, items, excluded)
+        return equality.all_equal_except(self, items, excluded)
 
     def all_different_except(self, items, excluded=(0,)):
         """Return distinctness except for repeatable excluded integer values.
@@ -2403,8 +2378,7 @@ class Model:
         For example, ``all_different_except(items, excluded=(0,))`` allows
         repeated zeros but no repeated nonzero values.
         """
-        from ._globals import all_different_except
-        return all_different_except(self, items, excluded)
+        return equality.all_different_except(self, items, excluded)
 
     def precedence(self, items, values):
         """Require earlier values to appear before later values.
@@ -2413,8 +2387,7 @@ class Model:
         before it, and every occurrence of 3 must have a 2 before it.
         Values need not occur.
         """
-        from ._globals import precedence
-        return precedence(self, items, values)
+        return automata.precedence(self, items, values)
 
     def circuit_arcs(self, arcs: Iterable[tuple[int | str, int | str, Literal | bool]]) -> ClauseGroup:
         """Require one directed tour visiting every node in the arc list.
@@ -2422,14 +2395,11 @@ class Model:
         An arc is a triple ``(tail, head, selector)``. Self-loops must be false.
         Post with ``model &=`` or use ``.only_if(guard)`` for conditional posting.
         """
-        from .globals.circuit_arc import circuit_arcs
-        return circuit_arcs(self, arcs)
+        return circuit_arc.circuit_arcs(self, arcs)
 
     def circuit(self, successors) -> ClauseGroup:
         """Require one tour through all indices using the given successors."""
-        from ._globals import _integer_items
-        from .globals.circuit_arc import circuit_successors
-        return circuit_successors(self, _integer_items(self, successors))
+        return circuit_arc.circuit_successors(self, _integer_items(self, successors))
 
     def element(self, items, index):
         """Return a partial zero-based element lookup."""
@@ -2437,8 +2407,7 @@ class Model:
 
     def nd_element(self, array, indices):
         """Return a partial rectangular lookup with per-axis definedness."""
-        from ._partial_integer import nd_element
-        return nd_element(self, array, indices)
+        return partial_integer.nd_element(self, array, indices)
 
     def regular(self, items, transitions, start, accepting):
         """Require the integer sequence to be accepted by a finite automaton.
@@ -2453,8 +2422,7 @@ class Model:
                 x, [(0, 0, 0), (0, 1, 1), (1, 0, 1)], 0, [1]
             )
         """
-        from ._globals import regular
-        return regular(self, items, transitions, start, accepting)
+        return automata.regular(self, items, transitions, start, accepting)
 
     def mdd(self, items, transitions, start):
         """Require a path through a deterministic layered decision diagram.
@@ -2470,30 +2438,31 @@ class Model:
                     ("a", 1, "t"), ("b", 0, "t")], "r"
             )
         """
-        from ._globals import mdd
-        return mdd(self, items, transitions, start)
+        return automata.mdd(self, items, transitions, start)
 
-    def no_overlap(self, starts, durations, *, backend="auto", presence=None):
+    def no_overlap(self, starts, durations, *, backend="auto", presence=None, ends=None):
         """Require tasks with the given starts and durations not to overlap.
 
         Durations may be nonnegative integers or same-model IntVars.
         Tasks may touch; zero-duration tasks occupy no time.
+        If supplied, ends must equal start plus duration for present tasks.
         ``pairwise`` uses precedence disjunctions. The other modes share
         the load-based backends of :meth:`cumulative`.
         """
         starts = tuple(starts)
         return cumulative_constraint(self, starts, durations, [1] * len(starts), 1,
-                                     backend=backend, presence=presence, no_overlap=True)
+                                     backend=backend, presence=presence, ends=ends, no_overlap=True)
 
     def cumulative(
         self,
-        starts: Sequence[IntVar],
+        starts: Sequence[int | IntVar | Literal],
         durations: Sequence[int | IntVar],
         demands: Sequence[int | IntVar],
         capacity: int | IntVar,
         *,
         backend: str = "auto",
         presence: Sequence[Literal | bool] | None = None,
+        ends: Sequence[int | IntVar | Literal] | None = None,
     ) -> ClauseGroup:
         """Require total demand of running tasks not to exceed capacity.
 
@@ -2504,6 +2473,7 @@ class Model:
         Variable values must be nonnegative when the constraint holds; zero
         duration consumes no resource. With presence flags, an absent task
         contributes no demand and its duration and demand are unrestricted.
+        If supplied, ends must equal start plus duration for present tasks.
 
         ``time`` checks integer ticks in the start horizon, including for
         binary-backed starts. With fixed arguments and order-encoded starts,
@@ -2512,7 +2482,7 @@ class Model:
         ``auto`` selects a strategy using the domains and encodings.
         """
         return cumulative_constraint(self, starts, durations, demands, capacity, backend=backend,
-                                     presence=presence)
+                                     presence=presence, ends=ends)
 
     def bool_matrix(self, name: str, rows: int, cols: int) -> BoolMatrix:
         """Create a Boolean matrix."""
@@ -2554,63 +2524,12 @@ class Model:
             return IntSetVector(self, name, items_list)
         raise TypeError("Model.vector() requires homogeneous items of type Literal, IntVar, EnumVar, or IntSetVar.")
 
-    def _table_enum_none_atom(self, item: "EnumVar") -> Literal:
-        """Return the cached literal representing a nullable enum's ``None`` value."""
-        if not item.nullable:
-            raise ValueError("Table row uses None for a non-nullable enum.")
-        _ensure_model(self, item)
-        return item._none_indicator()
-
-    def _table_normalize_value(self, item, value) -> object:
-        """Validate and normalize a table cell without allocating literals."""
-        if isinstance(item, Literal):
-            if isinstance(value, bool):
-                return bool(value)
-            if isinstance(value, Integral) and int(value) in (0, 1):
-                return bool(int(value))
-            raise TypeError("Boolean table columns must contain bools or 0/1 integers.")
-        if isinstance(item, IntVar):
-            if isinstance(value, bool) or not isinstance(value, Integral):
-                raise TypeError("Integer table columns must contain integers.")
-            normalized = int(value)
-            if normalized < item.lb or normalized > item.ub:
-                return _TABLE_IMPOSSIBLE
-            return normalized
-        if isinstance(item, EnumVar):
-            if value is None:
-                if not item.nullable:
-                    raise ValueError("Table row uses None for a non-nullable enum.")
-                return None
-            item._choice_literal(value)
-            return value
-        raise TypeError("Model.table() items must be Literal, IntVar, or EnumVar instances.")
-
-    def _table_value_atom(self, item, value) -> Literal | None:
-        """Return the exact-value atom for one validated table cell.
-
-        ``None`` signals a statically impossible integer row (an out-of-domain
-        value), which the table compiler can discard without allocating any
-        literals. Other invalid cells deliberately raise a useful API error.
-        """
-        normalized = self._table_normalize_value(item, value)
-        if normalized is _TABLE_IMPOSSIBLE:
-            return None
-        if isinstance(item, Literal):
-            return item if normalized else ~item
-        if isinstance(item, IntVar):
-            return item == normalized
-        if isinstance(item, EnumVar):
-            if normalized is None:
-                return self._table_enum_none_atom(item)
-            return item._choice_lits[normalized]
-        raise TypeError("Model.table() items must be Literal, IntVar, or EnumVar instances.")
-
     def table(self, items: Sequence, *, allowed: Iterable[Sequence]) -> ClauseGroup:
         """Return a constraint that allows only the given rows.
 
         Args:
-            items: Boolean literals, bounded integers, or enum variables from
-                this model. Mixed column types are supported.
+            items: Boolean or integer constants, literals, bounded integers,
+                or enum variables from this model. Mixed types are supported.
             allowed: Iterable of rows. Every satisfying assignment must match
                 one row after duplicate and impossible rows are removed.
 
@@ -2618,123 +2537,11 @@ class Model:
         selectors and an at-least-one constraint. Supports ``.iff(literal)``
         and ``.implies(literal)`` as well as conditional enforcement.
         """
-        return self._table(items, allowed)
+        return table(self, items, allowed)
 
     def short_table(self, items: Sequence, *, allowed: Iterable[Sequence]) -> ClauseGroup:
         """Return a table constraint whose rows may contain the ``STAR`` wildcard."""
-        return self._table(items, allowed, wildcards=True)
-
-    def _table(self, items, allowed, *, wildcards=False) -> ClauseGroup:
-        items_list = list(items)
-        for item in items_list:
-            if not isinstance(item, (Literal, IntVar, EnumVar)):
-                raise TypeError("Model.table() items must be Literal, IntVar, or EnumVar instances.")
-            if item._model is not self:
-                raise ValueError("Table items must belong to this model.")
-
-        norm_rows: list[tuple[object, ...]] = []
-        seen: set[tuple[object, ...]] = set()
-        width = len(items_list)
-        for raw_row in allowed:
-            try:
-                row = tuple(raw_row)
-            except TypeError as exc:
-                raise TypeError("Table rows must be iterable.") from exc
-            if len(row) != width:
-                raise ValueError("Table rows must match vector length.")
-            normalized: list[object] = []
-            impossible = False
-            for item, value in zip(items_list, row):
-                normalized_value = STAR if wildcards and value is STAR else self._table_normalize_value(item, value)
-                if normalized_value is _TABLE_IMPOSSIBLE:
-                    impossible = True
-                    break
-                normalized.append(normalized_value)
-            if impossible:
-                continue
-            norm_row = tuple(normalized)
-            if norm_row in seen:
-                continue
-            seen.add(norm_row)
-            norm_rows.append(norm_row)
-
-        has_wildcards = wildcards and any(any(value is STAR for value in row) for row in norm_rows)
-        if has_wildcards:
-            if any(all(value is STAR for value in row) for row in norm_rows):
-                norm_rows = [(STAR,) * width]
-            else:
-                from ._table import remove_subsumed_rows
-                norm_rows = remove_subsumed_rows(norm_rows, STAR)
-        elif width == 1 and isinstance(items_list[0], IntVar):
-            return items_list[0]._allowed_values(cast(int, row[0]) for row in norm_rows)
-
-        row_atoms = None
-
-        def _get_row_atoms():
-            nonlocal row_atoms
-            if row_atoms is None:
-                row_atoms = [
-                    tuple(self._table_value_atom(item, value)
-                          for item, value in zip(items_list, row) if value is not STAR)
-                    for row in norm_rows
-                ]
-            return row_atoms
-
-        def _build() -> ClauseGroup:
-            if not norm_rows:
-                return ClauseGroup(self, [Clause(self, [])])
-            if width == 0:
-                return ClauseGroup(self, [])
-            row_atoms = _get_row_atoms()
-            if has_wildcards:
-                if len(row_atoms) == 1:
-                    return ClauseGroup(self, [Clause(self, [atom]) for atom in row_atoms[0]])
-                selectors = [self.fresh_internal_bool() for _ in row_atoms]
-                clauses = [Clause(self, selectors)]
-                clauses.extend(Clause(self, [~selector, atom])
-                               for selector, atoms in zip(selectors, row_atoms) for atom in atoms)
-                return ClauseGroup(self, clauses)
-            if width == 1:
-                return ClauseGroup(self, [Clause(self, [atoms[0] for atoms in row_atoms])])
-            if width == 2:
-                clauses: list[Clause] = []
-                by_left: dict[object, tuple[Literal, list[Literal]]] = {}
-                by_right: dict[object, tuple[Literal, list[Literal]]] = {}
-                for normalized, atoms in zip(norm_rows, row_atoms):
-                    left_value, right_value = normalized
-                    left_atom, right_atom = atoms
-                    left_entry = by_left.setdefault(left_value, (left_atom, []))
-                    left_entry[1].append(right_atom)
-                    right_entry = by_right.setdefault(right_value, (right_atom, []))
-                    right_entry[1].append(left_atom)
-                clauses.append(Clause(self, [entry[0] for entry in by_left.values()]))
-                clauses.append(Clause(self, [entry[0] for entry in by_right.values()]))
-                for left_atom, right_atoms in by_left.values():
-                    if len(right_atoms) < len(by_right):
-                        clauses.append(Clause(self, [~left_atom, *right_atoms]))
-                for right_atom, left_atoms in by_right.values():
-                    if len(left_atoms) < len(by_left):
-                        clauses.append(Clause(self, [~right_atom, *left_atoms]))
-                return ClauseGroup(self, clauses)
-            if len(row_atoms) == 1:
-                return ClauseGroup(self, [Clause(self, [atom]) for atom in row_atoms[0]])
-
-            anchor = next((i for i in range(width)
-                           if len({row[i] for row in norm_rows}) == len(norm_rows)), None)
-            selectors = ([atoms[anchor] for atoms in row_atoms] if anchor is not None
-                         else [self.bool() for _ in row_atoms])
-            clauses = [Clause(self, selectors)]
-            for selector, atoms in zip(selectors, row_atoms):
-                clauses.extend(Clause(self, [~selector, atom])
-                               for i, atom in enumerate(atoms) if i != anchor)
-            return ClauseGroup(self, clauses)
-
-        def _build_negative() -> ClauseGroup:
-            return ClauseGroup(self, [
-                Clause(self, [~atom for atom in atoms]) for atoms in _get_row_atoms()
-            ])
-
-        return _ReifiableClauseGroup(self, _build, _build_negative)
+        return table(self, items, allowed, wildcards=True)
 
     def _as_clausegroup(self, constraint) -> ClauseGroup:
         if isinstance(constraint, bool):

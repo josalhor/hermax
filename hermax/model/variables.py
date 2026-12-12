@@ -37,7 +37,7 @@ from .expressions import (
 )
 from ._int_thresholds import ThresholdLiterals
 from . import _binary_integer
-from ._all_different import (
+from .globals.all_different import (
     filter_domains as _filter_all_different_domains,
     prefer_bipartite as _prefer_bipartite_all_different,
     prefer_binary_bipartite as _prefer_binary_bipartite_all_different,
@@ -1378,9 +1378,9 @@ class IntVar:
             return self._relop_intvar(value, "<=")
         if isinstance(value, int):
             return self._cmp_lit("<=", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare("<=", value)
+        result = _compare_pb_operands(self, "<=", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __lt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1391,9 +1391,9 @@ class IntVar:
             return self._relop_intvar(value, "<")
         if isinstance(value, int):
             return self._cmp_lit("<", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare("<", value)
+        result = _compare_pb_operands(self, "<", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __ge__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1404,9 +1404,9 @@ class IntVar:
             return self._relop_intvar(value, ">=")
         if isinstance(value, int):
             return self._cmp_lit(">=", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare(">=", value)
+        result = _compare_pb_operands(self, ">=", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __gt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1417,9 +1417,9 @@ class IntVar:
             return self._relop_intvar(value, ">")
         if isinstance(value, int):
             return self._cmp_lit(">", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare(">", value)
+        result = _compare_pb_operands(self, ">", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __eq__(self, value):  # type: ignore[override]
@@ -2147,9 +2147,7 @@ class IntVector(_BaseVector):
         """Return non-strict lexicographic ordering using the strict encoder."""
         if not isinstance(other, IntVector):
             raise TypeError("lexicographic_less_or_equal expects IntVector")
-        return other.lexicographic_less_than(self).implies(
-            self._model._get_bool_constant_literal(False)
-        )
+        return ~other.lexicographic_less_than(self)
 
     def lexicographic_less_than(self, other: "IntVector") -> ClauseGroup:
         """Return strict lexicographic ordering constraint ``self <lex other``."""

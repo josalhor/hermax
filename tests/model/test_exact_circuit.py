@@ -108,8 +108,8 @@ def test_failed_definition_publication_rolls_back(monkeypatch):
     assert count_thresholds(m,bits,[1,2],shared=True)[1]
 
 def test_exact_gate_reused_by_nonlinear_global_and_counting_consumers():
-    from hermax.model._globals import _and_indicator
-    from hermax.model._nonlinear import _and
+    from hermax.model.globals.common import _and_indicator
+    from hermax.model.globals.nonlinear import _and
 
     m = Model()
     a, b = m.bool(), m.bool()

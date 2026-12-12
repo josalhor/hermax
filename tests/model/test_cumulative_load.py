@@ -1,7 +1,7 @@
 import pytest
 
 from hermax.model import Model
-from hermax.model._cumulative import _CumulativeEncoding
+from hermax.model.globals.cumulative import _CumulativeEncoding
 from hermax.model.expressions import PBExpr
 
 

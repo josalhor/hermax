@@ -6,7 +6,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model._all_different import clause_costs, filter_domains, prefer_bipartite
+from hermax.model.globals.all_different import clause_costs, filter_domains, prefer_bipartite
 
 
 def test_matching_filter_matches_exhaustive_supported_values():

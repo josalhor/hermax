@@ -2,9 +2,11 @@
 from itertools import product
 from operator import eq, ge, gt, le, lt, ne
 
-from ._circuit import ExactCircuit
-from ._globals import _group, _integer_items
-from .expressions import _deferred_constant_constraint
+from .._circuit import ExactCircuit
+from ..expressions import Clause, _deferred_constant_constraint, _ensure_model
+from ..variables import IntVar
+from .common import _group, _integer_items
+from .table import table
 
 
 _DIVISOR_CASE_LIMIT = 16
@@ -22,7 +24,8 @@ class PartialInt:
     ``value``. The total value is zero on undefined inputs.
     """
 
-    def __init__(self, model, defined, realize):
+    def __init__(self, model, defined, realize, *, equal=None):
+        self._equal = equal
         self._model = model
         self.defined = defined
         self._realize = realize
@@ -34,12 +37,20 @@ class PartialInt:
             self._value = self._realize()
         return self._value
 
+    def __bool__(self):
+        raise TypeError("Compare the partial integer explicitly or use .defined.")
+
     def _compare(self, comparison, rhs):
+        _ensure_model(self._model, rhs)
         model = self._model
         if self.defined is model._const_lits.get(False):
             return _deferred_constant_constraint(model, False)
         if isinstance(rhs, PartialInt):
             return _group(model, (self.defined, rhs.defined, comparison(self.value, rhs.value)))
+        if comparison is eq and self._equal is not None:
+            relation = self._equal(rhs)
+            if relation is not NotImplemented:
+                return relation
         return _group(model, (self.defined, comparison(self.value, rhs)))
 
     def __eq__(self, rhs):
@@ -107,7 +118,43 @@ def variable_trunc(model, dividend, divisor, *, remainder):
             ),
         )
 
-    return PartialInt(model, defined, realize)
+    def equal(rhs):
+        if type(rhs) is not int:
+            return NotImplemented
+        if not remainder:
+            # Invert truncation for each candidate rather than constructing
+            # a complete quotient. The zero interval straddles both signs.
+            feasible, parts = [], []
+            for d in range(divisor.lb, divisor.ub + 1):
+                if not d:
+                    continue
+                q = rhs if d > 0 else -rhs
+                step = abs(d)
+                lo = q * step - (step - 1 if q <= 0 else 0)
+                hi = q * step + (step - 1 if q >= 0 else 0)
+                if hi < source.lb or source.ub < lo:
+                    continue
+                feasible.append(d)
+                if lo > source.lb or hi < source.ub:
+                    parts.append(source.in_range(lo, hi).only_if(divisor == d))
+            # Binary case selectors also give reverse support when the
+            # dividend rules out all but one quotient interval.
+            domain = (Clause(model, [divisor == d for d in feasible])
+                      if divisor._binary_primary else divisor.is_in(feasible))
+            return _group(model, [domain, *parts])
+
+        # r has the dividend's sign and |r| < |d|. Use the existing
+        # constant-modulo cache for both signs of each feasible divisor.
+        magnitude = abs(rhs)
+        parts = [divisor.forbid_interval(-magnitude, magnitude)]
+        if rhs:
+            parts.append(source >= rhs if rhs > 0 else source <= rhs)
+        for d in range(divisor.lb, divisor.ub + 1):
+            if abs(d) > magnitude:
+                parts.append((operation(source, abs(d)) == rhs).only_if(divisor == d))
+        return _group(model, parts)
+
+    return PartialInt(model, defined, realize, equal=equal)
 
 
 def nd_element(model, array, indices):
@@ -115,9 +162,13 @@ def nd_element(model, array, indices):
     if not indices:
         raise ValueError("Element needs at least one index.")
 
+    fixed = True
+
     def normalize(level, depth):
+        nonlocal fixed
         if depth == len(indices):
             (value,) = _integer_items(model, (level,))
+            fixed &= value.lb == value.ub
             return (), value
         members = tuple(level)
         if not members:
@@ -164,4 +215,29 @@ def nd_element(model, array, indices):
                     )
         return _defined_value(model, defined, cases)
 
-    return PartialInt(model, defined, realize)
+    def equal(rhs):
+        if type(rhs) is int:
+            rhs = model.as_int(rhs)
+        if not isinstance(rhs, IntVar):
+            return NotImplemented
+
+        if not fixed:
+            # One selected entry must match. A disabled lookup needs no
+            # unconditional equality or extra integer for the selected value.
+            index, = indices
+            return _group(model, [defined, *(
+                (array[i] == rhs).only_if(index == i) for i in ranges[0]
+            )])
+
+        # A constant lookup is an extensional relation. The coordinate
+        # columns themselves enforce definedness, including under negation.
+        def rows():
+            for coordinates in product(*ranges):
+                entry = array
+                for index in coordinates:
+                    entry = entry[index]
+                yield (*coordinates, entry.lb)
+
+        return table(model, (*indices, rhs), rows(), supports=True)
+
+    return PartialInt(model, defined, realize, equal=equal if fixed or len(indices) == 1 else None)

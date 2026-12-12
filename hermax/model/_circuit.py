@@ -115,11 +115,11 @@ class ExactCircuit:
         if len(inputs) == 1:
             return ~inputs[0] if parity else inputs[0]
         x, y = map(self._dim, inputs)
-        return self.define(
+        out = self.define(
             ("circuit_xor", x, y),
             lambda out: ((x, y, -out), (-x, -y, -out), (-x, y, out), (x, -y, out)),
-            complement=parity,
         )
+        return ~out if parity else out
 
     def xor_many(self, inputs):
         parity, signals = self.parity_inputs(inputs)
@@ -128,7 +128,10 @@ class ExactCircuit:
         while len(signals) > 1:
             pairs = zip(signals[::2], signals[1::2])
             signals = [self.xor2(a, b) for a, b in pairs] + (signals[-1:] if len(signals) % 2 else [])
-        return ~signals[0] if parity else signals[0]
+        result = signals[0]
+        if isinstance(result, bool):
+            return result ^ parity
+        return ~result if parity else result
 
     def ite(self, condition, if_true, if_false):
         if isinstance(condition, bool):

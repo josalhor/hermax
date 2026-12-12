@@ -1,9 +1,9 @@
 """Exact bounded nonlinear operations, compiled to clauses and linear PB sums."""
 
 from hermax.internal.operation_cache import _Identity
-from .expressions import PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
-from .variables import IntVar
-from ._binary_integer import compile_pb
+from ..expressions import PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
+from ..variables import IntVar
+from .._binary_integer import compile_pb
 
 
 _PRODUCT_TABLE_PAIRS = 64
@@ -91,7 +91,7 @@ def _named(result, name):
 
 
 def _and(model, a, b):
-    from ._circuit import ExactCircuit
+    from .._circuit import ExactCircuit
     with ExactCircuit(model, shared=True) as circuit:
         result = circuit.and2(model._dimacs_to_lit(a), model._dimacs_to_lit(b))
     return None if result is False else result
@@ -129,7 +129,7 @@ def _mask(model, control, source):
             gate = _and(model, c, bit)
             if gate is not None:
                 terms.append((1 << i) * gate)
-        from .expressions import sum_expr
+        from ..expressions import sum_expr
         out._register_value_definition(compile_pb(model, PBExpr.from_item(out), '==', sum_expr(terms)))
     return out
 
@@ -166,7 +166,7 @@ def product(model, left, right, name=None):
         elif (a.ub-a.lb+1)*(b.ub-b.lb+1) <= _PRODUCT_TABLE_PAIRS:
             definition = model.table([a, b, out], allowed=[(x,y,x*y) for x in range(a.lb,a.ub+1) for y in range(b.lb,b.ub+1)])
         else:
-            from .expressions import sum_expr
+            from ..expressions import sum_expr
             ax, by = a._get_binary_view(), b._get_binary_view()
             terms = [a.lb*b.lb]
             terms.extend((b.lb << i)*model._dimacs_to_lit(bit) for i,bit in enumerate(ax) if b.lb)

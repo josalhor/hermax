@@ -1,0 +1,94 @@
+"""Check both polarities of globals over the original inputs."""
+from itertools import product
+
+import pytest
+from pysat.solvers import Solver
+
+from hermax.model import Model
+
+
+@pytest.fixture(params=[False, True], ids=["ladder", "binary"])
+def model(request):
+    m = Model()
+    m.set_integer_binary_threshold(2 if request.param else None)
+    return m
+
+
+def check_projection(m, inputs, constraint, oracle):
+    output = m.bool()
+    m &= constraint.iff(output)
+    domains = [range(x.lb, x.ub + 1) for x in inputs]
+    with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
+        for values in product(*domains):
+            fixed = [m._lit_to_dimacs(lit) for x, v in zip(inputs, values)
+                     for lit in x._exact_value_atoms(v)]
+            for expected in [True, False]:
+                result = solver.solve(assumptions=fixed + [output.id if expected else -output.id])
+                assert result == (oracle(*values) == expected), (values, expected)
+
+
+@pytest.mark.parametrize("backend", ["time", "task", "pairwise", "auto"])
+def test_optional_ends(model, backend):
+    m = model
+    s, d, e = m.int("s", 0, 2), m.int("d", -1, 2), m.int("e", 0, 4)
+    present, gate = m.bool(), m.bool()
+    relation = m.no_overlap([s, 1, 0], [d, 1, d], ends=[e, 2, 20],
+                            presence=[present, True, False], backend=backend)
+
+    def valid(start, duration, end, active, enabled):
+        return not enabled or not active or (
+            duration >= 0 and start + duration == end
+            and (duration == 0 or end <= 1 or start >= 2)
+        )
+
+    check_projection(m, [s, d, e, m.as_int(present), m.as_int(gate)], relation.only_if(gate), valid)
+
+
+def test_variable_load_guard_equivalence(model):
+    m = model
+    x = m.int("x", -1, 2)
+    guard = m.bool()
+    relation = m.cumulative([0, 1], [x, 1], [1, 1], 1)
+    check_projection(m, [x, m.as_int(guard)], relation.only_if(guard),
+                     lambda d, enabled: not enabled or 0 <= d <= 1)
+
+
+def test_element_alias_and_invalid_index(model):
+    m = model
+    x, i = m.int("x", 0, 2), m.int("i", -1, 2)
+    relation = m.element([x, 2], i) == x
+    check_projection(m, [x, i], ~relation, lambda v, idx: not (idx == 0 or idx == 1 and v == 2))
+
+
+def test_repeated_reservoir_times_and_complementary_presence(model):
+    m = model
+    x, y = m.int("x", 0, 3), m.int("y", 0, 3)
+    p = m.bool()
+    relation = m.reservoir([x, x, y], [1, -1, 2], 0, 2, presence=[p, ~p, True])
+    check_projection(m, [x, y, m.as_int(p)], relation, lambda a, b, flag: not flag and b <= a)
+
+
+def test_constants_and_adjacent_transitions(model):
+    m = model
+    x = m.int("x", -1, 3)
+    arcs = [(0, 1, 1), (1, 0, 2), (1, 1, 2), (1, 2, 2)]
+    m &= m.regular([1, x], arcs, 0, [2])
+    m &= m.mdd([1, x], arcs, 0)
+    m &= m.precedence([1, x], [1, 2])
+    m &= m.table([True, 1, x], allowed=[[True, 1, 2], [False, 1, 1]])
+    m &= m.min([x, 1, x == 2, x // 2]) == 1
+    assert m.solve()[x] == 2
+    m &= x == 1
+    assert not m.solve().ok
+
+
+def test_unposted_ends_and_validation(model):
+    m = model
+    x = m.int("x", 0, 2)
+    with pytest.raises(ValueError, match="one end"):
+        m.cumulative([x], [1], [1], 1, ends=[])
+    constraint = m.cumulative([x], [1], [1], 1, ends=[0])
+    m &= x == 2
+    assert m.solve().ok
+    m &= ~~constraint
+    assert not m.solve().ok

@@ -2,7 +2,7 @@
 from math import isqrt
 from operator import eq, ge, gt, le, lt, ne
 
-from .expressions import _deferred_constant_constraint
+from ..expressions import _deferred_constant_constraint
 
 
 _COMPARISONS = {"==": eq, "!=": ne, ">=": ge, ">": gt, "<=": le, "<": lt}

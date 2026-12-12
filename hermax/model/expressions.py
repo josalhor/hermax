@@ -511,6 +511,11 @@ class _Reifiable:
     def _negated(self) -> ClauseGroup:
         raise NotImplementedError
 
+    def __invert__(self):
+        """Complement the relation using its semantic negative encoder."""
+        source = _snapshot_formula(self)
+        return _semantic_group(source, source._negated, lambda: _realized_group(source))
+
     def __and__(self, other):
         if not isinstance(other, (Literal, Clause, ClauseGroup)):
             return NotImplemented
@@ -548,11 +553,25 @@ class _Reifiable:
 class _ReifiableClauseGroup(_Reifiable, DeferredClauseGroup):
     """A lazy constraint with separate positive and negative encodings."""
 
-    __slots__ = ("_negative",)
+    __slots__ = ("_negative", "_iff_builder")
 
-    def __init__(self, model: "Model", positive_builder, negative_builder):
+    def __init__(self, model: "Model", positive_builder, negative_builder, *, iff_builder=None):
         super().__init__(model, positive_builder)
+        self._iff_builder = iff_builder
         self._negative: DeferredClauseGroup | None = DeferredClauseGroup(model, negative_builder)
+
+    def iff(self, indicator: "Literal") -> _ReifiableClauseGroup:
+        build = self._iff_builder
+        if build is None:
+            return super().iff(indicator)
+        if not isinstance(indicator, Literal):
+            raise _detection_error()
+        _ensure_same_model_pair_fast(self, indicator)
+        # Exact definitions can serve both directions without duplicating
+        # the positive encoding. Negating equivalence flips the indicator.
+        return _semantic_group(
+            self, lambda: _realized_group(build(indicator)), lambda: _realized_group(build(~indicator))
+        )
 
     def _negated(self) -> ClauseGroup:
         if self._negative is None:
@@ -565,7 +584,7 @@ class _ReifiableClauseGroup(_Reifiable, DeferredClauseGroup):
     def extend(self, other, *, inplace: bool = False) -> ClauseGroup:
         super().extend(other, inplace=inplace)
         # The original negation no longer describes the extended conjunction.
-        self._negative = None
+        self._negative = self._iff_builder = None
         return self
 
 
@@ -1115,7 +1134,7 @@ class _PBComparable:
 
     def __abs__(self):
         if isinstance(self, PBExpr) and self._model is None:
-            from ._nonlinear import expression_bounds
+            from .globals.nonlinear import expression_bounds
             expression_bounds(self)
             return abs(self.constant)
         return AbsExpr(self)
@@ -1294,7 +1313,7 @@ class AbsExpr(_LazyIntExpr):
     __slots__ = ("_src", "_lb", "_ub")
 
     def __init__(self, source):
-        from ._nonlinear import expression_bounds
+        from .globals.nonlinear import expression_bounds
         lo, hi = expression_bounds(source)
         model = source.literal._model if isinstance(source, Term) else source._model
         super().__init__(model)
@@ -1369,7 +1388,7 @@ class PowerExpr(_LazyIntExpr):
         return self._realized
 
     def _compare_constant(self, op, rhs):
-        from ._power import compare_power
+        from .globals.power import compare_power
         source = self._src
         if self._exponent and isinstance(source, _LazyIntExpr):
             source = source._realize()
@@ -1395,7 +1414,7 @@ class NValueExpr(_LazyIntExpr):
         return len(self._items)
 
     def _as_pbexpr(self):
-        from ._globals import nvalue
+        from .globals.counting import nvalue
         if self._pb is None:
             self._pb = nvalue(self._model, self._items, self._excluded)
         return self._pb
@@ -1423,7 +1442,7 @@ class NValueExpr(_LazyIntExpr):
         return self._realized
 
     def _compare_constant(self, op, rhs):
-        from ._globals import _excluded, _group
+        from .globals.common import _excluded, _group
         from operator import eq, ge, gt, le, lt, ne
 
         model, items, excluded = self._model, self._items, self._excluded
@@ -1442,6 +1461,13 @@ class NValueExpr(_LazyIntExpr):
 
         if rhs == self.ub and op in ("==", "!=", ">="):
             relation = model.vector(items).all_different()
+            if not excluded and len(items) >= 4:
+                lo, hi = min(x.lb for x in items), max(x.ub for x in items)
+                if hi - lo + 1 == len(items):
+                    from .globals.counting import missing_value
+                    relation = _ReifiableClauseGroup(
+                        model, relation._realize, lambda: missing_value(model, items, lo)
+                    )
             if excluded:
                 relation = _group(model, (relation, *(~_excluded(model, item, excluded) for item in items)))
         elif rhs == 1 and op in ("==", "!=", "<="):
@@ -1980,6 +2006,12 @@ def _compare_pb_operands(lhs, op: str, rhs):
             return specialized
     lhs_expr = _coerce_pb_comparison_operand(lhs)
     rhs_expr = _coerce_pb_comparison_operand(rhs)
+    if rhs_expr is None:
+        from .globals.partial_integer import PartialInt
+        if isinstance(rhs, PartialInt):
+            from operator import eq, ge, gt, le, lt, ne
+            reverse = {"==": eq, "!=": ne, "<": gt, "<=": ge, ">": lt, ">=": le}
+            return rhs._compare(reverse[op], lhs)
     if lhs_expr is None or rhs_expr is None:
         return NotImplemented
     model = _ensure_same_model(lhs_expr, rhs_expr)

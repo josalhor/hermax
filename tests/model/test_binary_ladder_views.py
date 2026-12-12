@@ -4,7 +4,7 @@ import operator
 import pytest
 
 from hermax.model import Model
-from hermax.model._all_different import binary_bipartite_costs, prefer_binary_bipartite
+from hermax.model.globals.all_different import binary_bipartite_costs, prefer_binary_bipartite
 from hermax.model._binary_integer import ladder_cost, ladder_ready, materialize_ladder
 from hermax.model._semantic_compare import ShiftedOrderPlan, plan_comparison
 

@@ -94,7 +94,7 @@ def test_precedence_with_labels_missing_from_individual_domains(first, expected)
 
 
 def test_exclusion_indicator_reuses_signed_literals_and_keeps_polarity():
-    from hermax.model._globals import _excluded
+    from hermax.model.globals.common import _excluded
 
     model = Model()
     x = model.int("x", 0, 63)
@@ -113,12 +113,12 @@ def test_exclusion_indicator_reuses_signed_literals_and_keeps_polarity():
 
 
 def test_exclusion_indicator_is_shared_across_reified_globals(monkeypatch):
-    from hermax.model import _globals
+    from hermax.model.globals import equality
 
     model = Model()
     xs = model.int_vector("x", 3, 0, 63)
     equal, different = model.bool("equal"), model.bool("different")
-    original = _globals._excluded
+    original = equality._excluded
     flags = {}
 
     def record(model, x, values):
@@ -126,7 +126,7 @@ def test_exclusion_indicator_is_shared_across_reified_globals(monkeypatch):
         flags.setdefault(id(x), []).append(flag)
         return flag
 
-    monkeypatch.setattr(_globals, "_excluded", record)
+    monkeypatch.setattr(equality, "_excluded", record)
     model &= model.all_different_except(xs, [0, 2]).iff(different)
     model &= model.all_equal_except(xs, [2, 0, 100]).iff(equal)
     for x in xs[:2]:

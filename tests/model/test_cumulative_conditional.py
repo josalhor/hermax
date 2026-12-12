@@ -3,7 +3,7 @@ import itertools
 import pytest
 from pysat.solvers import Solver
 from hermax.model import Model
-from hermax.model._cumulative import _order_indicator
+from hermax.model.globals.cumulative import _order_indicator
 
 
 @pytest.mark.parametrize("domains", [

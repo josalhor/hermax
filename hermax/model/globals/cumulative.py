@@ -4,10 +4,9 @@ from heapq import nlargest, nsmallest
 
 from hermax.internal.operation_cache import _Identity
 
-from .expressions import (
+from ..expressions import (
     Clause,
-    ClauseGroup,
-    DeferredClauseGroup,
+    _deferred_constant_constraint,
     Literal,
     PBConstraint,
     sum_expr,
@@ -15,9 +14,10 @@ from .expressions import (
     _detection_error,
     _ensure_same_model_pair_fast,
 )
-from .variables import IntVar
-from ._circuit import ExactCircuit
-from ._binary_integer import reify_order
+from ..variables import IntVar
+from .._circuit import ExactCircuit
+from .._binary_integer import reify_order
+from .common import _defined, _flatten, _group, _integer_items
 
 
 def _order_indicator(model, left, right, offset=0):
@@ -49,20 +49,6 @@ def _activity_indicator(model, start, duration, time):
     ends = _order_indicator(model, time, start, 1-duration)
     with ExactCircuit(model, shared=True) as circuit:
         return circuit.and2(begins, ends)
-
-
-def _parts_group(model, parts):
-    clauses, amo, eo = [], [], []
-    for part in parts:
-        group = model._as_clausegroup(part)
-        while isinstance(group, DeferredClauseGroup):
-            group = group._realize()
-        clauses.extend(group._clauses)
-        amo.extend(group._copy_groups(group._amo_groups))
-        eo.extend(group._copy_groups(group._eo_groups))
-    return ClauseGroup._from_dimacs_trusted(
-        model, clauses, amo_groups=amo, eo_groups=eo
-    )
 
 
 class _CumulativeEncoding:
@@ -237,7 +223,8 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
     by positive and negative forms without constraining the input variables.
     """
 
-    def __init__(self, model, jobs, capacity, backend, presence=None):
+    def __init__(self, model, jobs, capacity, backend, presence=None, ends=None):
+        self.ends = (None,) * len(jobs) if ends is None else ends
         self.model, self.jobs, self.capacity = model, jobs, capacity
         self.presence = (True,) * len(jobs) if presence is None else presence
         self.begin = min((s.lb for s, _, _ in jobs), default=0)
@@ -303,7 +290,7 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
         if key in self._point_loads:
             return self._point_loads[key]
         m, terms = self.model, []
-        for (start, duration, demand), present in zip(self.jobs, self.presence):
+        for (start, duration, demand), present, end in zip(self.jobs, self.presence, self.ends):
             if start is time and (duration if isinstance(duration, int) else duration.lb) > 0:
                 if present is True:
                     terms.append(demand)
@@ -313,6 +300,10 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
             elif start is time:
                 active = self._indicator(duration > 0,
                     lambda result, d=duration: _value(result, d) > 0)
+            elif end is not None and isinstance(duration, IntVar):
+                begins = self._indicator(start <= time)
+                ends = self._indicator(end > time)
+                active = self._and(begins, ends)
             elif isinstance(time, int) and isinstance(duration, int):
                 active = start.in_range(time - duration + 1, time)
             else:
@@ -382,7 +373,14 @@ class _CumulativeConstraint(_BooleanComposition):
     def __init__(self, encoding, conditions=()):
         self._encoding = encoding
         self._conditions = conditions
-        super().__init__(encoding.model, self._positive_group, self._negative_group)
+        super().__init__(encoding.model, self._positive_group, self._negative_group,
+                         iff_builder=self._equivalence if isinstance(encoding, _VariableCumulativeEncoding) else None)
+
+    def _equivalence(self, flag):
+        violation, = self._encoding.negative_parts()
+        if self._conditions:
+            return _group(self._model, [*self._conditions, violation]).iff(~flag)
+        return violation.iff(~flag)
 
     def _parts(self, *, pairwise_only=False):
         m = self._model
@@ -399,11 +397,11 @@ class _CumulativeConstraint(_BooleanComposition):
         return self._parts(pairwise_only=not self._conditions) if self._compiled is None else None
 
     def _positive_group(self):
-        return _parts_group(self._model, self._parts())
+        return _flatten(self._model, self._parts())
 
     def _negative_group(self):
         parts = [*self._encoding.negative_parts(), *self._conditions]
-        return _parts_group(self._model, parts)
+        return _flatten(self._model, parts)
 
     def only_if(self, condition):
         if not isinstance(condition, Literal):
@@ -416,7 +414,7 @@ class _CumulativeConstraint(_BooleanComposition):
 
 def cumulative_constraint(
     model, starts, durations, demands, capacity, *, backend="auto", presence=None,
-    no_overlap=False,
+    no_overlap=False, ends=None,
 ):
     if isinstance(capacity, bool) or not isinstance(capacity, (int, IntVar)):
         raise TypeError("cumulative() expects an integer or IntVar capacity.")
@@ -431,10 +429,11 @@ def cumulative_constraint(
         raise ValueError(
             "cumulative() expects starts, durations, and demands of equal length."
         )
-    if any(not isinstance(s, IntVar) for s in starts):
-        raise TypeError("cumulative() expects IntVar starts.")
-    if any(s._model is not model for s in starts):
-        raise ValueError("Variables belong to different models.")
+    starts = _integer_items(model, starts)
+    if ends is not None:
+        ends = _integer_items(model, ends)
+        if len(ends) != len(starts):
+            raise ValueError("Expected one end per task.")
     if presence is not None:
         presence = tuple(presence)
         if len(presence) != len(starts):
@@ -443,8 +442,7 @@ def cumulative_constraint(
             raise TypeError("Task presence must be a Boolean literal or constant.")
         if any(isinstance(p, Literal) and p._model is not model for p in presence):
             raise ValueError("Variables belong to different models.")
-        if all(p is True for p in presence):
-            presence = None
+
     for values, label in ((durations, "durations"), (demands, "demands")):
         if any(isinstance(v, bool) or not isinstance(v, (int, IntVar)) for v in values):
             raise TypeError(f"cumulative() expects integer or IntVar {label}.")
@@ -453,62 +451,88 @@ def cumulative_constraint(
     parameters = (*durations, *demands, capacity)
     if any(isinstance(v, IntVar) and v._model is not model for v in parameters):
         raise ValueError("Variables belong to different models.")
-    if no_overlap and (
-        backend == "pairwise"
-        or backend == "auto" and presence is not None
-        and len(starts) <= 8 and all(isinstance(d, int) for d in durations)
-    ):
-        return _pairwise_no_overlap(model, starts, durations, presence)
-    if presence is not None:
-        active = [(job, p) for job, p in zip(zip(starts, durations, demands), presence) if p is not False]
-        return _CumulativeConstraint(_VariableCumulativeEncoding(
-            model, tuple(job for job, _ in active), capacity, backend,
-            presence=tuple(p for _, p in active),
-        ))
-    if any(isinstance(v, IntVar) for v in parameters):
-        # Keep zero jobs too: their variable arguments still have validity
-        # conditions, even when they cannot contribute to resource load.
-        return _CumulativeConstraint(_VariableCumulativeEncoding(
-            model, tuple(zip(starts, durations, demands)), capacity, backend))
-    jobs = tuple(
-        (s, d, r) for s, d, r in zip(starts, durations, demands) if d > 0 and r > 0
-    )
-    return _CumulativeConstraint(_CumulativeEncoding(model, jobs, capacity, backend))
-
-
-def _pairwise_no_overlap(model, starts, durations, presence):
-    from ._globals import _defined, _group
-
+    if presence is not None and all(p is True for p in presence):
+        if any(isinstance(v, int) and v < 0 for v in (*durations, *demands)):
+            return _deferred_constant_constraint(model, False)
+        presence = None
     flags = (True,) * len(starts) if presence is None else presence
+    finishes = (None,) * len(starts) if ends is None else ends
+    active = [(s, d, r, flag, end) for s, d, r, flag, end
+              in zip(starts, durations, demands, flags, finishes) if flag is not False]
+    jobs = tuple((s, d, r) for s, d, r, _, _ in active)
+    present = tuple(flag for _, _, _, flag, _ in active)
+    finishes = tuple(end for _, _, _, _, end in active)
+    # If each job fits and every pair overloads, capacity reduces to
+    # pairwise exclusion, including the zero-duration alternatives.
+    pairwise = backend == "pairwise"
+    if backend == "auto" and presence is not None:
+        fixed = all(isinstance(d, int) for _, d, _ in jobs)
+        pair_limit = 3 if fixed or ends is not None else 2
+        pairwise = (no_overlap and fixed and len(jobs) <= 8) or (
+            2 <= len(jobs) <= pair_limit and isinstance(capacity, int)
+            and all(isinstance(r, int) and 0 < r <= capacity for _, _, r in jobs)
+            and sum(nsmallest(2, (r for _, _, r in jobs))) > capacity
+        )
+    if pairwise:
+        result = _pairwise_no_overlap(model, active)
+    elif presence is not None or any(isinstance(v, IntVar) for v in parameters):
+        if ends is None and backend == "auto":
+            # Binary arithmetic at each time point is expensive. Share a
+            # total end definition across comparisons on nontrivial loads.
+            finishes = tuple(model.sum_var([s, d])
+                             if isinstance(d, IntVar) and s._binary_primary and len(jobs) >= 4
+                             else None for s, d, _ in jobs)
+        result = _CumulativeConstraint(_VariableCumulativeEncoding(
+            model, jobs, capacity, backend, presence=present, ends=finishes))
+    else:
+        positive = tuple(job for job in jobs if job[1] > 0 and job[2] > 0)
+        result = _CumulativeConstraint(_CumulativeEncoding(model, positive, capacity, backend))
+
+    if ends is None:
+        return result
+    # The load encoder can read a supplied end because the same relation
+    # requires consistency. Keep that condition inside any outer guard.
+    parts = [result]
+    for start, duration, _, flag, end in active:
+        equation = model.sum_var([start, model.as_int(duration)]) == end
+        parts.append(equation if flag is True else equation.only_if(flag))
+    return _group(model, parts)
+
+
+def _pairwise_no_overlap(model, tasks):
     jobs = []
     parts = []
-    for start, duration, present in zip(starts, durations, flags):
-        if present is False:
-            continue
+    for start, duration, _, present, end in tasks:
         duration = model.as_int(duration)
         if duration.lb < 0:
             valid = duration >= 0
             parts.append(valid if present is True else valid.only_if(present))
         if duration.ub <= 0:
             continue
-        jobs.append((start, duration, present))
+        jobs.append((start, duration, present, end))
 
-    for i, (start, duration, present) in enumerate(jobs):
-        for other, width, active in jobs[i + 1:]:
+    for i, (start, duration, present, end) in enumerate(jobs):
+        for other, width, active, finish in jobs[i + 1:]:
             if (start.ub + duration.ub <= other.lb or other.ub + width.ub <= start.lb
                     or isinstance(present, Literal) and active is ~present):
                 continue
             choices = [~flag for flag in (present, active) if flag is not True]
-            for left, length, right in ((start, duration, other), (other, width, start)):
+            for left, length, right, stop in ((start, duration, other, end),
+                                               (other, width, start, finish)):
                 if length.lb <= 0:
                     choices.append(length == 0)
                 if left.lb + max(1, length.lb) > right.ub:
                     continue
                 if length.lb == length.ub:
                     direction = _order_indicator(model, left, right, length.lb)
+                elif stop is not None:
+                    direction = _order_indicator(model, stop, right)
                 else:
                     direction = _defined(model, left + length <= right)
+                if direction is True:
+                    break
                 if direction is not False:
                     choices.append(direction)
-            parts.append(Clause(model, choices))
+            else:
+                parts.append(Clause(model, choices))
     return _group(model, parts)

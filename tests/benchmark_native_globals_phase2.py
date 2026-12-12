@@ -155,7 +155,7 @@ def sat_case(name, size, binary, method, unsat):
         begin = perf_counter()
         configure = (
             patch(
-                "hermax.model._table.remove_subsumed_rows", side_effect=lambda rows, wildcard: rows
+                "hermax.model.globals.table.remove_subsumed_rows", side_effect=lambda rows, wildcard: rows
             )
             if method == "flat"
             else nullcontext()

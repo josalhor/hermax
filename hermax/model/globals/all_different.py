@@ -1,6 +1,6 @@
 from collections import deque
 
-from . import _binary_integer
+from .. import _binary_integer
 
 
 def clause_costs(items):

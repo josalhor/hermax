@@ -17,7 +17,7 @@ def test_cumulative_validation_branches_and_trivial_returns():
     with pytest.raises(ValueError):
         m.cumulative([s], [1, 2], [1], capacity=1)
     with pytest.raises(TypeError):
-        m.cumulative([1], [1], [1], capacity=1)  # type: ignore[list-item]
+        m.cumulative([1.5], [1], [1], capacity=1)  # type: ignore[list-item]
     with pytest.raises(TypeError):
         m.cumulative([s], [1.2], [1], capacity=1)  # type: ignore[list-item]
     with pytest.raises(TypeError):

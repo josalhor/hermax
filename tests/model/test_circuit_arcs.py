@@ -4,7 +4,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model._all_different import filter_domains
+from hermax.model.globals.all_different import filter_domains
 from hermax.model.globals.circuit_arc import circuit_arcs, encoding
 from hermax.model.globals.circuit_arc.preprocess import prepare_circuit
 

@@ -3,7 +3,7 @@
 from collections import deque
 from numbers import Integral
 
-from ..._all_different import filter_domains
+from ..all_different import filter_domains
 from ...expressions import ClauseGroup, Literal, _BooleanComposition, _ensure_model, sum_expr
 from .preprocess import prepare_circuit
 from .root import choose_root as _choose_root
@@ -32,8 +32,13 @@ def _component_distances(graph, boundary, component_of, component):
     return distances
 
 
-def circuit_arcs(model, arcs, *, preprocess_strategy="degree_contract", preprocess_max_rounds=4,
-                 subtour_strategy="auto", stats=None):
+_PREPROCESS = "degree_contract"
+_MAX_ROUNDS = 4
+_SUBTOURS = "auto"
+
+
+def circuit_arcs(model, arcs, *, preprocess_strategy=_PREPROCESS, preprocess_max_rounds=_MAX_ROUNDS,
+                 subtour_strategy=_SUBTOURS, stats=None):
     """Build a circuit constraint with private controls for encoding experiments."""
     if subtour_strategy not in ("unary", "binary", "binary_order", "vee", "hybrid", "cycles", "auto"):
         raise ValueError(f"Unknown subtour strategy: {subtour_strategy}")
@@ -82,20 +87,29 @@ def circuit_successors(model, successors):
     if size < 2:
         raise ValueError("Circuit requires at least two successors.")
 
-    def arcs():
-        for i, successor in enumerate(successors):
-            # Keep even vertices without any feasible successor.
-            yield i, i, False
-            for j in range(max(0, successor.lb), min(size - 1, successor.ub) + 1):
-                if i != j:
-                    yield i, j, True if successor.lb == successor.ub else successor == j
+    edges = {
+        (i, j): True if x.lb == x.ub else x == j
+        for i, x in enumerate(successors)
+        for j in range(max(0, x.lb), min(size - 1, x.ub) + 1) if i != j
+    }
 
-    return circuit_arcs(model, arcs())
+    def positive():
+        from ..common import _flatten
+        tour = _encode(model, size, edges)
+        # The projection omits loops. Exclude them directly on order bits
+        # so propagation need not reconstruct the outgoing disjunction.
+        exclusions = [x.forbid_interval(i, i) for i, x in enumerate(successors)
+                      if not x._binary_primary and x.lb <= i <= x.ub]
+        return _flatten(model, [tour, *exclusions]) if exclusions else tour
+
+    return _BooleanComposition(
+        model, positive, lambda: _invalid_circuit(model, size, edges, functional=True)
+    )
 
 
-def _invalid_circuit(model, size, edges):
+def _invalid_circuit(model, size, edges, *, functional=False):
     """Witness an invalid degree or a nonempty outgoing-closed set avoiding node 0."""
-    from ..._globals import _defined
+    from ..common import _defined, _or_indicator
 
     incoming = [[] for _ in range(size)]
     outgoing = [[] for _ in range(size)]
@@ -110,11 +124,17 @@ def _invalid_circuit(model, size, edges):
         else:
             outgoing[u].append(active)
             incoming[v].append(active)
-    for group in outgoing + incoming:
+    # Successors select at most n non-loop arcs in range. Covering all n
+    # targets therefore proves both degree conditions and valid domains.
+    groups = incoming if functional else outgoing + incoming
+    for group in groups:
         fixed = sum(active is True for active in group)
         if fixed > 1 or not group:
             return ClauseGroup._from_dimacs_trusted(model, ())
-        if fixed == 1:
+        if functional:
+            if not fixed:
+                bad.append(~_or_indicator(model, group))
+        elif fixed == 1:
             bad.extend(active for active in group if active is not True)
         elif len(group) == 1:
             bad.append(~group[0])
@@ -153,7 +173,8 @@ def _original_degree_facts(model, size, edges):
                 yield dims
 
 
-def _encode(model, size, edges, *, preprocess_strategy, preprocess_max_rounds, subtour_strategy, stats):
+def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_max_rounds=_MAX_ROUNDS,
+            subtour_strategy=_SUBTOURS, stats=None):
     original_size, original_edges = size, edges
     result = prepare_circuit(model, size, edges, filter_domains=filter_domains,
                              strategy=preprocess_strategy, max_rounds=preprocess_max_rounds)

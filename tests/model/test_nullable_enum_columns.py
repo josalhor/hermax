@@ -51,9 +51,9 @@ def test_none_only_enums_keep_all_different_semantics(size):
 
 def test_none_indicator_is_shared_with_tables():
     m=Model();items=m.enum_vector('e',3,['a','b'],nullable=True)
-    original=m._table_enum_none_atom(items[0])
+    original=items[0]._none_indicator()
     m &= items.all_different(backend='bipartite')
     before=m._top_id()
     assert items[0]._none_indicator() is original
-    assert m._table_enum_none_atom(items[0]) is original
+    assert m.table([items[0]], allowed=[[None]]).single_clause_or_none() == (m._lit_to_dimacs(original),)
     assert m._top_id()==before
