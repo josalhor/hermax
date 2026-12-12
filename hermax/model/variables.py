@@ -970,6 +970,9 @@ class IntVar:
     def __mod__(self, divisor: int):
         return _LazyIntExpr.__mod__(self, divisor)
 
+    def __pow__(self, exponent):
+        return self._model.power(self, exponent)
+
     def __rmatmul__(self, array: Sequence[int]) -> "_MultiplexerInt":
         """Create a lazy element-constraint descriptor for ``array @ int_var``.
 
@@ -1219,6 +1222,13 @@ class IntVar:
         constraint supports conditional enforcement and reification.
         """
         from numbers import Integral
+        if isinstance(values, range) and abs(values.step) == 1:
+            if values.step > 0:
+                lo, hi = values.start, values.stop - 1
+            else:
+                lo, hi = values.stop + 1, values.start
+            lo, hi = max(lo, self.lb), min(hi, self.ub)
+            return self._allowed_runs([(lo, hi)] if lo <= hi else [])
         values = tuple(values)
         if any(isinstance(v, bool) or not isinstance(v, Integral) for v in values):
             raise TypeError("Integer membership requires integer values.")
@@ -1226,7 +1236,9 @@ class IntVar:
 
     def _allowed_values(self, values: Iterable[int]) -> _ReifiableClauseGroup:
         """Encode membership in validated domain values using forbidden runs."""
-        runs = _integer_runs(sorted(set(values)))
+        return self._allowed_runs(_integer_runs(sorted(set(values))))
+
+    def _allowed_runs(self, runs: Sequence[tuple[int, int]]) -> _ReifiableClauseGroup:
         gaps = []
         start = self.lb
         for lo, hi in runs:
@@ -2475,6 +2487,10 @@ class AssignmentView:
                           for coefficient, value in expression.int_terms))
         if isinstance(expression, AbsExpr):
             return abs(self.val(expression._src))
+        if isinstance(expression, PowerExpr):
+            return self.val(expression._src)**expression._exponent
+        if isinstance(expression, NValueExpr):
+            return len({self.val(item) for item in expression._items}.difference(expression._excluded))
         if isinstance(expression, DivExpr):
             return self.val(expression._src) // expression._divisor
         if isinstance(expression, ModExpr):

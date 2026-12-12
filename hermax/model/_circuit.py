@@ -92,6 +92,66 @@ class ExactCircuit:
     def or2(self, a, b):
         return self.or_many((a,b))
 
+    def parity_inputs(self, inputs):
+        """Return the constant parity and sorted, uncancelled positive literals."""
+        parity = False
+        remaining = {}
+        for value in inputs:
+            if isinstance(value, bool):
+                parity ^= value
+                continue
+            dim = self._dim(value)
+            parity ^= dim < 0
+            if abs(dim) in remaining:
+                del remaining[abs(dim)]
+            else:
+                remaining[abs(dim)] = value if dim > 0 else ~value
+        return parity, [remaining[dim] for dim in sorted(remaining)]
+
+    def xor2(self, a, b):
+        parity, inputs = self.parity_inputs((a, b))
+        if not inputs:
+            return parity
+        if len(inputs) == 1:
+            return ~inputs[0] if parity else inputs[0]
+        x, y = map(self._dim, inputs)
+        return self.define(
+            ("circuit_xor", x, y),
+            lambda out: ((x, y, -out), (-x, -y, -out), (-x, y, out), (x, -y, out)),
+            complement=parity,
+        )
+
+    def xor_many(self, inputs):
+        parity, signals = self.parity_inputs(inputs)
+        if not signals:
+            return parity
+        while len(signals) > 1:
+            pairs = zip(signals[::2], signals[1::2])
+            signals = [self.xor2(a, b) for a, b in pairs] + (signals[-1:] if len(signals) % 2 else [])
+        return ~signals[0] if parity else signals[0]
+
+    def ite(self, condition, if_true, if_false):
+        if isinstance(condition, bool):
+            return if_true if condition else if_false
+        c = self._dim(condition)
+        if c < 0:
+            return self.ite(~condition, if_false, if_true)
+        if isinstance(if_true, bool):
+            return (self.or2(condition, if_false) if if_true
+                    else self.and2(~condition, if_false))
+        if isinstance(if_false, bool):
+            return (self.or2(~condition, if_true) if if_false
+                    else self.and2(condition, if_true))
+        a, b = self._dim(if_true), self._dim(if_false)
+        if a == b:
+            return if_true
+        if a == -b:
+            return self.xor2(~condition, if_true)
+        return self.define(
+            ("circuit_ite", c, a, b),
+            lambda out: ((-c, -a, out), (-c, a, -out), (c, -b, out), (c, b, -out)),
+        )
+
     def second(self, a,b,c,d):
         # The child signals satisfy b => a and d => c.
         # This is an exact definition relative to those ladder invariants.

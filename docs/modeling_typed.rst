@@ -475,6 +475,85 @@ Current constraints:
 For element equality/ordering shapes, this compiles to conditional
 clauses and avoids generic PB/Card dispatch.
 
+Directed circuits
+-----------------
+
+``model.circuit_arcs(arcs)`` requires the selected arcs to form one directed
+tour through every node in the input. Supply triples ``(tail, head, selector)``
+with integer or string node labels and Boolean selectors:
+
+.. code-block:: python
+
+   ab, bc, ca = (model.bool(label) for label in ("ab", "bc", "ca"))
+   tour = model.circuit_arcs([("A", "B", ab), ("B", "C", bc), ("C", "A", ca)])
+   model &= tour
+
+The same selector literals can appear in side constraints and in the objective.
+Self-loops must be false, and nodes appearing on disabled arcs are still part
+of the tour. Use ``tour.only_if(guard)`` for conditional posting or
+``tour.iff(guard)`` for equivalence. The negative encoder detects invalid
+degrees or witnesses a disconnected subtour.
+
+For successor variables use ``model.circuit(successors)``. The entry at
+position ``i`` gives the successor index of node ``i``. There must be at least
+two nodes. The successor form shares the positive and negative encoders.
+
+Powers and partial integer functions
+------------------------------------
+
+``model.power(x, exponent)`` and ``x ** exponent`` accept nonnegative constant
+integer exponents. A comparison such as ``x ** 2 <= 25`` encodes its exact
+integer preimage. Arithmetic and objectives can use the full derived value.
+
+``model.element(items, index)`` and ``model.nd_element(array, indices)`` return
+a partial lookup. An index must be valid in each dimension. With an integer
+variable divisor, ``model.trunc_div(x, divisor)`` and
+``model.trunc_mod(x, divisor)`` also return partial values. This path supports
+up to sixteen nonzero divisor values.
+
+An undefined value makes the comparison false, including a comparison with
+``!=``. To use a partial value in arithmetic or an objective, post
+``model &= lookup.defined`` and use ``lookup.value``.
+
+Counting and finite-domain relations
+------------------------------------
+
+``model.count_equal(xs, value)``, ``model.among(xs, values)`` and
+``model.nvalue(xs, excluded=())`` return expressions that can be compared or
+used in objectives. ``among`` treats its values as a set. Its default uses
+exact membership indicators, while ``backend="threshold"`` uses weighted
+threshold differences. ``model.count(literals)`` remains the incremental
+Boolean counting API.
+
+``model.gcc(xs, values, occurrences, closed=True)`` applies the given
+occurrence counts and restricts every item to a counted value. Use
+``model.inverse(forward, reverse)`` for two inverse permutations of
+zero-based indices.
+
+``model.short_table(xs, allowed=rows)`` accepts the ``STAR`` wildcard
+from ``hermax.model`` in any column. A wildcard imposes no condition on
+its cell.
+
+``model.xor(literals)`` requires odd parity, and
+``model.ite(condition, if_true, if_false)`` requires the selected Boolean
+branch to hold. Both support conditional enforcement and equivalence
+with a Boolean indicator.
+
+Optional scheduling and resource events
+----------------------------------------
+
+``model.cumulative(..., presence=flags)`` and
+``model.no_overlap(..., presence=flags)`` accept Boolean flags alongside
+the tasks. Absent tasks have no load and need not have nonnegative
+durations or demands. ``no_overlap(..., backend="pairwise")`` selects
+precedence disjunctions. The load-based backends are also available.
+
+``model.reservoir(times, demands, min_capacity, max_capacity, presence=flags)``
+changes the level by a fixed signed demand at each present event.
+Demands at the same time are added simultaneously. The initial level is
+zero, which must be allowed by the capacity bounds. Omit ``presence``
+when every event is present.
+
 Intervals
 ---------
 

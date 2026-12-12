@@ -30,6 +30,29 @@ def initialize(integer):
             model._hard.append((-bit, *(-bits[j] for j in range(i + 1, len(bits)) if width & (1 << j))))
 
 
+def zero_based_slice(integer, divisor, *, remainder, name):
+    """Reuse the offset bits for a nonnegative power-of-two operation."""
+    if not integer._binary_primary or integer.lb != 0 or divisor & (divisor - 1):
+        return None
+    model = integer._model
+    cut = divisor.bit_length() - 1
+    if remainder:
+        bits = integer._binary_view[:cut]
+        upper = min(integer.ub, divisor - 1)
+    else:
+        bits = integer._binary_view[cut:]
+        upper = integer.ub >> cut
+    if not upper:
+        return model.as_int(0) if name is None else model.int(name, 0, 0)
+    name = model._reserve_name(name)
+    model._reserve_container_name(name)
+    view = type(integer).__new__(type(integer))
+    view._initialize(model, name, 0, upper, NoOrderThresholds(), is_view=True)
+    view._binary_primary = True
+    view._binary_view = bits
+    return view
+
+
 def as_pbexpr(integer):
     model = integer._model
     return PBExpr(model, [Term(1 << i, model._dimacs_to_lit(bit))

@@ -73,9 +73,9 @@ def test_truncated_division_accepts_a_name_matching_anonymous_allocation(operati
 
 
 @pytest.mark.parametrize("operation", ["trunc_div", "trunc_mod"])
-def test_truncated_division_rejects_a_variable_divisor(operation):
+def test_truncated_division_rejects_a_wide_variable_divisor(operation):
     model = Model()
     x = model.int("x", -9, 9)
-    divisor = model.int("d", 0, 3)
-    with pytest.raises(TypeError, match="Divisor must be an integer"):
+    divisor = model.int("d", 0, 17)
+    with pytest.raises(NotImplementedError, match="16 nonzero"):
         getattr(model, operation)(x, divisor)

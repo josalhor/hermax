@@ -4,9 +4,10 @@ from .expressions import (
     AbsExpr, DivExpr, ModExpr, ScaleExpr, MaxExpr, PBExpr, PBConstraint
 )
 from .encoders import EncodingEvent, EncodingProfile
-from .core import SolveResult, SoftRef, Model
+from .core import STAR, SolveResult, SoftRef, Model
 from ._incremental_counting import IncrementalCount
 from ._objective import ObjectiveTerm
+from ._partial_integer import PartialInt
 from .variables import (
     IntSetVar, EnumVar, IntVar, IntervalVar, BoolVector, EnumVector,
     IntSetVector, IntVector, BoolDict, EnumDict, IntDict, IntSetDict,
@@ -34,6 +35,8 @@ __all__ = [
     "SoftRef",
     "ObjectiveTerm",
     "Model",
+    "STAR",
+    "PartialInt",
     "IncrementalCount",
     "IntSetVar",
     "EnumVar",

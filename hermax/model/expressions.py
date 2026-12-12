@@ -1274,6 +1274,9 @@ class _LazyIntExpr(_PBComparable):
             raise ValueError("Divisor must be strictly positive.")
         return ModExpr(self, divisor)
 
+    def __pow__(self, exponent):
+        return self._model.power(self, exponent)
+
     @property
     def lb(self) -> int:  # pragma: no cover - overridden by subclasses
         """Lower bound for this lazy integer expression."""
@@ -1317,6 +1320,139 @@ class AbsExpr(_LazyIntExpr):
         if self._realized is None:
             self._realized = self._model.abs(self._src)
         return self._realized
+
+
+class PowerExpr(_LazyIntExpr):
+    """Nonnegative constant power with direct integer-bound comparisons."""
+
+    __slots__ = ("_src", "_exponent", "_bounds")
+
+    def __init__(self, source, exponent):
+        super().__init__(source._model)
+        self._src, self._exponent = source, exponent
+        self._bounds = None
+
+    def _power_bounds(self):
+        if self._bounds is None:
+            x, exponent = self._src, self._exponent
+            if not exponent:
+                self._bounds = (1, 1)
+                return self._bounds
+            endpoints = x.lb**exponent, x.ub**exponent
+            low = 0 if exponent and exponent % 2 == 0 and x.lb <= 0 <= x.ub else min(endpoints)
+            self._bounds = low, max(endpoints)
+        return self._bounds
+
+    @property
+    def lb(self):
+        return self._power_bounds()[0]
+
+    @property
+    def ub(self):
+        return self._power_bounds()[1]
+
+    def _realize(self):
+        if self._realized is None:
+            if self.lb == self.ub:
+                self._realized = self._model.as_int(self.lb)
+            else:
+                factor = self._src._realize() if isinstance(self._src, _LazyIntExpr) else self._src
+                result = None
+                exponent = self._exponent
+                while exponent:
+                    if exponent & 1:
+                        result = factor if result is None else self._model.product(result, factor)
+                    exponent >>= 1
+                    if exponent:
+                        factor = self._model.product(factor, factor)
+                self._realized = result
+        return self._realized
+
+    def _compare_constant(self, op, rhs):
+        from ._power import compare_power
+        source = self._src
+        if self._exponent and isinstance(source, _LazyIntExpr):
+            source = source._realize()
+        return compare_power(source, self._exponent, op, rhs)
+
+
+class NValueExpr(_LazyIntExpr):
+    """Distinct-value count with lazy PB construction."""
+
+    __slots__ = ("_items", "_excluded", "_pb")
+
+    def __init__(self, model, items, excluded):
+        super().__init__(model)
+        self._items, self._excluded = items, excluded
+        self._pb = None
+
+    @property
+    def lb(self):
+        return int(bool(self._items) and not self._excluded)
+
+    @property
+    def ub(self):
+        return len(self._items)
+
+    def _as_pbexpr(self):
+        from ._globals import nvalue
+        if self._pb is None:
+            self._pb = nvalue(self._model, self._items, self._excluded)
+        return self._pb
+
+    @property
+    def terms(self):
+        return self._as_pbexpr().terms
+
+    @property
+    def constant(self):
+        return self._as_pbexpr().constant
+
+    def __mul__(self, other):
+        return self._as_pbexpr() * other
+
+    __rmul__ = __mul__
+
+    def _realize(self):
+        if self._realized is None:
+            model = self._model
+            result = model.int(model._reserve_name(None), self.lb, self.ub)
+            if self.lb != self.ub:
+                result._register_value_definition((result == self._as_pbexpr()).clauses())
+            self._realized = result
+        return self._realized
+
+    def _compare_constant(self, op, rhs):
+        from ._globals import _excluded, _group
+        from operator import eq, ge, gt, le, lt, ne
+
+        model, items, excluded = self._model, self._items, self._excluded
+        if self.lb == self.ub or rhs < self.lb or rhs > self.ub:
+            compare = {"==": eq, "!=": ne, ">": gt, ">=": ge, "<": lt, "<=": le}[op]
+            return _deferred_constant_constraint(model, compare(self.lb, rhs))
+        negate = op == "!="
+        if op == "<":
+            op, rhs = "<=", rhs - 1
+        elif op == ">":
+            op, rhs = ">=", rhs + 1
+        if (op == "<=" and rhs >= self.ub) or (op == ">=" and rhs <= self.lb):
+            return _deferred_constant_constraint(model, True)
+        if op == ">=" and rhs == 2 and self.ub != 2:
+            op, rhs, negate = "<=", 1, True
+
+        if rhs == self.ub and op in ("==", "!=", ">="):
+            relation = model.vector(items).all_different()
+            if excluded:
+                relation = _group(model, (relation, *(~_excluded(model, item, excluded) for item in items)))
+        elif rhs == 1 and op in ("==", "!=", "<="):
+            relation = model.all_equal_except(items, excluded) if excluded else model.all_equal(items)
+            if excluded and op != "<=":
+                relation = _group(model, (relation, Clause(model, [
+                    ~_excluded(model, item, excluded) for item in items
+                ])))
+        else:
+            return None
+        return relation.implies(model._get_bool_constant_literal(False)) if negate else relation
 
 
 class DivExpr(_LazyIntExpr):
@@ -1661,6 +1797,8 @@ class PBExpr(_PBComparable):
         lazy integer expressions, and integer constants. Integer operands
         are preserved until compilation, independently of objective settings.
         """
+        if isinstance(item, NValueExpr):
+            return item._as_pbexpr()
         if isinstance(item, PBExpr):
             return item
         if isinstance(item, Term):
@@ -1834,6 +1972,12 @@ def _coerce_pb_comparison_operand(value) -> PBExpr | None:
 
 def _compare_pb_operands(lhs, op: str, rhs):
     """Build a PB comparison when both operands have a PB representation."""
+    if isinstance(lhs, PowerExpr) and type(rhs) is int:
+        return lhs._compare_constant(op, rhs)
+    if isinstance(lhs, NValueExpr) and type(rhs) is int:
+        specialized = lhs._compare_constant(op, rhs)
+        if specialized is not None:
+            return specialized
     lhs_expr = _coerce_pb_comparison_operand(lhs)
     rhs_expr = _coerce_pb_comparison_operand(rhs)
     if lhs_expr is None or rhs_expr is None:

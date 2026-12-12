@@ -237,8 +237,9 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
     by positive and negative forms without constraining the input variables.
     """
 
-    def __init__(self, model, jobs, capacity, backend):
+    def __init__(self, model, jobs, capacity, backend, presence=None):
         self.model, self.jobs, self.capacity = model, jobs, capacity
+        self.presence = (True,) * len(jobs) if presence is None else presence
         self.begin = min((s.lb for s, _, _ in jobs), default=0)
         self.end = max((s.ub for s, _, _ in jobs), default=self.begin) + 1
         self.backend = backend
@@ -302,12 +303,14 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
         if key in self._point_loads:
             return self._point_loads[key]
         m, terms = self.model, []
-        for start, duration, demand in self.jobs:
+        for (start, duration, demand), present in zip(self.jobs, self.presence):
             if start is time and (duration if isinstance(duration, int) else duration.lb) > 0:
-                terms.append(demand)
-                continue
+                if present is True:
+                    terms.append(demand)
+                    continue
+                active = present
             # Fixed durations use native order comparisons/range predicates.
-            if start is time:
+            elif start is time:
                 active = self._indicator(duration > 0,
                     lambda result, d=duration: _value(result, d) > 0)
             elif isinstance(time, int) and isinstance(duration, int):
@@ -319,6 +322,8 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
                 ends = self._indicator(end_condition,
                     lambda result, s=start, d=duration: result[s] + _value(result, d) > _value(result, time))
                 active = self._and(begins, ends)
+            if present is not True:
+                active = self._and(present, active)
             if isinstance(demand, int):
                 terms.append(demand * active)
             else:
@@ -349,8 +354,14 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
 
     def positive_parts(self, *, pairwise_only=False):
         if self._positive is None:
-            self._positive = [value >= 0 for _, d, r in self.jobs
-                              for value in (d, r) if isinstance(value, IntVar) and value.lb < 0]
+            self._positive = []
+            for (_, duration, demand), present in zip(self.jobs, self.presence):
+                for value in (duration, demand):
+                    if isinstance(value, IntVar) and value.lb < 0:
+                        valid = value >= 0
+                        self._positive.append(valid if present is True else valid.only_if(present))
+                    elif isinstance(value, int) and value < 0:
+                        self._positive.append(False if present is True else ~present)
             if isinstance(self.capacity, IntVar) and self.capacity.lb < 0:
                 self._positive.append(self.capacity >= 0)
             self._positive.extend(self._load(t) <= self.capacity for t in self._events())
@@ -404,13 +415,14 @@ class _CumulativeConstraint(_BooleanComposition):
 
 
 def cumulative_constraint(
-    model, starts, durations, demands, capacity, *, backend="auto"
+    model, starts, durations, demands, capacity, *, backend="auto", presence=None,
+    no_overlap=False,
 ):
     if isinstance(capacity, bool) or not isinstance(capacity, (int, IntVar)):
         raise TypeError("cumulative() expects an integer or IntVar capacity.")
     if isinstance(capacity, int) and capacity < 0:
         raise ValueError("cumulative() expects nonnegative capacity.")
-    if backend not in ("auto", "time", "task"):
+    if backend not in ("auto", "time", "task") and not (no_overlap and backend == "pairwise"):
         raise ValueError(
             f"cumulative() backend must be 'auto', 'time', or 'task'; got {backend!r}"
         )
@@ -423,14 +435,36 @@ def cumulative_constraint(
         raise TypeError("cumulative() expects IntVar starts.")
     if any(s._model is not model for s in starts):
         raise ValueError("Variables belong to different models.")
+    if presence is not None:
+        presence = tuple(presence)
+        if len(presence) != len(starts):
+            raise ValueError("cumulative() expects one presence flag per task.")
+        if any(not isinstance(p, (bool, Literal)) for p in presence):
+            raise TypeError("Task presence must be a Boolean literal or constant.")
+        if any(isinstance(p, Literal) and p._model is not model for p in presence):
+            raise ValueError("Variables belong to different models.")
+        if all(p is True for p in presence):
+            presence = None
     for values, label in ((durations, "durations"), (demands, "demands")):
         if any(isinstance(v, bool) or not isinstance(v, (int, IntVar)) for v in values):
             raise TypeError(f"cumulative() expects integer or IntVar {label}.")
-        if any(isinstance(v, int) and v < 0 for v in values):
+        if presence is None and any(isinstance(v, int) and v < 0 for v in values):
             raise ValueError(f"cumulative() does not support negative {label}.")
     parameters = (*durations, *demands, capacity)
     if any(isinstance(v, IntVar) and v._model is not model for v in parameters):
         raise ValueError("Variables belong to different models.")
+    if no_overlap and (
+        backend == "pairwise"
+        or backend == "auto" and presence is not None
+        and len(starts) <= 8 and all(isinstance(d, int) for d in durations)
+    ):
+        return _pairwise_no_overlap(model, starts, durations, presence)
+    if presence is not None:
+        active = [(job, p) for job, p in zip(zip(starts, durations, demands), presence) if p is not False]
+        return _CumulativeConstraint(_VariableCumulativeEncoding(
+            model, tuple(job for job, _ in active), capacity, backend,
+            presence=tuple(p for _, p in active),
+        ))
     if any(isinstance(v, IntVar) for v in parameters):
         # Keep zero jobs too: their variable arguments still have validity
         # conditions, even when they cannot contribute to resource load.
@@ -440,3 +474,41 @@ def cumulative_constraint(
         (s, d, r) for s, d, r in zip(starts, durations, demands) if d > 0 and r > 0
     )
     return _CumulativeConstraint(_CumulativeEncoding(model, jobs, capacity, backend))
+
+
+def _pairwise_no_overlap(model, starts, durations, presence):
+    from ._globals import _defined, _group
+
+    flags = (True,) * len(starts) if presence is None else presence
+    jobs = []
+    parts = []
+    for start, duration, present in zip(starts, durations, flags):
+        if present is False:
+            continue
+        duration = model.as_int(duration)
+        if duration.lb < 0:
+            valid = duration >= 0
+            parts.append(valid if present is True else valid.only_if(present))
+        if duration.ub <= 0:
+            continue
+        jobs.append((start, duration, present))
+
+    for i, (start, duration, present) in enumerate(jobs):
+        for other, width, active in jobs[i + 1:]:
+            if (start.ub + duration.ub <= other.lb or other.ub + width.ub <= start.lb
+                    or isinstance(present, Literal) and active is ~present):
+                continue
+            choices = [~flag for flag in (present, active) if flag is not True]
+            for left, length, right in ((start, duration, other), (other, width, start)):
+                if length.lb <= 0:
+                    choices.append(length == 0)
+                if left.lb + max(1, length.lb) > right.ub:
+                    continue
+                if length.lb == length.ub:
+                    direction = _order_indicator(model, left, right, length.lb)
+                else:
+                    direction = _defined(model, left + length <= right)
+                if direction is not False:
+                    choices.append(direction)
+            parts.append(Clause(model, choices))
+    return _group(model, parts)

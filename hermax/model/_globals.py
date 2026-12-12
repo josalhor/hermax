@@ -1,7 +1,11 @@
 """Compact SAT encodings for finite-domain global constraints."""
+from itertools import product
 from numbers import Integral
-from .expressions import Clause, ClauseGroup, _BooleanComposition, DeferredClauseGroup, Literal, sum_expr
-from .variables import IntVar
+from .expressions import (
+    Clause, ClauseGroup, DeferredClauseGroup, Literal, PBExpr,
+    _BooleanComposition, _ensure_model, sum_expr,
+)
+from .variables import IntVar, _integer_runs
 from ._circuit import ExactCircuit
 
 
@@ -74,6 +78,215 @@ def _and_matching_labels(model, shared, matches):
 
 def _excluded(model, x, values):
     return _or_indicator(model, [x == value for value in values if x.lb <= value <= x.ub])
+
+
+def _integer_items(model, items):
+    return tuple(model.as_int(int(x) if isinstance(x, Integral) else x) for x in items)
+
+
+def count_equal(model, items, value):
+    target, = _integer_items(model, (value,))
+    terms = []
+    for item in _integer_items(model, items):
+        if item is target:
+            terms.append(1)
+        elif item.ub < target.lb or target.ub < item.lb:
+            continue
+        elif target.lb == target.ub:
+            terms.append(1 if item.lb == item.ub else item == target.lb)
+        elif item.lb == item.ub:
+            terms.append(target == item.lb)
+        else:
+            terms.append(_defined(model, item == target))
+    return sum_expr(terms, PBExpr(model, []))
+
+
+def _values(values):
+    values = tuple(values)
+    if any(isinstance(v, bool) or not isinstance(v, Integral) for v in values):
+        raise TypeError("Expected integer values.")
+    return sorted(set(map(int, values)))
+
+
+def among(model, items, values, *, backend):
+    if backend not in ("auto", "threshold", "indicator"):
+        raise ValueError("Unknown among backend.")
+    runs = _integer_runs(_values(values))
+    terms = []
+    with ExactCircuit(model, shared=True) as circuit:
+        for item in _integer_items(model, items):
+            clipped = [(max(lo, item.lb), min(hi, item.ub)) for lo, hi in runs
+                       if lo <= item.ub and item.lb <= hi]
+            if not clipped:
+                continue
+            if clipped == [(item.lb, item.ub)]:
+                terms.append(1)
+            elif backend == "threshold":
+                steps = {key: value for lo, hi in clipped for key, value in ((lo, 1), (hi + 1, 0))}
+                terms.append(item.piecewise(base_value=0, steps=steps))
+            else:
+                terms.append(circuit.or_many(item.in_range(lo, hi) for lo, hi in clipped))
+    return sum_expr((int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, []))
+
+
+def gcc(model, items, values, occurrences, *, closed):
+    items = _integer_items(model, items)
+    values = tuple(values)
+    domain = _values(values)
+    occurrences = _integer_items(model, occurrences)
+    if len(occurrences) != len(values) or len(domain) != len(values):
+        raise ValueError("GCC requires distinct values and one occurrence per value.")
+    size = len(items)
+    if any(count.ub < 0 or count.lb > size for count in occurrences):
+        return _group(model, [False])
+    if closed and not (sum(max(0, count.lb) for count in occurrences) <= size
+                       <= sum(min(size, count.ub) for count in occurrences)):
+        return _group(model, [False])
+    parts = [count_equal(model, items, value) == count for value, count in zip(values, occurrences)]
+    if closed:
+        parts.extend(item.is_in(domain) for item in items)
+    return _group(model, parts)
+
+
+def nvalue(model, items, excluded):
+    items = _integer_items(model, items)
+    excluded = set(_values(excluded))
+    count = len(items)
+    max_enumeration = max(1, count * (count - 1) // 2)
+    terms = []
+    with ExactCircuit(model, shared=True) as circuit:
+        if sum(item.ub - item.lb + 1 for item in items) <= max_enumeration:
+            columns = {}
+            for item in items:
+                for value in range(item.lb, item.ub + 1):
+                    if value not in excluded:
+                        columns.setdefault(value, []).append(True if item.lb == item.ub else item == value)
+            terms.extend(circuit.or_many(column) for column in columns.values())
+        else:
+            seen = set()
+            distinct = []
+            for item in items:
+                if id(item) in seen:
+                    continue
+                seen.add(id(item))
+                matches = [item == value for value in excluded if item.lb <= value <= item.ub]
+                matches.extend(_defined(model, item == other) for other in distinct
+                               if other.lb <= item.ub and item.lb <= other.ub)
+                appeared = circuit.or_many(matches)
+                terms.append(not appeared if isinstance(appeared, bool) else ~appeared)
+                distinct.append(item)
+    return sum_expr((int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, []))
+
+
+def reservoir(model, times, demands, minimum, maximum, presence):
+    from ._cumulative import _order_indicator
+
+    times = _integer_items(model, times)
+    demands = tuple(demands)
+    if any(not isinstance(value, Integral) for value in (*demands, minimum, maximum)):
+        raise TypeError("Reservoir demands and bounds must be integer constants.")
+    if not minimum <= 0 <= maximum:
+        raise ValueError("Reservoir bounds must include the initial level of zero.")
+    presence = (True,) * len(times) if presence is None else tuple(presence)
+    _boolean_inputs(model, presence)
+    if len(times) != len(demands) or len(times) != len(presence):
+        raise ValueError("Reservoir requires one demand and presence flag per event.")
+    events = [(time, int(demand), present)
+              for time, demand, present in zip(times, demands, presence) if demand and present is not False]
+    if not events:
+        return _group(model, ())
+
+    def bounds(level):
+        return level >= int(minimum), level <= int(maximum)
+
+    if all(d > 0 for _, d, _ in events) or all(d < 0 for _, d, _ in events):
+        level = sum_expr((d * present for _, d, present in events), PBExpr(model, []))
+        return _group(model, bounds(level))
+
+    earliest = min(time.lb for time, _, _ in events)
+    latest = max(time.ub for time, _, _ in events)
+    parts = []
+    with ExactCircuit(model, shared=True) as circuit:
+        if latest - earliest + 1 <= len(events):
+            for t in range(earliest, latest + 1):
+                level = sum_expr((d * circuit.and2(present, time <= t)
+                                  for time, d, present in events), PBExpr(model, []))
+                parts.extend(bounds(level))
+        else:
+            checkpoints = {id(time): time for time, _, _ in events}
+            for checkpoint in checkpoints.values():
+                level = sum_expr((d * circuit.and2(present, _order_indicator(model, time, checkpoint))
+                                  for time, d, present in events), PBExpr(model, []))
+                parts.extend(bounds(level))
+    return _group(model, parts)
+
+
+def inverse(model, forward, reverse):
+    forward = _integer_items(model, forward)
+    reverse = _integer_items(model, reverse)
+    if len(forward) != len(reverse):
+        raise ValueError("Inverse arrays must have the same length.")
+    size = len(forward)
+    parts = []
+    for sources, targets in ((forward, reverse), (reverse, forward)):
+        for i, source in enumerate(sources):
+            lo, hi = max(0, source.lb), min(size - 1, source.ub)
+            if lo > hi:
+                return _group(model, [False])
+            if source.lb < lo:
+                parts.append(source >= lo)
+            if source.ub > hi:
+                parts.append(source <= hi)
+            for j in range(lo, hi + 1):
+                chosen = source == j
+                target = targets[j]
+                parts.append(Clause(model, [~chosen, target == i])
+                             if target.lb <= i <= target.ub else ~chosen)
+    return _group(model, parts)
+
+
+def parity(model, literals):
+    literals = tuple(literals)
+    _boolean_inputs(model, literals)
+    with ExactCircuit(model, shared=True) as circuit:
+        flip, inputs = circuit.parity_inputs(literals)
+        if len(inputs) > 3:
+            inputs = [circuit.xor_many(inputs[:-1]), inputs[-1]]
+    def build(odd):
+        return ClauseGroup._from_dimacs_trusted(model, (
+            tuple(-model._lit_to_dimacs(lit) if value else model._lit_to_dimacs(lit)
+                  for lit, value in zip(inputs, assignment))
+            for assignment in product((False, True), repeat=len(inputs))
+            if ((sum(assignment) % 2 == 1) ^ flip) != odd
+        ))
+    return _BooleanComposition(model, lambda: build(True), lambda: build(False))
+
+
+def _boolean_inputs(model, inputs):
+    if any(not isinstance(value, (Literal, bool)) for value in inputs):
+        raise TypeError("Expected Boolean literals or constants.")
+    _ensure_model(model, *inputs)
+
+
+def if_then_else(model, condition, if_true, if_false):
+    _boolean_inputs(model, (condition, if_true, if_false))
+    def negate(x):
+        return not x if isinstance(x, bool) else ~x
+    def build(positive):
+        then = if_true if positive else negate(if_true)
+        otherwise = if_false if positive else negate(if_false)
+        rows = []
+        if then is otherwise:
+            clauses = ((then,),)
+        else:
+            clauses = ((negate(condition), then), (condition, otherwise))
+        for operands in clauses:
+            dims = {model._lit_to_dimacs(x) for x in operands if not isinstance(x, bool)}
+            if any(x is True for x in operands) or any(-dim in dims for dim in dims):
+                continue
+            rows.append(tuple(sorted(dims)))
+        return ClauseGroup._from_dimacs_trusted(model, rows)
+    return _BooleanComposition(model, lambda: build(True), lambda: build(False))
 
 
 def all_different_except(model, items, excluded=(0,)):
