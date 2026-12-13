@@ -506,14 +506,22 @@ integer exponents. A comparison such as ``x ** 2 <= 25`` encodes its exact
 integer preimage. Arithmetic and objectives can use the full derived value.
 
 ``model.element(items, index)`` and ``model.nd_element(array, indices)`` return
-a partial lookup. An index must be valid in each dimension. With an integer
-variable divisor, ``model.trunc_div(x, divisor)`` and
-``model.trunc_mod(x, divisor)`` also return partial values. This path supports
-up to sixteen nonzero divisor values.
+a ``PartialInt``. An index must be valid in each dimension. With an integer
+variable divisor, ``model.trunc_div(x, y)`` and ``model.trunc_mod(x, y)``
+also return partial values. They are defined when ``y != 0``.
 
-An undefined value makes the comparison false, including a comparison with
-``!=``. To use a partial value in arithmetic or an objective, post
-``model &= lookup.defined`` and use ``lookup.value``.
+All six comparisons require defined operands. If ``q`` is undefined,
+``q != 5`` is false and ``~(q == 5)`` is true. For arithmetic and objectives,
+choose whether to require a valid value or supply a fallback. For example,
+to require validity only when a guard is true::
+
+   q = model.trunc_div(x, y)
+   model &= q.defined.only_if(guard)
+   model &= (q.value + z == 5).only_if(guard)
+
+Alternatively, ``q.value_or(-1)`` returns an integer equal to -1 whenever
+the divisor is zero. The compatibility property ``q.value`` uses zero as
+its fallback.
 
 Counting and finite-domain relations
 ------------------------------------
