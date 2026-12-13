@@ -2,7 +2,7 @@ import math
 import warnings
 from typing import TYPE_CHECKING, Sequence, TypedDict
 
-from .expressions import (
+from ..expressions import (
     Literal,
     Term,
     PBExpr,
@@ -11,11 +11,11 @@ from .expressions import (
     ClauseGroup,
     _LazyIntExpr,
 )
-from .variables import IntVar
-from ._integer_objective import lower_integer_objective
+from ..variables import IntVar
+from .integer import lower_integer_objective
 
 if TYPE_CHECKING:
-    from .core import Model
+    from ..core import Model
 
 
 def apply_soft_weights(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Optional
 
-from ._int_thresholds import ThresholdOwners
+from .integer.thresholds import ThresholdOwners
 from .expressions import Literal, _PredicateLiteral
 
 if TYPE_CHECKING:

@@ -5,8 +5,8 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model, sum_expr
-from hermax.model import _integer_sum as sums
-from hermax.model import _sum_choices as choices
+from hermax.model.integer import sum as sums
+from hermax.model.integer import sum_choices as choices
 
 
 @pytest.mark.parametrize("count,width,bound,expected", [

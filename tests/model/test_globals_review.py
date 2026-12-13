@@ -5,7 +5,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model._circuit import ExactCircuit
+from hermax.model.compilation.circuit import ExactCircuit
 
 
 @pytest.mark.parametrize("shared,negative_first", product([False, True], repeat=2))

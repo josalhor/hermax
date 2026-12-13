@@ -2,8 +2,8 @@ import pytest
 
 from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
 from hermax.model import Model
-from hermax.model._compiled_constraint import CompiledConstraint
-from hermax.model.encoders import _NormalizedComparison
+from hermax.model.compilation.compiled_constraint import CompiledConstraint
+from hermax.model.compilation.encoders import _NormalizedComparison
 
 
 def test_failed_deferred_pb_commit_preserves_pending_constraint(monkeypatch):

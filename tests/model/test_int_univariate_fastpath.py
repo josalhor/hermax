@@ -180,7 +180,7 @@ def test_univariate_fastpath_point_witness_cases(a, op, c, xv):
 def test_mixed_boolean_expression_uses_budgeted_pb(monkeypatch):
     called = {"pb": 0}
 
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
     orig = encoders.compile_weighted_sum
 
     def wrapped(*args, **kwargs):

@@ -5,7 +5,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import ClauseGroup, IntervalVar, Model
-from hermax.model._integer_views import binary_view_ready
+from hermax.model.integer.views import binary_view_ready
 
 
 def _solve_ok(m: Model):

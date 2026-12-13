@@ -166,7 +166,7 @@ def test_interrupted_sat_result_is_feasible():
 
 def test_live_model_limit_interrupts_and_keeps_the_same_sat_backend(monkeypatch):
     _LiveInterruptiblePySAT.instances.clear()
-    monkeypatch.setattr("hermax.model._incremental_solving.PySATSolver", _LiveInterruptiblePySAT)
+    monkeypatch.setattr("hermax.model.solving.incremental.PySATSolver", _LiveInterruptiblePySAT)
     model = Model()
     x = model.bool("x")
     model &= x

@@ -4,7 +4,7 @@
 The builder must define its output for every legal input assignment.
 Consumer clauses are not part of a reusable definition.
 """
-from .expressions import Clause, ClauseGroup
+from ..expressions import Clause, ClauseGroup
 
 
 class ExactCircuit:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from hermax.internal import _encoding_policy as limits
-from .expressions import ClauseGroup, PBExpr
+from ..expressions import ClauseGroup, PBExpr
 
 
 def _coefficient(widths, target, cap):
@@ -79,7 +79,7 @@ class _Tree:
 
 
 def _tree_plan(widths, bound, comparator, cap):
-    from ._integer_sum import _merge_clause_upper
+    from .sum import _merge_clause_upper
     from hermax.utils import _unary_merge_comparator_count
 
     total = sum(widths)

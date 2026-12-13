@@ -5,7 +5,7 @@ from collections import defaultdict
 from itertools import accumulate
 from numbers import Integral
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import PBExpr, sum_expr
 from .common import _boolean_inputs, _group, _integer_items
 from .cumulative import _order_indicator

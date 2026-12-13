@@ -17,8 +17,8 @@ from ..expressions import (
     _ensure_same_model_pair_fast,
 )
 from ..variables import IntVar
-from .._circuit import ExactCircuit
-from .._binary_integer import reify_order
+from ..compilation.circuit import ExactCircuit
+from ..integer.binary import reify_order
 from .common import _defined, _flatten, _group, _integer_items
 
 

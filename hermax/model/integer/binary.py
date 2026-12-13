@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from collections.abc import Sequence
 
-from .expressions import Clause, ClauseGroup, PBExpr, Term
+from ..expressions import Clause, ClauseGroup, PBExpr, Term
 
 
 class NoOrderThresholds(Sequence):
@@ -52,7 +52,7 @@ def aligned_power_of_two_slice(integer, divisor, *, remainder, name, force_binar
         return None
     name = model._reserve_name(name)
     model._reserve_container_name(name)
-    from .variables import IntVar
+    from ..variables import IntVar
 
     view = IntVar.__new__(IntVar)
     view._initialize(model, name, lower, upper, NoOrderThresholds(), is_view=True)
@@ -227,8 +227,8 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     """Encode binary arithmetic, reusing an existing normalized comparison."""
     from hermax.encoder._packed import PBEnc
     from hermax.encoder.pb_enc import EncType
-    from .encoders import _EncoderDispatch
-    from ._integer_affine import extract_integer_sum
+    from ..compilation.encoders import _EncoderDispatch
+    from .affine import extract_integer_sum
 
     # Only order thresholds can introduce reusable binary views. For a
     # pure binary/Boolean expression, the existing normalization suffices.
@@ -260,7 +260,7 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
 
 def reify_order(left, right, offset, out):
     """Exact reification of a binary-primary order relation."""
-    from .encoders import _EncoderDispatch
+    from ..compilation.encoders import _EncoderDispatch
     from hermax.encoder._packed import PBEnc
     from hermax.encoder.pb_enc import EncType
 

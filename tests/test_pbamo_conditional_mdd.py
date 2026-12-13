@@ -208,7 +208,7 @@ def test_conditional_cache_reuses_native_definitions(monkeypatch, encoder, post_
     assert calls[0]["encoder"] == encoder
     assert m._top_id() == top
     hard = c.clauses()
-    from hermax.model._compiled_constraint import CompiledConstraint
+    from hermax.model.compilation.compiled_constraint import CompiledConstraint
     compiled, = (entry for entry in m._pb_clause_cache.values()
                  if entry.enforcement_rows is not None)
     assert isinstance(compiled, CompiledConstraint)

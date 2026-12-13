@@ -2,7 +2,7 @@ import itertools
 import pytest
 from pysat.solvers import Solver
 from hermax.model import Model
-from hermax.model.encoders import _EncoderDispatch as Dispatch
+from hermax.model.compilation.encoders import _EncoderDispatch as Dispatch
 
 
 @pytest.mark.parametrize('pattern', [

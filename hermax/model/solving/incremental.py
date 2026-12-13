@@ -10,10 +10,10 @@ from hermax.core.interrupt_recovery import InterruptRecovery
 from hermax.core.ipamir_solver_interface import IPAMIRSolver
 from hermax.incremental import CoreTrail as DefaultMaxSATSolver
 from hermax.internal.pysat_execution import solve_pysat_with_time_limit
-from ._solve_result import SolveResult
+from .result import SolveResult
 
 if TYPE_CHECKING:
-    from .core import Model
+    from ..core import Model
 
 
 class _IncrementalCoordinator:

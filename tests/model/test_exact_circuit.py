@@ -2,9 +2,9 @@
 import itertools
 from pysat.solvers import Solver
 from hermax.model import Model
-from hermax.model._circuit import ExactCircuit
-from hermax.model._counting import count_thresholds
-from hermax.model import _counting
+from hermax.model.compilation.circuit import ExactCircuit
+from hermax.model.compilation.counting import count_thresholds
+from hermax.model.compilation import counting as _counting
 
 
 def test_local_and_shared_circuits_have_same_exact_truth():
@@ -126,9 +126,9 @@ def test_exact_gate_reused_by_nonlinear_global_and_counting_consumers():
 
 def test_output_cache_does_not_change_selected_encoder(monkeypatch):
     from functools import wraps
-    from hermax.model.encoders import _EncoderDispatch as E
+    from hermax.model.compilation.encoders import _EncoderDispatch as E
     from hermax.encoder._packed import _ModelPBAMOEnc
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
 
     def trace(force_local):
         routes = []

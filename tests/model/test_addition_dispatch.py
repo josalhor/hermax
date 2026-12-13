@@ -27,7 +27,7 @@ def test_narrow_sum_output_does_not_build_full_merge():
 @pytest.mark.parametrize('general',[False,True])
 def test_addition_channel_matches_arithmetic(op,offset,general,monkeypatch):
     if general:
-        monkeypatch.setattr("hermax.model.encoders.addition_encoding",lambda *a,**kw:"general")
+        monkeypatch.setattr("hermax.model.compilation.encoders.addition_encoding",lambda *a,**kw:"general")
     m=Model();x=m.int('x',-2,2);y=m.int('y',1,4);z=m.int('z',-1,3)
     expr=x+y+offset
     m &= {'==':expr.__eq__,'<=':expr.__le__,'<':expr.__lt__,'>=':expr.__ge__,'>':expr.__gt__}[op](z)

@@ -459,7 +459,7 @@ def test_direct_binary_order_size(op):
     (3, 6, True), (3, 6, False),
 ])
 def test_direct_binary_order_constant_input_subsumption(left_bits, right_bits, strict):
-    from hermax.model._binary_integer import order_relation
+    from hermax.model.integer.binary import order_relation
 
     m = binary_model()
     x = m.int("x", 0, (1 << left_bits) - 1)
@@ -482,7 +482,7 @@ def test_direct_binary_order_constant_input_subsumption(left_bits, right_bits, s
 
 
 def test_binary_arithmetic_reuses_prepared_normalization(monkeypatch):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     m = binary_model()
     x = m.int("x", -2, 5)
@@ -507,7 +507,7 @@ def test_binary_arithmetic_reuses_prepared_normalization(monkeypatch):
 
 
 def test_binary_arithmetic_renormalizes_after_order_view_conversion(monkeypatch):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     m = binary_model()
     x = m.int("x", -2, 5)

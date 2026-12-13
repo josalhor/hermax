@@ -5,7 +5,7 @@ from collections import Counter
 from heapq import heappop, heappush
 
 from hermax.internal.operation_cache import _Identity
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, sum_expr
 from ..variables import _integer_runs
 from .all_different import _matching_filter

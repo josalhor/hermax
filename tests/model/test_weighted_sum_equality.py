@@ -1,4 +1,4 @@
-from hermax.model._integer_affine import analyze_affine_side
+from hermax.model.integer.affine import analyze_affine_side
 """Weighted equality fast path: routing, semantics, gating and fallback."""
 
 import itertools
@@ -15,7 +15,7 @@ from hermax.encoder.pbamo import PBAMOEnc
 from hermax.encoder import _weighted_sum
 from hermax.encoder._weighted_sum.grouped import GroupedPlan
 from hermax.encoder._weighted_sum.graph import GraphPlan
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model.expressions import PBExpr
 
 
@@ -87,7 +87,7 @@ def test_both_orientations_and_conditional_equality():
 
 
 def test_unsupported_restricted_domain_is_read_only_and_uses_budgeted_fallback():
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
 
     model = Model()
     bits = [model.bool() for _ in range(3)]

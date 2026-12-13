@@ -3,8 +3,8 @@
 from functools import lru_cache
 
 from hermax.utils import batcher_odd_even_unary_add_network, _unary_merge_comparator_count
-from .expressions import Clause
-from ._circuit import ExactCircuit
+from ..expressions import Clause
+from .circuit import ExactCircuit
 
 
 def _append_implication(clauses, model, antecedent, consequent):

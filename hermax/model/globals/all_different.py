@@ -1,7 +1,7 @@
 from collections import deque
 
 from hermax.internal._clause_storage import ClauseStorage
-from .. import _binary_integer
+from ..integer import binary as _binary_integer
 
 
 def clause_costs(items):

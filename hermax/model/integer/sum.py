@@ -7,14 +7,14 @@ from hermax.encoder._integer_sum.encoding import binary_pb, channel_cost
 from hermax.encoder.pb_enc import EncType as PBEncType
 from hermax.internal import _encoding_policy as policy
 from hermax.internal.pb_normalize import reduce_count_bound
-from ._integer_views import binary_view_ready
-from ._sum_choices import choose_sum_encoding, encode_direct, encode_tree
+from .views import binary_view_ready
+from .sum_choices import choose_sum_encoding, encode_direct, encode_tree
 from hermax.utils import _unary_merge_comparator_count
-from .expressions import ClauseGroup
+from ..expressions import ClauseGroup
 
 if TYPE_CHECKING:
-    from .core import Model
-    from .variables import IntVar
+    from ..core import Model
+    from ..variables import IntVar
 
 
 def _merge_clause_upper(left: int, right: int, *, equality: bool) -> int:

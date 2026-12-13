@@ -2,7 +2,7 @@ import itertools
 import pytest
 from pysat.solvers import Solver
 from hermax.model import Model
-from hermax.model import _integer_sum as sums
+from hermax.model.integer import sum as sums
 
 
 @pytest.fixture(autouse=True)

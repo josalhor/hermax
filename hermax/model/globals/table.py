@@ -7,7 +7,7 @@ from numbers import Integral
 from typing import TYPE_CHECKING, Iterable, Sequence
 
 from hermax.internal._clause_storage import ClauseStorage
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from .table_mdd import _Diagram, build_diagram
 from .common import _or_indicator
 from ..expressions import Clause, ClauseGroup, Literal, _PredicateLiteral, _ReifiableClauseGroup

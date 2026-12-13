@@ -7,7 +7,7 @@ from pysat.solvers import Solver
 
 from hermax.encoder._integer_sum.encoding import Costs, Size, WHOLE
 from hermax.model import ClauseGroup, IntVector, Model
-from hermax.model import _integer_sum
+from hermax.model.integer import sum as _integer_sum
 
 
 @pytest.mark.parametrize("comparison,estimate", [("<=", 40000), ("<=", 40001), ("==", 20000), ("==", 20001)])
@@ -126,7 +126,7 @@ def test_auto_bipartite_preserves_conditional_and_reified_semantics(context):
 
 
 def test_large_boolean_total_declines_before_building_counter(monkeypatch):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
     from hermax.model.expressions import sum_expr
 
     def oversized(*args, **kwargs):
@@ -144,7 +144,7 @@ def test_large_boolean_total_declines_before_building_counter(monkeypatch):
 
 @pytest.mark.parametrize("upper_end", [False, True])
 def test_large_count_with_narrow_requested_thresholds_keeps_counter(monkeypatch, upper_end):
-    from hermax.model import encoders
+    from hermax.model.compilation import encoders as encoders
     from hermax.model.expressions import sum_expr
 
     def unexpected(*args, **kwargs):
@@ -186,8 +186,8 @@ def test_large_reified_all_different_uses_value_collisions(monkeypatch, context)
 
 @pytest.mark.parametrize("count", [1, 2, 3, 5, 8, 17, 32, 64])
 def test_count_estimate_bounds_real_counter_clauses(count):
-    from hermax.model._counting import count_clause_upper
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.counting import count_clause_upper
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     requests = [[1], [count], [1, count], range(1, count + 1)]
     if count > 2:
@@ -202,7 +202,7 @@ def test_count_estimate_bounds_real_counter_clauses(count):
 
 @pytest.mark.parametrize("at_limit", [False, True])
 def test_boolean_count_limit_is_inclusive(monkeypatch, at_limit):
-    from hermax.model._counting import count_clause_upper
+    from hermax.model.compilation.counting import count_clause_upper
     from hermax.model.expressions import sum_expr
 
     estimate = count_clause_upper(32, range(1, 33)) + 66
@@ -273,7 +273,7 @@ def test_compact_set_cardinality_is_lazy_and_exact(monkeypatch):
 @pytest.mark.parametrize("op", [operator.le, operator.lt, operator.ge, operator.gt])
 @pytest.mark.parametrize("coefficient", [-2, 2])
 def test_oversized_mixed_count_falls_through_and_is_exact(monkeypatch, op, coefficient):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1)
     original = _EncoderDispatch._build_sequential_ge_counter

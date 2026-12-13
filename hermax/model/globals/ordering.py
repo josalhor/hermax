@@ -1,7 +1,7 @@
 """Exact lexicographic comparisons and immutable chain bounds."""
 
 from hermax.internal.operation_cache import _Identity
-from .._binary_integer import order_relation
+from ..integer.binary import order_relation
 from ..expressions import ClauseGroup
 from .cumulative import _order_indicator
 

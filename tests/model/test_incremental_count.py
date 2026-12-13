@@ -203,7 +203,7 @@ def test_packed_dependency_order_and_hidden_internal_ids():
 
 
 def test_native_publication_failure_can_retry(monkeypatch):
-    from hermax.model._definitions import LiteralDefinitions
+    from hermax.model.compilation.definitions import LiteralDefinitions
 
     m = Model()
     xs = list(m.bool_vector("x", 8))

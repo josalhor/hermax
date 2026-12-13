@@ -9,7 +9,7 @@ from functools import reduce
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 from hermax.formula import CNF, WCNF
 from hermax.internal._clause_storage import ClauseStorage
-from ._integer_views import binary_view as _binary_view_for
+from .integer.views import binary_view as _binary_view_for
 from hermax.internal.operation_cache import _Identity, cached_operation
 from hermax.encoder._packed import encode_amo as _encode_amo
 from hermax.utils import batcher_odd_even_unary_add_network
@@ -35,8 +35,8 @@ from .expressions import (
     _PredicateLiteral,
     _deferred_constant_constraint,
 )
-from ._int_thresholds import ThresholdLiterals
-from . import _binary_integer
+from .integer.thresholds import ThresholdLiterals
+from .integer import binary as _binary_integer
 from .globals.all_different import (
     filter_domains as _filter_all_different_domains,
     integer_pairwise_rows as _integer_pairwise_rows,
@@ -1759,7 +1759,7 @@ class _BaseVector:
         return ClauseGroup._from_dimacs_trusted(self._model, clauses)
 
     def _not_all_different_columns(self, columns) -> ClauseGroup:
-        from .encoders import _EncoderDispatch
+        from .compilation.encoders import _EncoderDispatch
 
         if len(self) < 32:
             return self._not_all_different()

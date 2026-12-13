@@ -58,7 +58,7 @@ def test_count_reduction_rejects_mismatched_rank_inputs():
 
 def test_binary_primary_count_bypasses_order_reduction(monkeypatch):
     from hermax.model import Model
-    from hermax.model import _integer_sum as sums
+    from hermax.model.integer import sum as sums
     m = Model()
     m.set_integer_binary_threshold(2)
     x,y = m.int("x",0,15),m.int("y",0,15)

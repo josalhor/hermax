@@ -2,7 +2,7 @@
 
 from numbers import Integral
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, DeferredClauseGroup, Literal, _BooleanComposition, _ensure_model
 
 

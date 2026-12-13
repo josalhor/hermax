@@ -5,13 +5,13 @@ from itertools import product
 import pytest
 
 from hermax.model import Model
-from hermax.model.encoders import (
+from hermax.model.compilation.encoders import (
     _EncoderDispatch,
     _affine_pb_cache_key,
     _canonical_pb_cache_key,
 )
 from hermax.model.expressions import PBExpr
-from hermax.model._integer_affine import semantic_affine_pair
+from hermax.model.integer.affine import semantic_affine_pair
 
 
 def _expand(key):

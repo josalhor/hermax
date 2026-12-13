@@ -3,7 +3,7 @@ import pytest
 from pysat.solvers import Solver
 from hermax.model import Model
 from hermax.model.expressions import sum_expr
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.encoder._cardinality_policy import reified_equality_lower_bound
 
 
@@ -163,7 +163,7 @@ def test_other_comparisons_and_reversed_counts_remain_sound(op):
 @pytest.mark.parametrize("n,bound", [(10, 3), (13, 6), (32, 16), (64, 32),
                                      (200, 100), (257, 73), (512, 256), (1000, 3)])
 def test_pruned_count_estimate_matches_fresh_shared_counter(n, bound):
-    from hermax.model._counting import reified_count_clause_upper
+    from hermax.model.compilation.counting import reified_count_clause_upper
     model = Model()
     bits = list(model.bool_vector("b", n))
     _EncoderDispatch._build_sequential_ge_counter(

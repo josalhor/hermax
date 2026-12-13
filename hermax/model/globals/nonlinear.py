@@ -3,7 +3,7 @@
 from hermax.internal.operation_cache import _Identity
 from ..expressions import AbsExpr, PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
 from ..variables import IntVar
-from .._binary_integer import compile_pb
+from ..integer.binary import compile_pb
 
 
 _PRODUCT_TABLE_PAIRS = 64
@@ -96,7 +96,7 @@ def _named(result, name):
 
 
 def _and(model, a, b):
-    from .._circuit import ExactCircuit
+    from ..compilation.circuit import ExactCircuit
     with ExactCircuit(model, shared=True) as circuit:
         result = circuit.and2(model._dimacs_to_lit(a), model._dimacs_to_lit(b))
     return None if result is False else result

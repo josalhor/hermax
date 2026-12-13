@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
 from hermax.encoder._integer_sum.encoding import bit_channels
-from .expressions import ClauseGroup
+from ..expressions import ClauseGroup
 
 if TYPE_CHECKING:
-    from .variables import IntVar
+    from ..variables import IntVar
 
 
 def binary_view(owner: "IntVar") -> tuple[int, ...]:

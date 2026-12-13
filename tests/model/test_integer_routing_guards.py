@@ -8,7 +8,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.encoder._integer_sum import selection, weighted
-from hermax.model import _integer_sum
+from hermax.model.integer import sum as _integer_sum
 
 OPS = {
     "<=": operator.le,
@@ -200,7 +200,7 @@ def test_unary_guard_matches_network_upper_count_and_is_inclusive(monkeypatch):
 
 @pytest.mark.parametrize("op", ["==", "<="])
 def test_large_adder_switches_before_network_construction(op, monkeypatch):
-    import hermax.model._counting as counting
+    import hermax.model.compilation.counting as counting
 
     def fail(*args):
         raise AssertionError("large unary network must not be constructed")

@@ -2,7 +2,7 @@
 
 from numbers import Integral
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, _BooleanComposition
 from .all_different import _supported_intervals, _intersections, filter_domains
 from .common import _and_indicator, _defined, _excluded, _flatten, _group, _integer_items, _or_indicator

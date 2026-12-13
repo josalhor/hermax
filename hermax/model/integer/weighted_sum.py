@@ -3,13 +3,13 @@ from hermax.internal.pb_normalize import reduce_count_bound
 from typing import TYPE_CHECKING
 
 from hermax.encoder._integer_sum import weighted
-from .expressions import ClauseGroup
-from ._integer_sum import compile_binary_sum
-from ._integer_views import binary_view_ready
+from ..expressions import ClauseGroup
+from .sum import compile_binary_sum
+from .views import binary_view_ready
 
 if TYPE_CHECKING:
-    from .core import Model
-    from .variables import IntVar
+    from ..core import Model
+    from ..variables import IntVar
 
 
 def compile_weighted_sum(

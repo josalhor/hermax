@@ -225,7 +225,7 @@ def test_bool_sum_intvar_equality_with_offsets_bypasses_pb_and_card(monkeypatch)
 ])
 def test_bool_sum_intvar_rejects_unit_counter_for_unsupported_shapes(monkeypatch, expr_builder):
     # Isolate the unit-counter path: weighted sums now have their own fastpath.
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
     monkeypatch.setattr(_EncoderDispatch, "_try_weighted_sum_eq_fastpath",
                         staticmethod(lambda *args: None))
     # Unsupported forms must not accidentally use the unit-counter fastpath.
@@ -354,7 +354,7 @@ def test_bool_sum_intvar_shifted_orientation_equivalence_pointwise():
 
 def test_bool_sum_intvar_fastpath_does_not_trigger_with_int_terms_on_bool_side(monkeypatch):
     # If bool side contains Int terms, detection must reject and fallback.
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
     called = []
     original = _EncoderDispatch._try_int_equals_unit_bool_sum_fastpath
     def rejected(*args, **kwargs):

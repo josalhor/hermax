@@ -8,7 +8,7 @@ from hermax.encoder._integer_sum import weighted
 from hermax.encoder._packed import _EncodedCNF
 from hermax.internal._clause_storage import ClauseStorage
 from hermax.model import Model
-from hermax.model._weighted_integer_sum import compile_weighted_sum
+from hermax.model.integer.weighted_sum import compile_weighted_sum
 
 
 def ready_views(model, items):

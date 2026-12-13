@@ -6,7 +6,7 @@ from hermax.encoder import _weighted_sum
 from hermax.encoder._integer_sum import weighted
 from hermax.internal import _encoding_policy as policy
 from hermax.internal import _integer_sum_native as native
-from hermax.model import _integer_sum
+from hermax.model.integer import sum as _integer_sum
 
 
 @pytest.mark.parametrize("clauses,states,exceeds", [(40000, 20000, False), (40001, 0, True), (0, 20001, True)])

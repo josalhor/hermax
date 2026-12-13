@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Iterable
 
 from hermax.encoder import ExactTotalizer, ExactTotalizerDelta, ExactTotalizerPool
 
-from ._circuit import ExactCircuit
-from .expressions import ClauseGroup, Literal, _ensure_model
+from .circuit import ExactCircuit
+from ..expressions import ClauseGroup, Literal, _ensure_model
 
 if TYPE_CHECKING:
-    from .core import Model
+    from ..core import Model
 
 
 def _dimensions(model, literals):

@@ -3,9 +3,9 @@
 from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
 from hermax.encoder.pb import PBItem
 
-from ._compiled_constraint import CompiledConstraint
+from .compiled_constraint import CompiledConstraint
 from .encoders import _canonical_pb_cache_key, _DeferredPBEntry, _PendingPB
-from .expressions import ClauseGroup
+from ..expressions import ClauseGroup
 
 
 class DeferredPB:

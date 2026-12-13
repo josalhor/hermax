@@ -8,7 +8,7 @@ from hermax.model.expressions import sum_expr
 @pytest.mark.parametrize('strict',[False,True])
 @pytest.mark.parametrize('weighted',[False,True])
 def test_zero_bound_uses_direct_units_without_cardinality_encoding(monkeypatch,strict,weighted):
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
     def forbidden(*args,**kwargs):
         raise AssertionError('zero bound reached a cardinality encoder')
     monkeypatch.setattr(encoders._EncoderDispatch,'_compile_structured_auto_leq',staticmethod(forbidden))

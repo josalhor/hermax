@@ -1,13 +1,13 @@
 from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from ._int_thresholds import ThresholdLiterals
-from .variables import IntVar
+from .thresholds import ThresholdLiterals
+from ..variables import IntVar
 
 if TYPE_CHECKING:
-    from .core import Model
-    from .expressions import PBExpr, Literal
-    from .variables import IntVar
+    from ..core import Model
+    from ..expressions import PBExpr, Literal
+    from ..variables import IntVar
 
 
 @dataclass(slots=True)

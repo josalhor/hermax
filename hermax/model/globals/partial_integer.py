@@ -2,7 +2,7 @@
 from itertools import product
 from operator import eq, ge, gt, le, lt, ne
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, _deferred_constant_constraint, _ensure_model
 from ..variables import IntVar
 from .common import _group, _integer_items

@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
-from .expressions import PBExpr, Term
+from ..expressions import PBExpr, Term
 
 if TYPE_CHECKING:
-    from .core import Model
-    from .variables import IntVar
+    from ..core import Model
+    from ..variables import IntVar
 
 
 def _uses_binary_objective(owner: "IntVar") -> bool:

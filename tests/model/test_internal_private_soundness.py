@@ -6,8 +6,8 @@ import random
 import pytest
 
 import hermax.model as hm
-import hermax.model.encoders as model_encoders
-from hermax.model.encoders import _EncoderDispatch
+import hermax.model.compilation.encoders as model_encoders
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus
 from hermax.model import Clause, Model, Term
 

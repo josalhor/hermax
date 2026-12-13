@@ -2,8 +2,8 @@
 import itertools
 import pytest
 from hermax.model import Model
-from hermax.model._domain_frontier import affine_leq_cuts, monotone_leq_cuts
-from hermax.model._semantic_compare import plan_comparison
+from hermax.model.compilation.domain_frontier import affine_leq_cuts, monotone_leq_cuts
+from hermax.model.compilation.semantic_compare import plan_comparison
 from hermax.model.expressions import PBExpr
 
 
@@ -33,7 +33,7 @@ def test_wide_quotient_frontier_does_not_materialize(op):
 
 
 def test_pending_pb_is_normalized_once(monkeypatch):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     m = Model()
     xs = [m.bool() for _ in range(4)]
@@ -81,7 +81,7 @@ def test_one_semantic_plan_per_supported_post(monkeypatch, reified):
 
 
 def test_complement_frontier_matches_inverse_search():
-    from hermax.model._domain_frontier import complement_leq_cuts
+    from hermax.model.compilation.domain_frontier import complement_leq_cuts
 
     # Includes empty/singleton domains, negative values and plateaus.
     for nx, ny in itertools.product(range(1, 5), repeat=2):

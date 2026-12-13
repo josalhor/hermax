@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from math import gcd
 from operator import le, lt, ge, gt, eq, ne
 
-from .expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
-from .variables import IntVar
-from ._binary_integer import ladder_ready
-from ._domain_frontier import monotone_leq_cuts, complement_leq_cuts
+from ..expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
+from ..variables import IntVar
+from ..integer.binary import ladder_ready
+from .domain_frontier import monotone_leq_cuts, complement_leq_cuts
 
 _COMPARE = {"<=": le, "<": lt, ">=": ge, ">": gt, "==": eq, "!=": ne}
 _SCAN_LIMIT = 4096

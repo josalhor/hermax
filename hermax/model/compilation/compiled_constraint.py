@@ -1,7 +1,7 @@
 """Unposted compiler templates, independent of generic clause operations."""
 from dataclasses import dataclass
 
-from .expressions import ClauseGroup, _ensure_same_model_pair_fast
+from ..expressions import ClauseGroup, _ensure_same_model_pair_fast
 
 
 @dataclass(frozen=True, slots=True)

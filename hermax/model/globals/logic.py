@@ -2,7 +2,7 @@
 
 from itertools import product
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, Literal, _BooleanComposition
 from .common import _boolean_inputs, _flatten
 

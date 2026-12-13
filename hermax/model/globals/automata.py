@@ -4,7 +4,7 @@ from numbers import Integral
 
 from hermax.internal.operation_cache import _Identity
 
-from .._circuit import ExactCircuit
+from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, _BooleanComposition
 from ..variables import _integer_runs
 from .common import _group, _integer_items, _or_indicator

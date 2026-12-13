@@ -8,7 +8,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.encoder._integer_sum import weighted
-from hermax.model import encoders
+from hermax.model.compilation import encoders as encoders
 
 OPS = {
     "<=": operator.le,
@@ -110,7 +110,7 @@ def _probe_reported_threshold_case_builds_within_memory_and_time_caps(same_owner
 def test_recognizer_decomposition_matches_original_expression_without_model_mutation():
     import random
     from hermax.model import PBExpr, Term
-    from hermax.model._integer_affine import extract_integer_sum
+    from hermax.model.integer.affine import extract_integer_sum
 
     rng = random.Random(173)
     m = Model()

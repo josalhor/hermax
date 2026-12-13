@@ -2,10 +2,10 @@
 
 from typing import TYPE_CHECKING, Optional, Sequence
 
-from .variables import AssignmentView
+from ..variables import AssignmentView
 
 if TYPE_CHECKING:
-    from .core import Model
+    from ..core import Model
 
 
 class SolveResult:

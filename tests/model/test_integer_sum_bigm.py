@@ -1,4 +1,4 @@
-from hermax.model._integer_affine import analyze_affine_side
+from hermax.model.integer.affine import analyze_affine_side
 import itertools
 import operator
 
@@ -6,7 +6,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model, sum_expr
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 
 
 @pytest.mark.parametrize("coefficients", [(1, 1, 1), (2, -3, 1)])

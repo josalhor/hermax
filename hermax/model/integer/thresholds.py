@@ -6,11 +6,11 @@ from bisect import bisect_right
 from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, overload
 
-from .expressions import Literal
+from ..expressions import Literal
 
 if TYPE_CHECKING:
-    from .core import Model
-    from .variables import IntVar
+    from ..core import Model
+    from ..variables import IntVar
 
 
 class ThresholdLiterals(Sequence[Literal]):

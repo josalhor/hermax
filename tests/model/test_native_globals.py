@@ -4,7 +4,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model, STAR
-from hermax.model._circuit import ExactCircuit
+from hermax.model.compilation.circuit import ExactCircuit
 
 
 def check_reified(model, constraint, valuations, *, mode):

@@ -3,10 +3,10 @@ from .expressions import (
     sum_expr, ClauseGroup, IntRelation, Clause, Literal, Term,
     AbsExpr, DivExpr, ModExpr, ScaleExpr, MaxExpr, PBExpr, PBConstraint
 )
-from .encoders import EncodingEvent, EncodingProfile
+from .compilation.encoders import EncodingEvent, EncodingProfile
 from .core import STAR, SolveResult, SoftRef, Model
-from ._incremental_counting import IncrementalCount
-from ._objective import ObjectiveTerm
+from .compilation.incremental_counting import IncrementalCount
+from .objective.operations import ObjectiveTerm
 from .globals.partial_integer import PartialInt
 from .variables import (
     IntSetVar, EnumVar, IntVar, IntervalVar, BoolVector, EnumVector,

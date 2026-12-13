@@ -6,7 +6,7 @@ from typing import Callable
 import pytest
 
 import hermax.model as hm
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model import Model
 
 

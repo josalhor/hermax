@@ -7,7 +7,7 @@ from pysat.solvers import Solver
 
 from hermax.encoder._integer_sum.encoding import bit_channels, channel_cost
 from hermax.model import Model
-from hermax.model._integer_views import binary_view_ready
+from hermax.model.integer.views import binary_view_ready
 
 
 @pytest.mark.parametrize("width", range(2, 34))

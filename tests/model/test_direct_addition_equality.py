@@ -4,7 +4,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 
 
 @pytest.mark.parametrize("n", [32, 33])

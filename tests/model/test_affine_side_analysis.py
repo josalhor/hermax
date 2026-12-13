@@ -1,7 +1,7 @@
 
 from hermax.model import Model
-from hermax.model._integer_affine import analyze_affine_side
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.integer.affine import analyze_affine_side
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model.expressions import PBExpr, Term
 
 

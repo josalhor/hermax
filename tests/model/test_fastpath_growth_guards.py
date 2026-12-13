@@ -7,8 +7,8 @@ from pysat.solvers import Solver
 
 from hermax.encoder import _weighted_sum
 from hermax.model import Model
-from hermax.model import _integer_sum
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.integer import sum as _integer_sum
+from hermax.model.compilation.encoders import _EncoderDispatch
 
 
 @pytest.mark.parametrize("warm", [False, True])
@@ -77,7 +77,7 @@ def test_narrow_large_addition_stays_small(equality):
     x, y = model.int("x", 0, 2048), model.int("y", 0, 2048)
     z = model.int("z", 0, 1)
     before = len(model.to_cnf().clauses)
-    with patch("hermax.model.encoders.compile_sum", side_effect=AssertionError("tiny fast path was rejected")):
+    with patch("hermax.model.compilation.encoders.compile_sum", side_effect=AssertionError("tiny fast path was rejected")):
         model &= (x + y == z) if equality else (x + y <= z)
     formula = model.to_cnf()
     assert len(formula.clauses) - before < 30

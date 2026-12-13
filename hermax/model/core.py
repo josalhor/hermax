@@ -1,8 +1,8 @@
 from __future__ import annotations
-from ._definitions import LiteralDefinitions
-from ._compiled_constraint import CompiledConstraint
+from .compilation.definitions import LiteralDefinitions
+from .compilation.compiled_constraint import CompiledConstraint
 from hermax.encoder._compiled import EncodedConstraint
-from ._incremental_counting import IncrementalCount
+from .compilation.incremental_counting import IncrementalCount
 import math
 import sys
 import time
@@ -35,14 +35,14 @@ from .variables import (
     IntMatrixView, IntSetDict, IntSetVar, IntSetVector, IntVar, IntVector,
     IntervalVar, _validate_enum_choices,
 )
-from .encoders import EncodingEvent, EncodingProfile, _EncoderDispatch, _PendingPB
-from ._integer_sum import compile_binary_sum, sum_tree_exceeds_limit
-from .encoders import _canonical_pb_cache_key, _affine_pb_cache_key, _affine_pb_normalization
-from ._soft_store import SoftConstraintStore
-from ._model_facts import ModelFacts
+from .compilation.encoders import EncodingEvent, EncodingProfile, _EncoderDispatch, _PendingPB
+from .integer.sum import compile_binary_sum, sum_tree_exceeds_limit
+from .compilation.encoders import _canonical_pb_cache_key, _affine_pb_cache_key, _affine_pb_normalization
+from .objective.soft_store import SoftConstraintStore
+from .compilation.facts import ModelFacts
 from hermax.internal.pb_normalize import reduce_positive_bound
-from ._integer_affine import semantic_affine_pair
-from ._deferred_pb import DeferredPB, PBCompiler
+from .integer.affine import semantic_affine_pair
+from .compilation.deferred_pb import DeferredPB, PBCompiler
 from ._variable_state import VariableState
 from hermax.internal._clause_storage import (
     ClauseStorage as _ClauseStorage,
@@ -55,11 +55,11 @@ from .globals.common import _group, _integer_items, _values
 from .globals.cumulative import cumulative_constraint
 from .globals.reservoir import reservoir
 from .globals.table import STAR, table
-from ._binary_integer import uses_binary_integer
-from ._semantic_compare import hard_ladder_order, plan_comparison
-from ._incremental_solving import _IncrementalCoordinator, _map_ipamir_status_to_model_status
-from ._solve_result import SolveResult
-from ._objective import (
+from .integer.binary import uses_binary_integer
+from .compilation.semantic_compare import hard_ladder_order, plan_comparison
+from .solving.incremental import _IncrementalCoordinator, _map_ipamir_status_to_model_status
+from .solving.result import SolveResult
+from .objective.operations import (
     SoftRef,
     _ObjectiveProxy,
     _TierObjectiveProxy,
@@ -861,7 +861,7 @@ class Model:
         if divisor == 1:
             return x if name is None else IntVar._from_offset(x, 0, name)
 
-        from ._binary_integer import aligned_power_of_two_slice
+        from .integer.binary import aligned_power_of_two_slice
         sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name)
         if sliced is not None:
             return sliced
@@ -932,7 +932,7 @@ class Model:
         if divisor == -1:
             return self.scale(x, -1, name=name)
         if divisor > 1 and x.lb == 0:
-            from ._binary_integer import aligned_power_of_two_slice
+            from .integer.binary import aligned_power_of_two_slice
             sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name, force_binary=True)
             if sliced is not None:
                 return sliced
@@ -988,7 +988,7 @@ class Model:
         x = self._trunc_div_operand(x, divisor, name)
         magnitude = abs(divisor)
         if magnitude > 1 and x.lb == 0:
-            from ._binary_integer import aligned_power_of_two_slice
+            from .integer.binary import aligned_power_of_two_slice
             sliced = aligned_power_of_two_slice(x, magnitude, remainder=True, name=name, force_binary=True)
             if sliced is not None:
                 return sliced
@@ -1092,7 +1092,7 @@ class Model:
                 return x
             out_name = self._reserve_name(None) if name is None else name
             return IntVar._from_offset(x, offset, out_name)
-        from ._binary_integer import aligned_power_of_two_slice
+        from .integer.binary import aligned_power_of_two_slice
         sliced = aligned_power_of_two_slice(x, divisor, remainder=True, name=name)
         if sliced is not None:
             return sliced
@@ -1168,7 +1168,7 @@ class Model:
             lazy._realized = z
         is_max = kind == "max"
         if z._binary_primary or any(x._binary_primary for x in items):
-            from ._binary_integer import extreme_witness
+            from .integer.binary import extreme_witness
             witnesses = []
             for item in items:
                 if (z._binary_primary and item._binary_primary and item.lb == z.lb

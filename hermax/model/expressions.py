@@ -1610,7 +1610,7 @@ class MaxExpr(_LazyIntExpr):
         return self._ub
 
     def _make_rank(self, k):
-        from ._circuit import ExactCircuit
+        from .compilation.circuit import ExactCircuit
         sources = [x >= k for x in self._items if x.lb < k <= x.ub]
         with ExactCircuit(self._model, shared=True) as circuit:
             if self._kind == "max":

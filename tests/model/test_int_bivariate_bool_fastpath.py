@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 import hermax.model as hm
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.internal.card import CardEnc
 from hermax.internal.pb import PBEnc
 from hermax.model import Model

@@ -5,7 +5,7 @@ import pytest
 
 from hermax.encoder import PBCompiler
 from hermax.model import Model
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model.expressions import PBExpr
 
 

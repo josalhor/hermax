@@ -224,7 +224,7 @@ def test_pb_fastpath_scaled_intvar_relations_bypass_pb_and_card_encoders(monkeyp
 
 
 def test_mixed_weighted_expression_uses_budgeted_pb_encoder(monkeypatch):
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
     m = Model()
     a, b = m.bool("a"), m.bool("b")
     x = m.int("x", 0, 10)

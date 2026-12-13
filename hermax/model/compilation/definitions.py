@@ -5,7 +5,7 @@ Some registered groups constrain domains or witness choices; only callers
 with an exact output contract may use them as reusable arithmetic signals.
 """
 from typing import Iterable, Sequence
-from .expressions import ClauseGroup, Literal, _ensure_model
+from ..expressions import ClauseGroup, Literal, _ensure_model
 
 
 class LiteralDefinitions:
