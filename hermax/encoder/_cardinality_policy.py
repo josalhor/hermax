@@ -69,6 +69,14 @@ def prefer_shared_equality(count: int, bound: int) -> bool:
     )
 
 
+def paired_atmost_two_size(count: int) -> tuple[int, int] | None:
+    if not 6 <= count <= 128:
+        return None
+    singles = 1 if count % 2 else 2
+    pairs = (count - singles) // 2
+    return 3 * pairs - 3, 9 * pairs - 9 + (1 if singles == 1 else 4)
+
+
 def reified_equality_lower_bound(count: int, bound: int) -> tuple[int, int]:
     """Lower bound for equality reification with 2 <= bound <= count - 2."""
     equality = (shared_equality_size(count, bound) if prefer_shared_equality(count, bound)
@@ -78,6 +86,8 @@ def reified_equality_lower_bound(count: int, bound: int) -> tuple[int, int]:
         if limit == 1:
             # Conservative AMO bound, independent of the native policy cutoff.
             sizes.append((0, count - 1))
+        elif limit == 2 and (paired := paired_atmost_two_size(count)) is not None:
+            sizes.append(paired)
         else:
             sizes.append(sequential_size(count, limit) if prefer_sequential(count, limit)
                          else modulo_size(count, limit))

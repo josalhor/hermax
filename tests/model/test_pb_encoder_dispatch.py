@@ -51,10 +51,10 @@ def _patch_card_methods(monkeypatch, calls):
 
     real_prepared = PackedCardEnc.encode_prepared
 
-    def prepared(lits, bound, comparator, top_id, encoding):
+    def prepared(lits, bound, comparator, top_id, encoding, **kwargs):
         name = {"<": "card.atmost", ">": "card.atleast", "=": "card.equals"}[comparator]
         calls.append((name, list(lits), int(bound), int(top_id)))
-        return real_prepared(lits, bound, comparator, top_id, encoding)
+        return real_prepared(lits, bound, comparator, top_id, encoding, **kwargs)
 
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(prepared))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(atmost))

@@ -13,6 +13,7 @@ from .pbamo import PBAMOEnc as _PBAMOEnc, _PreparedStructure
 from .pb import PBCompiler as _PBCompiler
 from ._compiled import EncodedConstraint
 from .pb_enc import EncType as PBEncType
+from ._cardinality_policy import paired_atmost_two_size
 
 
 class _EncodedCNF(CNFPlus):
@@ -158,10 +159,11 @@ class _ModelPBAMOEnc(PBAMOEnc):
 
     @classmethod
     def _encode_flat_card(cls, lits, bound, comparator, top_id, encoding):
-        paired_am2 = (comparator == "<" and bound == 2 and 6 <= len(lits) <= 128
+        paired_am2 = (comparator == "<" and bound == 2 and paired_atmost_two_size(len(lits)) is not None
                       and len({abs(lit) for lit in lits}) == len(lits))
-        return CardEnc.encode_prepared(lits, bound, comparator, top_id, encoding,
-                                       _paired_am2=paired_am2)
+        if paired_am2:
+            return CardEnc.encode_prepared(lits, bound, comparator, top_id, encoding, _paired_am2=True)
+        return CardEnc.encode_prepared(lits, bound, comparator, top_id, encoding)
 
 
 class _ModelPBCompiler(PBCompiler):
