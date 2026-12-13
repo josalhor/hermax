@@ -1,7 +1,7 @@
 """Exact bounded nonlinear operations, compiled to clauses and linear PB sums."""
 
 from hermax.internal.operation_cache import _Identity
-from ..expressions import PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
+from ..expressions import AbsExpr, PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
 from ..variables import IntVar
 from .._binary_integer import compile_pb
 
@@ -342,6 +342,30 @@ def _project_le(out, k, signal):
     return True
 
 
+def hard_abs_upper_bound(constraint):
+    """Recognize a direct upper bound on the magnitude of an order integer."""
+    lhs, op, rhs = constraint._lhs, constraint._op, constraint._rhs
+    if op in (">=", ">"):
+        lhs, rhs = rhs, lhs
+        op = "<=" if op == ">=" else "<"
+    if (op not in ("<=", "<") or lhs.terms or rhs.terms or rhs.int_terms
+            or len(lhs.int_terms) != 1 or lhs.constant != 0
+            or type(rhs.constant) is not int):
+        return None
+    coefficient, magnitude = lhs.int_terms[0]
+    if type(coefficient) is not int or coefficient != 1 or not isinstance(magnitude, AbsExpr):
+        return None
+    source = magnitude._src
+    if type(source) is not IntVar or source._binary_primary or not source.lb < 0 < source.ub:
+        return None
+    limit = rhs.constant - (op == "<")
+    upper = magnitude.ub
+    cutoff = source._model._binary_min_domain
+    if not 0 <= limit < upper or cutoff is not None and upper + 1 >= cutoff:
+        return None
+    return source, limit
+
+
 def absolute(model, source, name=None):
     _validate(model, source)
     if name is not None:
@@ -365,7 +389,13 @@ def absolute(model, source, name=None):
         if not expr.terms:
             return model.as_int(abs(expr.constant))
         lower = lo if lo >= 0 else -hi if hi <= 0 else 0
-        out = model.int(model._reserve_name(None), lower, max(abs(lo), abs(hi)))
+        upper = max(abs(lo), abs(hi))
+        cutoff = model._binary_min_domain
+        if type(source) is IntVar and (cutoff is None or upper + 1 < cutoff):
+            upper = model._hard_abs_upper.get(_Identity(source), upper)
+        if lower == upper:
+            return model.as_int(lower)
+        out = model.int(model._reserve_name(None), lower, upper)
         if lo >= 0 or hi <= 0:
             definition = model._compile_pb_compare(PBExpr.from_item(out), '==', expr if lo >= 0 else -expr)
         elif isinstance(source, IntVar) and not source._binary_primary and not out._binary_primary:

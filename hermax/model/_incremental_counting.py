@@ -30,7 +30,7 @@ class IncrementalCount:
     original meaning. Repeated inputs are counted repeatedly.
     """
 
-    __slots__ = ("_model", "_encoder")
+    __slots__ = ("_model", "_encoder", "_scope", "_scope_key", "_first_literal")
     # DSL comparisons produce literals, so counts cannot be dictionary keys.
     __hash__ = None  # type: ignore[assignment]
 
@@ -40,12 +40,18 @@ class IncrementalCount:
         if model._count_encoder is None:
             model._count_encoder = ExactTotalizerPool()
         self._encoder = model._count_encoder.count(dims)
+        self._scope = tuple(dims)
+        self._first_literal = dims[0] if dims else None
+        self._scope_key = None
 
     @classmethod
-    def _from_encoder(cls, model, encoder: ExactTotalizer):
+    def _from_encoder(cls, model, encoder: ExactTotalizer, scope, first_literal):
         result = cls.__new__(cls)
         result._model = model
         result._encoder = encoder
+        result._scope = scope
+        result._first_literal = first_literal
+        result._scope_key = None
         return result
 
     @property
@@ -55,15 +61,19 @@ class IncrementalCount:
 
     def extend(self, literals: Iterable[Literal]) -> IncrementalCount:
         """Return a new count containing these additional occurrences."""
-        encoder = self._encoder.extend(_dimensions(self._model, literals))
-        return self._from_encoder(self._model, encoder)
+        dims = _dimensions(self._model, literals)
+        encoder = self._encoder.extend(dims)
+        first = self._first_literal if self.size or not dims else dims[0]
+        return self._from_encoder(self._model, encoder, (self._scope, tuple(dims)), first)
 
     def merge(self, other: IncrementalCount) -> IncrementalCount:
         """Return the sum of two counts, sharing their existing trees."""
         if not isinstance(other, IncrementalCount):
             raise TypeError("merge() expects an IncrementalCount.")
         _ensure_model(self._model, other)
-        return self._from_encoder(self._model, self._encoder.merge(other._encoder))
+        encoder = self._encoder.merge(other._encoder)
+        first = self._first_literal if self.size else other._first_literal
+        return self._from_encoder(self._model, encoder, (self._scope, other._scope), first)
 
     @staticmethod
     def _bound(k):
@@ -81,9 +91,28 @@ class IncrementalCount:
                 model, group, delta.first_id, delta.top_id, delta.dependencies
             )
 
+    def _has_exact_one_scope(self):
+        facts = self._model._structure_facts.eo
+        if not facts or self.size < 2 or not facts.has_member(self._first_literal):
+            return False
+        if self._scope_key is None:
+            # Merge and extend keep the original scopes without copying
+            # their leaves. Flatten only when exact-one facts can apply.
+            pending = [self._scope]
+            dims = []
+            while pending:
+                scope = pending.pop()
+                if scope and isinstance(scope[0], tuple):
+                    pending.extend(scope)
+                else:
+                    dims.extend(scope)
+            self._scope_key = tuple(sorted(dims)) if len({abs(lit) for lit in dims}) == len(dims) else ()
+        return self._scope_key in facts.groups
+
     def _thresholds(self, ranks):
         delta = self._encoder.thresholds(
-            ranks, top_id=self._model._top_id(), publish=self._publish
+            ranks, top_id=self._model._top_id(), publish=self._publish,
+            _verified_exact_one=self._has_exact_one_scope(),
         )
         return tuple(v if isinstance(v, bool) else self._model._dimacs_to_lit(v)
                      for v in delta.outputs)

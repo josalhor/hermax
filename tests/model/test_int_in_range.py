@@ -182,3 +182,18 @@ def test_in_range_can_be_used_inside_clausegroup_only_if_pipeline():
     m &= gate
     m &= (x == 5)
     assert _solve_status(m) != "unsat"
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_shifted_ranges_reuse_the_owner_predicate(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", -4, 8)
+    shifted = type(x)._from_offset(x, 11, "shifted")
+    predicate = shifted.in_range(10, 15)
+    assert predicate is x.in_range(-1, 4)
+    other = shifted.in_range(10, 16)
+    assert other is not predicate
+    m &= x == 5
+    result = m.solve()
+    assert result.ok and not result[predicate] and result[other]

@@ -323,6 +323,29 @@ def _mixed_fixed_pair(lhs, rhs):
     return FixedPairPlan(((x, lo), (y, (target - a * lo) // b)))
 
 
+def hard_ladder_order(constraint):
+    """Recognize a permanent-order candidate as left + offset <= right."""
+    lhs, op, rhs = constraint._lhs, constraint._op, constraint._rhs
+    if op not in ("<=", "<", ">=", ">") or lhs.terms or rhs.terms:
+        return None
+    if len(lhs.int_terms) + len(rhs.int_terms) != 2:
+        return None
+    if type(lhs.constant) is not int or type(rhs.constant) is not int:
+        return None
+    terms = tuple(lhs.int_terms) + tuple((-c, item) for c, item in rhs.int_terms)
+    (a, left), (b, right) = terms
+    if (type(a) is not int or type(b) is not int or a not in (-1, 1) or b != -a
+            or left is right or type(left) is not IntVar or type(right) is not IntVar
+            or left._is_view or right._is_view or left._binary_primary or right._binary_primary):
+        return None
+    offset = lhs.constant - rhs.constant
+    if op in (">=", ">"):
+        a, offset = -a, -offset
+    if a < 0:
+        left, right = right, left
+    return left, right, offset + (op in ("<", ">"))
+
+
 def plan_comparison(model, lhs, op, rhs):
     shifted = _ready_shifted_order(model, lhs, op, rhs)
     if shifted is not None:

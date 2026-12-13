@@ -1321,6 +1321,14 @@ class IntVar:
         if key in cache:
             return cache[key]
 
+        if self._is_view:
+            owner = self._encoding_owner()
+            if owner is not self:
+                offset = owner.lb - self.lb
+                predicate = owner.in_range(lo + offset, hi + offset)
+                cache[key] = predicate
+                return predicate
+
         b = m._predicate_bool(
             lambda result: lo <= result[self] <= hi, f"{self.name}∈[{lo},{hi}]"
         )

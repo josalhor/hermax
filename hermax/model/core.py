@@ -51,7 +51,7 @@ from .globals.cumulative import cumulative_constraint
 from .globals.reservoir import reservoir
 from .globals.table import STAR, table
 from ._binary_integer import uses_binary_integer
-from ._semantic_compare import plan_comparison
+from ._semantic_compare import hard_ladder_order, plan_comparison
 from ._objective import (
     ObjectiveTerm,
     apply_soft_weights,
@@ -952,7 +952,7 @@ class Model:
         "_intvar_threshold_owner_by_litid",
         "_intvar_eq_owner_by_litid",
         "_container_names",
-        "_definitions", "_pending_products",
+        "_definitions", "_pending_products", "_hard_abs_upper", "_hard_ladder_orders",
         "_count_encoder",
         "_anon_counter",
         "_hard",
@@ -1012,6 +1012,8 @@ class Model:
         self._container_names: set[str] = set()
         self._definitions = LiteralDefinitions()
         self._pending_products = []
+        self._hard_abs_upper = {}
+        self._hard_ladder_orders = {}
         self._count_encoder: ExactTotalizerPool | None = None
         self._anon_counter = 0
         self._hard = _ClauseStorage()
@@ -2689,6 +2691,34 @@ class Model:
 
     def __iand__(self, constraint):
         _ensure_model(self, constraint)
+        if isinstance(constraint, PBConstraint) and not constraint._conditions:
+            bound = nonlinear.hard_abs_upper_bound(constraint)
+            if bound is not None:
+                source, limit = bound
+                self.__iand__(source.is_in(range(-limit, limit + 1)))
+                key = _Identity(source)
+                self._hard_abs_upper[key] = min(limit, self._hard_abs_upper.get(key, limit))
+                return self
+            order = hard_ladder_order(constraint)
+            if order is not None:
+                left, right, offset = order
+                source, target = _Identity(left), _Identity(right)
+                neighbors = self._hard_ladder_orders.get(source)
+                if neighbors:
+                    direct = neighbors.get(target)
+                    if direct is not None and direct >= offset:
+                        return self
+                    for i, (middle, first) in enumerate(neighbors.items()):
+                        if i == 8:
+                            break
+                        tail = self._hard_ladder_orders.get(middle)
+                        second = tail.get(target) if tail is not None else None
+                        if second is not None and first + second >= offset:
+                            return self
+                self.__iand__(left._ladder_order_implications(right, -offset))
+                neighbors = self._hard_ladder_orders.setdefault(source, {})
+                neighbors[target] = max(offset, neighbors.get(target, offset))
+                return self
         if isinstance(constraint, _ReifiableClauseGroup):
             parts = constraint._posting_parts()
             if parts is not None:

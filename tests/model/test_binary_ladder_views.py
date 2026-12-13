@@ -152,3 +152,26 @@ def test_shifted_order_plan_handles_offsets_of_same_binary_owner():
     assert m.solve().ok
     m &= alias - x <= 6
     assert m.solve().status == "unsat"
+
+
+def test_hard_ladder_difference_skips_a_certified_two_edge_path():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x, y, z = m.int_vector("v", 3, 0, 9)
+    m &= x-y < 0
+    m &= z-y >= 1
+    before = len(m.to_cnf().clauses)
+    m &= x-z <= -2
+    assert len(m.to_cnf().clauses) == before
+    assert not m.solve(assumptions=[x >= 5, z <= 6]).ok
+
+
+def test_guarded_ladder_difference_cannot_certify_hard_relation():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x, y, z = m.int_vector("v", 3, 0, 9)
+    guard = m.bool()
+    m &= (x-y <= -1).only_if(guard)
+    m &= y-z <= -1
+    m &= x-z <= -2
+    assert not m.solve(assumptions=[~guard, x >= 5, z <= 6]).ok

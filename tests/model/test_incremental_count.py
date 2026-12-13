@@ -223,3 +223,29 @@ def test_native_publication_failure_can_retry(monkeypatch):
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         assert not solver.solve(assumptions=[p.id] + [-x.id for x in xs])
         assert solver.solve(assumptions=[p.id] + [x.id for x in xs])
+
+
+def test_exact_one_merge_caps_private_ranks_and_keeps_half_count_propagation():
+    from hermax.model import sum_expr
+
+    m = Model()
+    xs = list(m.bool_vector("x", 4))
+    left, right = m.count(xs[:2]), m.count(xs[2:])
+    p, q = left.threshold(1), right.threshold(1)
+    m.to_cnf()
+    m &= sum_expr(xs) == 1
+    total = left.merge(right)
+    assert total._has_exact_one_scope()
+    rank_two = total.threshold(2)
+    assert total.threshold(2) is rank_two
+    cnf = m.to_cnf()
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        ok, propagated = solver.propagate(
+            assumptions=[m._lit_to_dimacs(p), -m._lit_to_dimacs(rank_two)]
+        )
+        assert ok and -m._lit_to_dimacs(q) in propagated
+    extended = total.extend([m.bool()])
+    assert not extended._has_exact_one_scope()
+    assert m.solve(assumptions=[extended >= 2]).ok
+    assert not m.solve(assumptions=[extended >= 3]).ok
+    assert not left.merge(left)._has_exact_one_scope()

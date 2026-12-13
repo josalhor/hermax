@@ -211,3 +211,33 @@ def test_product_comparisons_and_later_materialization(threshold):
         assert first[p] == first[named] == -4
     finally:
         m.close_incremental()
+
+
+def test_hard_abs_bound_narrows_only_fresh_materializations():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x = m.int("x", -12, 12)
+    z = m.int("z", 0, 10)
+    m &= 5 > abs(x)
+    magnitude = m.abs(x)
+    assert magnitude.ub == 4
+    m &= 3*magnitude + 2*z == 16
+    m &= x == -4
+    result = m.solve()
+    assert result.ok and (result[magnitude], result[z]) == (4, 2)
+    assert m.abs(x) is magnitude
+
+
+def test_unposted_abs_bound_does_not_narrow_ordinary_ladder():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x = m.int("x", -12, 12)
+    bound = abs(x) <= 3
+    magnitude = m.abs(x)
+    assert magnitude.ub == 12
+    guard = m.bool()
+    m &= bound.only_if(guard)
+    m &= ~guard
+    m &= x == 9
+    result = m.solve()
+    assert result.ok and result[magnitude] == 9

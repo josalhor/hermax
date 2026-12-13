@@ -44,6 +44,9 @@ class FactGroups:
             if not refs:
                 del self._by_lit[lit]
 
+    def has_member(self, literal):
+        return literal in self._by_lit
+
     def project(self, support):
         candidates = {}
         for lit in support:
