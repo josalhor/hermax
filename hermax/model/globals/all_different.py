@@ -26,7 +26,8 @@ def clause_costs(items):
             pairs = owners * (owners - 1) // 2
             pairwise += span * pairs
             # Interior equality predicates each need three defining clauses.
-            column = pairs if owners <= 2 else min(pairs, 3 * (owners - 1)) + 3 * interiors
+            amo = 3 * (owners - 1) - int(owners in (7, 8))
+            column = pairs if owners <= 2 else min(pairs, amo) + 3 * interiors
             bipartite += span * column
         owners += owner_change
         interiors += interior_change

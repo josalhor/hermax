@@ -151,3 +151,20 @@ def test_ordered_sum_retains_backward_propagation():
                  model._lit_to_dimacs(~outputs[4])]
         ok, forced = solver.propagate(assumptions=fixed)
         assert ok and model._lit_to_dimacs(a < 2) in forced
+
+
+def test_paired_atmost_two_preserves_signed_input_propagation():
+    from hermax.model import sum_expr
+
+    m = Model()
+    bits = list(m.bool_vector("x", 8))
+    inputs = [bit if i % 2 else ~bit for i, bit in enumerate(bits)]
+    m &= sum_expr(inputs) <= 2
+    cnf = m.to_cnf()
+    assert (cnf.nv, len(cnf.clauses)) == (14, 22)
+    ids = [m._lit_to_dimacs(lit) for lit in inputs]
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        for i, j in itertools.combinations(ids, 2):
+            ok, propagated = solver.propagate(assumptions=[i, j])
+            assert ok and {-k for k in ids if k not in (i, j)} <= set(propagated)
+        assert not solver.solve(assumptions=ids[:3])

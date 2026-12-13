@@ -316,8 +316,8 @@ def test_enum_domain_uses_shared_exactly_one_policy():
     m_big = Model()
     e_big = m_big.enum("e_big", choices=[f"c{i}" for i in range(6)], nullable=False)
     g_big = m_big._pending_literal_defs[e_big._choice_lits["c0"].id]
-    assert len(g_big._clauses) == 15
-    assert m_big._top_id() == 11
+    assert len(g_big._clauses) == 14
+    assert m_big._top_id() == 7
 
 
 def test_nullable_enum_domain_uses_shared_at_most_one_policy():
@@ -330,5 +330,5 @@ def test_nullable_enum_domain_uses_shared_at_most_one_policy():
     m_big = Model()
     e_big = m_big.enum("e_big", choices=[f"c{i}" for i in range(7)], nullable=True)
     g_big = m_big._pending_literal_defs[e_big._choice_lits["c0"].id]
-    assert len(g_big._clauses) == 18
-    assert m_big._top_id() == 13
+    assert len(g_big._clauses) == 17
+    assert m_big._top_id() == 8

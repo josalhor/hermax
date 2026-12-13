@@ -80,7 +80,7 @@ class CardEnc(_CardEnc):
         return _wrap(hermax_pycard._encode_atleast_packed(*args))
 
     @staticmethod
-    def encode_prepared(lits, bound, comparator, top_id, encoding) -> EncodedConstraint:
+    def encode_prepared(lits, bound, comparator, top_id, encoding, *, _paired_am2=False) -> EncodedConstraint:
         """Encode validated cardinality input with reserved DIMACS IDs.
 
         Only CNF encodings are supported. Equality retains the public
@@ -99,7 +99,8 @@ class CardEnc(_CardEnc):
         thread = int(current_thread() is main_thread())
         encode = (hermax_pycard._encode_atmost_packed if comparator == "<"
                   else hermax_pycard._encode_atleast_packed)
-        native = encode(lits, bound, top_id, encoding, thread)
+        args = (lits, bound, top_id, encoding, thread)
+        native = encode(*args, True) if _paired_am2 and comparator == "<" else encode(*args)
         if native is None:
             result = EncodedConstraint(nv=top_id)
         else:
@@ -157,7 +158,10 @@ class _ModelPBAMOEnc(PBAMOEnc):
 
     @classmethod
     def _encode_flat_card(cls, lits, bound, comparator, top_id, encoding):
-        return CardEnc.encode_prepared(lits, bound, comparator, top_id, encoding)
+        paired_am2 = (comparator == "<" and bound == 2 and 6 <= len(lits) <= 128
+                      and len({abs(lit) for lit in lits}) == len(lits))
+        return CardEnc.encode_prepared(lits, bound, comparator, top_id, encoding,
+                                       _paired_am2=paired_am2)
 
 
 class _ModelPBCompiler(PBCompiler):

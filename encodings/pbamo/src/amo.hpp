@@ -63,6 +63,24 @@ inline void add_amo_group(const std::vector<int>& group, CnfFormula& cnf,
             cnf.add_clause(group);
         return;
     }
+    // A shared selector is true exactly when the right side is occupied.
+    // These small splits improve or tie both the clause and literal budgets
+    // of the closed sequential encoding, with fewer auxiliary variables.
+    std::size_t split = 0;
+    if (equality && n <= 8)
+        split = 3;
+    else if (!equality && n <= 10)
+        split = (n == 7 || n == 9) ? 4 : 3;
+    if (split) {
+        const int right_occupied = variables.new_var();
+        std::vector<int> left(group.begin(), group.begin() + split);
+        std::vector<int> right(group.begin() + split, group.end());
+        left.push_back(right_occupied);
+        right.push_back(-right_occupied);
+        add_amo_group(left, cnf, variables, equality);
+        add_amo_group(right, cnf, variables, true);
+        return;
+    }
     // A balanced rectangle minimizes rows + columns. With sequential axes,
     // a closed product costs 2s-2 auxiliaries, 2n+4s-6 clauses and
     // 6n+8s-16 literals (s = rows + columns). The literal budget is

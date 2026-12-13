@@ -63,10 +63,10 @@ def test_integer_filtering_truth_table_and_gating(backend, mode, domains, thresh
 @pytest.mark.parametrize('kind,n,variables,clauses', [
     ('int', 9, 72, 387),
     ('int', 32, 2944, 6816),
-    ('enum', 9, 225, 432),
+    ('enum', 9, 171, 432),
     ('enum', 32, 3008, 5952),
 ])
-def test_unchanged_permutations_keep_original_encoding_size(kind, n, variables, clauses):
+def test_permutation_encoding_size(kind, n, variables, clauses):
     m = Model()
     xs = (m.int_vector('x', n, 0, n - 1) if kind == 'int'
           else m.enum_vector('x', n, list(range(n))))
