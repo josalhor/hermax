@@ -1052,22 +1052,18 @@ class _EncoderDispatch:
                 model, bool_lits, thresholds=thresholds, shared=shared,
             )
             if cmp_op == "<=":
-                ge_cache = _EncoderDispatch._emit_int_boolsum_le_gated(
-                    clauses, model, ~lit, x, a, bool_lits, b_false, ge_cache
-                )
-                ge_cache = _EncoderDispatch._emit_int_boolsum_le_gated(
-                    clauses, model, lit, x, a, bool_lits, b_true, ge_cache
-                )
-                return ClauseGroup(model, clauses)
-            if cmp_op == ">=":
-                ge_cache = _EncoderDispatch._emit_int_boolsum_ge_gated(
-                    clauses, model, ~lit, x, a, bool_lits, b_false, ge_cache
-                )
-                ge_cache = _EncoderDispatch._emit_int_boolsum_ge_gated(
-                    clauses, model, lit, x, a, bool_lits, b_true, ge_cache
-                )
-                return ClauseGroup(model, clauses)
-            return None
+                emit = _EncoderDispatch._emit_int_boolsum_le_gated
+                true_tighter = b_true < b_false
+            else:
+                emit = _EncoderDispatch._emit_int_boolsum_ge_gated
+                true_tighter = b_true > b_false
+            # Both branches imply the looser bound. These enforcement cuts
+            # refer only to inputs and exact, shared count thresholds.
+            loose, tight = (b_false, b_true) if true_tighter else (b_true, b_false)
+            ge_cache = emit(clauses, model, True, x, a, bool_lits, loose, ge_cache)
+            if loose != tight:
+                emit(clauses, model, lit if true_tighter else ~lit, x, a, bool_lits, tight, ge_cache)
+            return ClauseGroup(model, clauses)
 
         out = compile_oriented(lhs, op, rhs)
         if out is not None:

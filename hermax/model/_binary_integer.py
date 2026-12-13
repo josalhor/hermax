@@ -30,24 +30,32 @@ def initialize(integer):
             model._hard.append((-bit, *(-bits[j] for j in range(i + 1, len(bits)) if width & (1 << j))))
 
 
-def zero_based_slice(integer, divisor, *, remainder, name):
-    """Reuse the offset bits for a nonnegative power-of-two operation."""
-    if not integer._binary_primary or integer.lb != 0 or divisor & (divisor - 1):
+def aligned_power_of_two_slice(integer, divisor, *, remainder, name, force_binary=False):
+    """Reuse the offset bits for floor division or modulo by a power of two."""
+    if divisor & (divisor - 1) or integer.lb % divisor or not integer._binary_primary:
         return None
     model = integer._model
     cut = divisor.bit_length() - 1
+    span = integer.ub - integer.lb
     if remainder:
         bits = integer._binary_view[:cut]
-        upper = min(integer.ub, divisor - 1)
+        lower = 0
+        upper = min(span, divisor - 1)
     else:
         bits = integer._binary_view[cut:]
+        lower = integer.lb >> cut
         upper = integer.ub >> cut
-    if not upper:
-        return model.as_int(0) if name is None else model.int(name, 0, 0)
+    if lower == upper:
+        return model.as_int(lower) if name is None else model.int(name, lower, upper)
+    threshold = model._binary_min_domain
+    if not force_binary and (threshold is None or upper - lower + 1 < threshold):
+        return None
     name = model._reserve_name(name)
     model._reserve_container_name(name)
-    view = type(integer).__new__(type(integer))
-    view._initialize(model, name, 0, upper, NoOrderThresholds(), is_view=True)
+    from .variables import IntVar
+
+    view = IntVar.__new__(IntVar)
+    view._initialize(model, name, lower, upper, NoOrderThresholds(), is_view=True)
     view._binary_primary = True
     view._binary_view = bits
     return view
@@ -192,10 +200,18 @@ def order_relation(left, right, shift=0, *, indicator=None, tie=None):
             emit(neg(out), neg(x), state)
             emit(neg(out), y, state)
         if indicator is not None:
-            # The reverse implication makes the majority state exact.
-            emit(out, x, neg(y))
-            emit(out, x, neg(state))
-            emit(out, neg(y), neg(state))
+            # When a majority input is fixed, the reverse implication
+            # simplifies to the clauses for an AND or an OR.
+            if x is False:
+                emit(out, neg(y))
+                emit(out, neg(state))
+            elif state is True:
+                emit(out, x)
+                emit(out, neg(y))
+            else:
+                emit(out, x, neg(y))
+                emit(out, x, neg(state))
+                emit(out, neg(y), neg(state))
         state = out
     return ClauseGroup._from_dimacs_trusted(model, clauses)
 
@@ -354,8 +370,36 @@ def ladder_ready(integer):
 def materialize_ladder(integer):
     """Complete the shared threshold cache without changing primary encoding."""
     owner = integer._encoding_owner()
+    width = owner.ub - owner.lb
+    if owner._binary_comparisons is None and width >= 7:
+        _materialize_dyadic_ladder(owner, width)
+        return
     for value in range(owner.lb + 1, owner.ub + 1):
         comparison(owner, ">=", value)
+
+
+def _materialize_dyadic_ladder(owner, width):
+    model = owner._model
+    thresholds = range(owner.lb + 1, owner.ub + 1)
+    cuts = [
+        model._predicate_bool(lambda result, value=value: result[owner] >= value)
+        for value in thresholds
+    ]
+    for offset, above in enumerate(cuts, 1):
+        step = offset & -offset
+        bit = owner._binary_view[step.bit_length() - 1]
+        lower, upper = offset - step, offset + step
+        forward = (-above.id, bit)
+        reverse = (-bit, above.id)
+        if upper <= width:
+            forward += (cuts[upper - 1].id,)
+        if lower:
+            reverse += (-cuts[lower - 1].id,)
+        definition = ClauseGroup._from_dimacs_trusted(model, [forward, reverse])
+        model._register_literal_definition(above, definition)
+    model._hard.extend((-high.id, low.id) for low, high in zip(cuts, cuts[1:]))
+    owner._cmp_cache.update(((">=", value), cut) for value, cut in zip(thresholds, cuts))
+    owner._binary_comparisons = ({}, thresholds)
 
 
 def ladder_cost(integer):
@@ -371,7 +415,7 @@ def ladder_cost(integer):
     gates = sum(min(width, (1 << (i + 1)) - 1) - 1 for i in range(1, bits))
     comparisons = owner._binary_comparisons
     if comparisons is None:
-        return 3 * gates + 2 + width - 1
+        return 3 * width - 1 if width >= 7 else 3 * gates + 2 + width - 1
     existing, thresholds = comparisons
     missing = width - len(thresholds)
     alias = 0 if (">=", owner.lb + (1 << (bits - 1))) in owner._cmp_cache else 2

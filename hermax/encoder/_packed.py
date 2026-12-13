@@ -185,6 +185,26 @@ class _ModelPBCompiler(PBCompiler):
             )
         if conditions:
             raise ValueError("Conditional equality is not a prepared inequality.")
+        if structure.is_flat and len(lits) >= 3:
+            # One odd term is fixed by the parity of the target. Keep the
+            # unit in this equality's formula so enclosing guards own it.
+            odd = -1
+            for index, weight in enumerate(weights):
+                if weight & 1:
+                    if odd >= 0:
+                        break
+                    odd = index
+            else:
+                if odd >= 0 and len({abs(lit) for lit in lits}) == len(lits):
+                    value = bound & 1
+                    reduced = encoder._auto_eq_prepared(
+                        lits=lits[:odd] + lits[odd + 1:],
+                        weights=[weight // 2 for i, weight in enumerate(weights) if i != odd],
+                        bound=(bound - value * weights[odd]) // 2,
+                        top_id=top_id, structure=structure,
+                    )
+                    reduced.clauses.append([lits[odd] if value else -lits[odd]])
+                    return reduced
         return encoder._auto_eq_prepared(
             lits=lits, weights=weights, bound=bound, top_id=top_id, structure=structure,
         )

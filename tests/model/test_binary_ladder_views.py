@@ -65,7 +65,7 @@ def test_ladder_completion_cost_is_conservative_and_reuses_existing_predicates(w
 
 def test_existing_ladder_can_change_cost_decision_without_changing_primary_bits():
     m = Model()
-    xs = m.int_vector("x", 48, 0, 63)
+    xs = m.int_vector("x", 40, 0, 63)
     assert not prefer_binary_bipartite(xs)
     for x in xs:
         materialize_ladder(x)

@@ -1736,6 +1736,11 @@ class Model:
         if divisor == 1:
             return x if name is None else IntVar._from_offset(x, 0, name)
 
+        from ._binary_integer import aligned_power_of_two_slice
+        sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name)
+        if sliced is not None:
+            return sliced
+
         out_lb = x.lb // divisor
         out_ub = x.ub // divisor
         out_name = self._reserve_name(None) if name is None else name
@@ -1801,9 +1806,9 @@ class Model:
         x = self._trunc_div_operand(x, divisor, name)
         if divisor == -1:
             return self.scale(x, -1, name=name)
-        if divisor > 1:
-            from ._binary_integer import zero_based_slice
-            sliced = zero_based_slice(x, divisor, remainder=False, name=name)
+        if divisor > 1 and x.lb == 0:
+            from ._binary_integer import aligned_power_of_two_slice
+            sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name, force_binary=True)
             if sliced is not None:
                 return sliced
         if divisor == 1 or (divisor > 0 and x.lb >= 0):
@@ -1841,6 +1846,11 @@ class Model:
                 rows.extend(self._equiv_literals_group(out >= cut, source)._enforcement_rows())
             definition = ClauseGroup(self, rows)
         out._register_value_definition(definition)
+        if divisor > 0 and (x._binary_primary or out._binary_primary):
+            remainder._register_value_definition(definition)
+            self._operation_cache.get_or_create(
+                (Model._new_trunc_remainder, _Identity(x), magnitude), lambda: remainder,
+            )
         return out
 
     @cached_operation()
@@ -1852,9 +1862,9 @@ class Model:
             return partial_integer.variable_trunc(self, _realize_integer_source(x), divisor, remainder=True)
         x = self._trunc_div_operand(x, divisor, name)
         magnitude = abs(divisor)
-        if magnitude > 1:
-            from ._binary_integer import zero_based_slice
-            sliced = zero_based_slice(x, magnitude, remainder=True, name=name)
+        if magnitude > 1 and x.lb == 0:
+            from ._binary_integer import aligned_power_of_two_slice
+            sliced = aligned_power_of_two_slice(x, magnitude, remainder=True, name=name, force_binary=True)
             if sliced is not None:
                 return sliced
         if x.lb >= 0 or magnitude == 1:
@@ -1866,8 +1876,21 @@ class Model:
                 return x
             return IntVar._from_offset(x, -lb_quotient * magnitude, self._reserve_name(name))
 
+        key = (Model._new_trunc_remainder, _Identity(x), magnitude)
+        remainder = self._operation_cache._results.get(key)
+        if remainder is None:
+            if name is not None:
+                self._reserve_container_name(name)
+            try:
+                quotient = self.trunc_div(x, magnitude)
+            finally:
+                if name is not None:
+                    self._container_names.remove(name)
+            remainder = self._operation_cache._results.get(key)
+        if remainder is not None:
+            return remainder if name is None else IntVar._from_offset(remainder, 0, name)
+
         out = self._new_trunc_remainder(x, magnitude, name)
-        quotient = self.trunc_div(x, magnitude)
         definition = self._compile_pb_compare(
             PBExpr.from_item(x), "==", PBExpr.from_item(magnitude * quotient + out)
         )
@@ -1944,6 +1967,10 @@ class Model:
                 return x
             out_name = self._reserve_name(None) if name is None else name
             return IntVar._from_offset(x, offset, out_name)
+        from ._binary_integer import aligned_power_of_two_slice
+        sliced = aligned_power_of_two_slice(x, divisor, remainder=True, name=name)
+        if sliced is not None:
+            return sliced
         out_name = self._reserve_name(None) if name is None else name
         out = self.int(out_name, expr.lb, expr.ub)
         if out.lb == out.ub:
@@ -1955,19 +1982,27 @@ class Model:
             ))
             return out
         clauses = []
-        # An input value is the interval between two neighboring thresholds.
-        # Tie that interval directly to its remainder, without a quotient or PB sum.
-        for value in range(x.lb, x.ub + 1):
-            guard = []
-            if value > x.lb:
-                guard.append(x < value)
-            if value < x.ub:
-                guard.append(x >= value + 1)
-            remainder = value % divisor
+        # Within each quotient block the remainder increases with x.
+        # Use the block endpoint on the side where the bound stays valid.
+        lb, ub = x.lb, x.ub
+        for value in range(lb, ub + 1):
+            block, remainder = divmod(value, divisor)
             if remainder > out.lb:
-                clauses.append(Clause(self, [*guard, out >= remainder]))
+                end = (block + 1) * divisor
+                row = [out >= remainder]
+                if value > lb:
+                    row.append(x < value)
+                if end <= ub:
+                    row.append(x >= end)
+                clauses.append(Clause(self, row))
             if remainder < out.ub:
-                clauses.append(Clause(self, [*guard, out <= remainder]))
+                start = block * divisor
+                row = [out <= remainder]
+                if start > lb:
+                    row.append(x < start)
+                if value < ub:
+                    row.append(x >= value + 1)
+                clauses.append(Clause(self, row))
         self &= ClauseGroup(self, clauses)
         return out
 
@@ -3005,6 +3040,25 @@ class Model:
 
             def gated(group):
                 return CompiledConstraint.guard(group, constraint._conditions)
+
+            if len(constraint._conditions) == 1 and not (lhs.int_terms or rhs.int_terms):
+                condition = constraint._conditions[0]
+                guard = self._lit_to_dimacs(condition)
+
+                def cofactor(side):
+                    if not any(term.literal.id == condition.id for term in side.terms):
+                        return side
+                    self._validate_integral_pbexpr(side)
+                    terms = []
+                    constant = side.constant
+                    for term in side.terms:
+                        if term.literal.id != condition.id:
+                            terms.append(term)
+                        elif self._lit_to_dimacs(term.literal) == guard:
+                            constant += term.coefficient
+                    return PBExpr(self, terms, constant)
+
+                lhs, rhs = cofactor(lhs), cofactor(rhs)
 
             semantic = plan_comparison(self, lhs, op, rhs)
             if semantic is not None:

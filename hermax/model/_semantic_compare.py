@@ -6,6 +6,7 @@ with ready binary ladders. Other shapes retain the existing compiler.
 Planning allocates no SAT variables and emits no clauses.
 """
 from dataclasses import dataclass
+from math import gcd
 from operator import le, lt, ge, gt, eq, ne
 
 from .expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
@@ -279,10 +280,57 @@ def _binary_plan(comparison):
     return CutPlan(tuple(g.root for g in groups), rows(cuts, 1), rows(reverse, -1))
 
 
+@dataclass(frozen=True, slots=True)
+class FixedPairPlan(_ComparisonPlan):
+    assignments: tuple
+
+    def emit(self, model, *, negate=False):
+        atoms = tuple(model._lit_to_dimacs(lit)
+                      for variable, value in self.assignments
+                      for lit in variable._exact_value_atoms(value))
+        rows = [tuple(-lit for lit in atoms)] if negate else [(lit,) for lit in atoms]
+        return ClauseGroup._from_dimacs_trusted(model, rows)
+
+
+def _mixed_fixed_pair(lhs, rhs):
+    if (lhs.terms or rhs.terms or len(lhs.int_terms) + len(rhs.int_terms) != 2):
+        return None
+    signed = tuple(lhs.int_terms) + tuple((-weight, var) for weight, var in rhs.int_terms)
+    (a, x), (b, y) = signed
+    if not (type(x) is IntVar and type(y) is IntVar and type(a) is int and type(b) is int
+            and a and b and x._binary_primary != y._binary_primary):
+        return None
+    if not isinstance(lhs.constant, int) or not isinstance(rhs.constant, int):
+        return None
+    target = rhs.constant - lhs.constant
+    if a < 0:
+        a, b, target = -a, -b, -target
+    yl, yh = sorted((b * y.lb, b * y.ub))
+    lo = max(x.lb, -((yh - target) // a))
+    hi = min(x.ub, (target - yl) // a)
+
+    divisor = gcd(a, b)
+    if lo > hi or target % divisor:
+        return CutPlan((), ((),), ())
+    step = abs(b) // divisor
+    if step > 1:
+        residue = (target // divisor) * pow(a // divisor, -1, step) % step
+        lo += (residue - lo) % step
+    if lo > hi:
+        return CutPlan((), ((),), ())
+    if lo + step <= hi:
+        return None
+    return FixedPairPlan(((x, lo), (y, (target - a * lo) // b)))
+
+
 def plan_comparison(model, lhs, op, rhs):
     shifted = _ready_shifted_order(model, lhs, op, rhs)
     if shifted is not None:
         return shifted
+    if op == "==":
+        fixed = _mixed_fixed_pair(lhs, rhs)
+        if fixed is not None:
+            return fixed
     comparison = analyze(model, lhs, op, rhs)
     if comparison is None:
         return None

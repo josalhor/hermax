@@ -48,6 +48,17 @@ class ExactCircuit:
             raise ValueError("Variables belong to different models.")
         return self.model._lit_to_dimacs(value)
 
+    def _same_ladder(self, x, y):
+        x, y = abs(x), abs(y)
+        if x in self.model._lits_by_id or y in self.model._lits_by_id:
+            return False
+        low, high = (x, y) if x < y else (y, x)
+        info = self.model._intvar_threshold_owner_by_litid.get(low)
+        if info is None:
+            return False
+        integer, offset = info
+        return high - low + offset < len(integer._threshold_lits)
+
     def and2(self, a, b):
         if isinstance(a, bool):
             return b if a else False
@@ -58,6 +69,12 @@ class ExactCircuit:
             return a
         if x == -y:
             return False
+        if self._same_ladder(x, y):
+            if (x > 0) == (y > 0):
+                return a if x > y else b
+            positive, negative = (x, y) if x > 0 else (y, x)
+            if positive >= -negative:
+                return False
         return self.define(
             ("circuit_and", tuple(sorted((x,y)))),
             lambda out: ((-out, x), (-out, y), (out, -x, -y)),
@@ -80,6 +97,13 @@ class ExactCircuit:
             return next(iter(inputs_by_dim.values()))
         dims = tuple(inputs_by_dim)
         ordered = tuple(sorted(dims))
+        if len(ordered) == 2:
+            x, y = ordered
+            if self._same_ladder(x, y):
+                if (x > 0) == (y > 0):
+                    return inputs_by_dim[x]
+                if y <= -x:
+                    return True
         # OR(a,b) is the complement of AND(~a,~b).
         complement = len(dims) == 2
         key = (("circuit_and", (-ordered[1], -ordered[0])) if complement
