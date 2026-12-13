@@ -10,35 +10,40 @@ import warnings
 from numbers import Integral
 from contextlib import contextmanager
 from functools import reduce
-from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Optional, Sequence, TypedDict, cast
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Optional, Sequence, cast
 from hermax.formula import CNF, WCNF
 from hermax.utils import batcher_odd_even_unary_add_network
-from pysat.solvers import Solver as PySATSolver
 from hermax.incremental import CoreTrail as DefaultMaxSATSolver
 from hermax.non_incremental import RC2 as HermaxRC2
 from hermax.core.time_limits import validate_time_limit
 from hermax.core.interrupt_recovery import InterruptRecovery
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, is_feasible
-from hermax.internal.pysat_execution import solve_pysat_with_time_limit
 from hermax.internal.sat_replay import PySATReplaySolver
 
 if TYPE_CHECKING:
     from hermax.encoder import ExactTotalizerPool
 
-from .expressions import *
-from .expressions import _detection_error, _nonlinear_error, _ensure_model, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr, _ReifiableClauseGroup, _PredicateLiteral
-from .variables import *
-from .variables import _BaseVector, _BaseDict, _BaseMatrixView, _MultiplexerInt, _VectorElementInt, _validate_enum_choices
-from .encoders import *
-from .encoders import _DeferredPBEntry, _EncoderDispatch, _PendingPB, _NormalizedComparison
+from .expressions import (
+    AbsExpr, Clause, ClauseGroup, DeferredClauseGroup, DivExpr, IntRelation,
+    Literal, MaxExpr, ModExpr, NValueExpr, PBConstraint, PBExpr, PowerExpr,
+    ScaleExpr, Term, sum_expr, _LazyIntExpr, _ReifiableClauseGroup,
+    _ensure_model, _ensure_same_model,
+)
+from .variables import (
+    AssignmentView, BoolDict, BoolMatrix, BoolMatrixView, BoolVector, EnumDict,
+    EnumMatrix, EnumMatrixView, EnumVar, EnumVector, IntDict, IntMatrix,
+    IntMatrixView, IntSetDict, IntSetVar, IntSetVector, IntVar, IntVector,
+    IntervalVar, _validate_enum_choices,
+)
+from .encoders import EncodingEvent, EncodingProfile, _EncoderDispatch, _PendingPB
 from ._integer_sum import compile_binary_sum, sum_tree_exceeds_limit
 from .encoders import _canonical_pb_cache_key, _affine_pb_cache_key, _affine_pb_normalization
-from hermax.internal.structure_facts import StructureFacts
+from ._soft_store import SoftConstraintStore
+from ._model_facts import ModelFacts
 from hermax.internal.pb_normalize import reduce_positive_bound
 from ._integer_affine import semantic_affine_pair
-from hermax.encoder.pb import PBItem
-from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
-from ._int_thresholds import ThresholdOwners
+from ._deferred_pb import DeferredPB, PBCompiler
+from ._variable_state import VariableState
 from hermax.internal._clause_storage import (
     ClauseStorage as _ClauseStorage,
     to_cnf as _hard_to_cnf,
@@ -52,15 +57,16 @@ from .globals.reservoir import reservoir
 from .globals.table import STAR, table
 from ._binary_integer import uses_binary_integer
 from ._semantic_compare import hard_ladder_order, plan_comparison
+from ._incremental_solving import _IncrementalCoordinator, _map_ipamir_status_to_model_status
+from ._solve_result import SolveResult
 from ._objective import (
+    SoftRef,
+    _ObjectiveProxy,
+    _TierObjectiveProxy,
     ObjectiveTerm,
     apply_soft_weights,
-    coerce_preference_weight,
-    normalize_objective,
     normalize_prepared_objective,
     prepare_objective,
-    prepare_soft_preference,
-    validate_numeric_objective,
     validate_soft_constraint,
 )
 from hermax.internal.kmerge import DEFAULT_KMERGE_CONFIG, KMergeConfig
@@ -83,862 +89,6 @@ def _trunc_quotient(value: int, positive_divisor: int) -> int:
     return -magnitude if value < 0 else magnitude
 
 
-class _ObjectiveProxy:
-    __slots__ = ("_model", "_lit_to_sid", "_lit_weights", "_offset", "_generation")
-
-    def __init__(self, model: "Model"):
-        self._model = model
-        self._lit_to_sid: dict[int, int] = {}
-        self._lit_weights: dict[int, int | float] = {}
-        self._offset: int | float = 0
-        self._generation = 0
-
-    def __getitem__(self, weight):
-        raise TypeError(
-            "obj[w] is no longer supported because its old Boolean and numeric meanings differed. "
-            "Use obj += w * expression or obj.add(expression, weight=w) to minimize a cost. "
-            "To preserve an old literal preference, minimize w * ~literal."
-        )
-
-    def __setitem__(self, weight, value):
-        self[weight]
-
-    def _normalize_expr(self, constraint, *, weight):
-        return normalize_objective(self._model, constraint, weight=weight)
-
-    def _plan_lit_weights(self, weights: dict[int, int | float]):
-        m = self._model
-        updates, additions = {}, []
-        for dim, weight in weights.items():
-            sid = self._lit_to_sid.get(dim)
-            if sid is None or sid not in m._soft_id_to_index:
-                if weight:
-                    additions.append((dim, weight))
-            else:
-                updates[sid] = weight
-        return updates, additions
-
-    def _apply_lit_weights(self, lit_weights: dict[int, int | float], offset: int | float):
-        m = self._model
-        updates = {
-            sid: 0 for sid in m._soft_ids
-            if m._soft[m._soft_id_to_index[sid]][0] > 0
-        }
-        selected, additions = self._plan_lit_weights(lit_weights)
-        updates.update(selected)
-        created = apply_soft_weights(m, updates, additions)
-        self._lit_to_sid.update(created)
-        self._lit_weights = {dim: weight for dim, weight in lit_weights.items() if weight > 0}
-        m._objective_constant = self._offset = offset
-        self._generation += 1
-        return self
-
-    def _change_lit_weights(self, weights, offset, *, old_weights=None, old_offset=0):
-        m = self._model
-        if old_weights is None:
-            old_weights = {}
-        targets = {}
-        for dim in weights | old_weights:
-            old_weight = old_weights.get(dim, 0)
-            new_weight = weights.get(dim, 0)
-            if old_weight == new_weight:
-                continue
-            sid = self._lit_to_sid.get(dim)
-            index = m._soft_id_to_index.get(sid)
-            current = m._soft[index][0] if index is not None else 0
-            targets[dim] = (current - old_weight) + new_weight
-        updates, additions = self._plan_lit_weights(targets)
-        created = apply_soft_weights(m, updates, additions)
-        self._lit_to_sid.update(created)
-        self._lit_weights.update(targets)
-        if old_offset != offset:
-            m._objective_constant = self._offset = (self._offset - old_offset) + offset
-
-    def set(self, constraint, *, weight: int | float = 1):
-        """Replace the entire objective with a numeric cost expression."""
-        self._model._ensure_no_tier_objective_active()
-        validate_numeric_objective(self._model, constraint)
-        _scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
-        norm_weight = raw if self._model._objective_precision_decimals is not None else _scaled
-        weights, offset = self._normalize_expr(constraint, weight=norm_weight) if norm_weight else ({}, 0)
-        return self._apply_lit_weights(weights, offset)
-
-    def add(self, expression, *, weight=1) -> ObjectiveTerm:
-        """Add a numeric cost and return its handle for later weight updates."""
-        self._model._ensure_no_tier_objective_active()
-        validate_numeric_objective(self._model, expression)
-        scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
-        value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
-        self._change_lit_weights(weights, offset)
-        return ObjectiveTerm(self, snapshot, value, weights, offset)
-
-    def update(self, term, *, weight) -> None:
-        """Change the weight of one contribution returned by add()."""
-        if isinstance(term, SoftRef):
-            self._model._ensure_no_tier_objective_active()
-            self._reweight_soft(term, weight)
-            return
-        if not isinstance(term, ObjectiveTerm):
-            raise TypeError("term must be a handle returned by obj.add() or add_soft().")
-        if term._objective is not self:
-            raise ValueError("The handle belongs to a different objective.")
-        term._check_active()
-        self._model._ensure_no_tier_objective_active()
-        self._reweight_term(term, weight)
-
-    def _reweight_term(self, term, weight):
-        m = self._model
-        scaled, raw = m._coerce_soft_weight(weight, allow_zero=True)
-        value = raw if m._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
-        self._change_lit_weights(weights, offset, old_weights=term._weights, old_offset=term._offset)
-        term._expression = snapshot
-        term._weight, term._weights, term._offset = value, weights, offset
-
-    def add_soft(self, constraint, weight: int):
-        """Deprecated: prefer a condition to hold with its original polarity."""
-        warnings.warn(
-            "add_soft() is deprecated. For a literal preference use obj.add(~literal, weight=w); "
-            "for a compound condition, reify it with iff() and minimize the negated indicator.",
-            FutureWarning, stacklevel=2,
-        )
-        return self._add_preference(constraint, weight)
-
-    def _add_preference(self, constraint, weight):
-        self._model._ensure_no_tier_objective_active()
-        scaled_w, raw_w = prepare_soft_preference(self._model, constraint, weight)
-        m = self._model
-        if not scaled_w and isinstance(constraint, (Literal, bool)):
-            gid = m._next_soft_group_id
-            m._next_soft_group_id += 1
-            m._soft_group_to_ids[gid] = []
-            return SoftRef(gid, [], objective=self, weight=raw_w, constraint=constraint)
-        if not scaled_w:
-            constraint = m._as_clausegroup(constraint)
-        gid, sids = m._add_soft(scaled_w, constraint, dedup=bool(m._soft_dedup_enabled), raw_weight=raw_w)
-        # An empty soft group is permanently satisfied, even if its source is mutated.
-        return SoftRef(gid, sids, objective=self,
-                       weight=raw_w if m._objective_precision_decimals is not None else scaled_w,
-                       scaled_weight=scaled_w, constraint=True if not sids else None)
-
-    def update_soft(self, target, new_weight):
-        """Deprecated: use obj.update(ref, weight=new_weight)."""
-        warnings.warn("update_soft() is deprecated; use obj.update(ref, weight=new_weight).",
-                      FutureWarning, stacklevel=2)
-        self._model._coerce_soft_weight(new_weight, allow_zero=False)
-        self._reweight_soft(target, new_weight)
-
-    def _reweight_soft(self, target, new_weight):
-        if not isinstance(target, SoftRef):
-            raise TypeError("target must be a SoftRef returned by add_soft().")
-        if target._objective is not self:
-            raise ValueError("SoftRef belongs to a different objective.")
-        target._check_active()
-        scaled, raw = coerce_preference_weight(self._model, new_weight)
-        m = self._model
-        if not target.soft_ids and scaled and not target._weight and target._constraint is not True:
-            fresh = self._add_preference(target._constraint, new_weight)
-            target.group_id, target.soft_ids = fresh.group_id, fresh.soft_ids
-            target._weight, target._scaled_weight = fresh._weight, fresh._scaled_weight
-            return
-        for sid in target.soft_ids:
-            current = m._soft[m._soft_id_to_index[sid]][0]
-            m._set_soft_weight_internal(sid, current - target._scaled_weight + scaled,
-                                       allow_zero=True, allow_when_sat=target._scaled_weight == 0)
-            m._soft_raw_weight_by_id[sid] += raw - target._weight
-        target._weight = raw if m._objective_precision_decimals is not None else scaled
-        target._scaled_weight = scaled
-
-    def clear(self):
-        """Clear all numeric costs and soft preferences."""
-        m = self._model
-        apply_soft_weights(m, {
-            sid: 0 for sid in m._soft_ids
-            if m._soft[m._soft_id_to_index[sid]][0] > 0
-        })
-        self._lit_weights.clear()
-        m._objective_constant = self._offset = 0
-        self._generation += 1
-        return self
-
-    def replace_with(self, constraint):
-        """Replace the entire objective with a numeric cost expression."""
-        return self.set(constraint)
-
-    def __iadd__(self, constraint):
-        """Add a numeric cost expression with weight one."""
-        self.add(constraint)
-        return self
-
-
-class _TierEntry(TypedDict):
-    lit_weights: dict[int, int | float]
-    offset: int | float
-
-
-class _TierObjectiveProxy:
-    __slots__ = ("_model", "_tiers", "_generation")
-
-    def __init__(self, model: "Model"):
-        self._model = model
-        self._tiers: dict[int, _TierEntry] = {}
-        self._generation = 0
-
-    def _normalize_expr(self, constraint, *, weight):
-        return normalize_objective(self._model, constraint, weight=weight)
-
-    def _ensure_tier(self, tier: int) -> _TierEntry:
-        if isinstance(tier, bool) or not isinstance(tier, int):
-            raise TypeError("tier index must be an integer.")
-        if tier < 0:
-            raise ValueError("tier index must be a non-negative integer.")
-        return self._tiers.setdefault(int(tier), {"lit_weights": {}, "offset": 0})
-
-    def _check_exclusive(self) -> None:
-        self._model._ensure_no_flat_objective_active()
-
-    def add(self, expression, *, weight=1, tier=0) -> ObjectiveTerm:
-        """Add a numeric cost to one tier and return its weight handle."""
-        self._check_exclusive()
-        if isinstance(tier, bool) or not isinstance(tier, int):
-            raise TypeError("tier index must be an integer.")
-        if tier < 0:
-            raise ValueError("tier index must be a non-negative integer.")
-        validate_numeric_objective(self._model, expression)
-        scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
-        value = raw if self._model._objective_precision_decimals is not None else scaled
-        if self._model._objective_precision_decimals is None and isinstance(value, float) and not value.is_integer():
-            raise ValueError("Fractional tier weights require objective precision.")
-        snapshot = prepare_objective(self._model, expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
-        if not value:
-            return ObjectiveTerm(self, snapshot, value, weights, offset, tier=tier)
-        entry = self._ensure_tier(tier)
-        for dim, amount in weights.items():
-            entry["lit_weights"][dim] = entry["lit_weights"].get(dim, 0) + amount
-        entry["offset"] += offset
-        return ObjectiveTerm(self, snapshot, value, weights, offset, tier=tier)
-
-    def update(self, term, *, weight) -> None:
-        """Change the weight of one contribution returned by add()."""
-        if not isinstance(term, ObjectiveTerm):
-            raise TypeError("term must be a handle returned by tier_obj.add().")
-        if term._objective is not self:
-            raise ValueError("The handle belongs to a different objective.")
-        term._check_active()
-        self._check_exclusive()
-        self._reweight_term(term, weight)
-
-    def _reweight_term(self, term, weight):
-        if self._model._objective_precision_decimals is None and isinstance(weight, float) and not weight.is_integer():
-            raise ValueError("Fractional updates require objective precision; call set_objective_precision().")
-        scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
-        value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
-        entry = self._ensure_tier(term._tier)
-        for dim in term._weights.keys() | weights.keys():
-            entry["lit_weights"][dim] = (entry["lit_weights"].get(dim, 0)
-                                        + weights.get(dim, 0) - term._weights.get(dim, 0))
-        entry["offset"] += offset - term._offset
-        term._expression = snapshot
-        term._weight, term._weights, term._offset = value, weights, offset
-
-    def add_soft(self, constraint, weight=1, *, tier=0):
-        """Deprecated: reify the condition and add its negated indicator as a cost."""
-        warnings.warn("add_soft() is deprecated; use tier_obj.add(~indicator, weight=w, tier=t).",
-                      FutureWarning, stacklevel=2)
-        self._check_exclusive()
-        # Validate all arguments before compiling the condition.
-        prepare_soft_preference(self._model, constraint, weight)
-        if isinstance(tier, bool) or not isinstance(tier, int):
-            raise TypeError("tier index must be an integer.")
-        if tier < 0:
-            raise ValueError("tier index must be a non-negative integer.")
-        if isinstance(constraint, Literal):
-            return self.add(~constraint, weight=weight, tier=tier)
-        if isinstance(constraint, bool):
-            return self.add(int(not constraint), weight=weight, tier=tier)
-        group = self._model._as_clausegroup(constraint)
-        if group.is_empty():
-            return self.add(0, weight=weight, tier=tier)
-        self._model._ensure_deferred_defs_in_group(group)
-        clause = group.single_clause_or_none()
-        if clause is not None and not clause:
-            return self.add(1, weight=weight, tier=tier)
-        if clause is not None and len(clause) == 1:
-            penalty = ~self._model._dimacs_to_lit(clause[0])
-        else:
-            penalty = self._model.bool()
-            self._model &= group.only_if(~penalty)
-        return self.add(penalty, weight=weight, tier=tier)
-
-    def __getitem__(self, key):
-        raise TypeError("Weighted tier_obj indexing is no longer supported. "
-                        "Use tier_obj.add(expression, weight=w, tier=t) or set_lexicographic().")
-
-    def __setitem__(self, key, value):
-        self[key]
-
-    def set_lexicographic(self, *expressions):
-        """Replace all tiers with numeric costs, highest priority first."""
-        self._check_exclusive()
-        normalized = [self._normalize_expr(expr, weight=1) for expr in expressions]
-        self.clear()
-        for tier, (weights, offset) in enumerate(normalized):
-            self._tiers[tier] = {"lit_weights": weights, "offset": offset}
-        return self
-
-    def clear(self):
-        self._tiers.clear()
-        self._generation += 1
-        return self
-
-    def is_active(self) -> bool:
-        for _tier, d in self._tiers.items():
-            lw = d.get("lit_weights", {})
-            off = d.get("offset", 0)
-            if isinstance(lw, dict) and any(v > 0 for v in lw.values()):
-                return True
-            if off != 0:
-                return True
-        return False
-
-    def iter_active_tiers(self) -> list[tuple[int, dict[int, int | float], int | float]]:
-        out: list[tuple[int, dict[int, int | float], int | float]] = []
-        for tier in sorted(self._tiers.keys()):
-            d = self._tiers[tier]
-            lw_raw = d.get("lit_weights", {})
-            off = d.get("offset", 0)
-            if not isinstance(lw_raw, dict):
-                continue
-            lw = {int(k): v for k, v in lw_raw.items() if v > 0}
-            out.append((int(tier), lw, off))
-        return out
-
-    def _scaled_cost(self, lit_weights, offset, assignment):
-        return offset + sum(
-            weight for dim, weight in lit_weights.items()
-            if not assignment[self._model._dimacs_to_lit(dim)]
-        )
-
-
-class SolveResult:
-    """Convenience result object returned by :meth:`Model.solve`."""
-    __slots__ = ("status", "raw_model", "cost", "assignment", "backend", "tier_costs", "tier_models")
-
-    def __init__(
-        self,
-        model: "Model",
-        *,
-        status: str,
-        raw_model: Sequence[int] | None,
-        cost: int | float | None,
-        backend: str,
-        tier_costs: Optional[list[int | float]] = None,
-        tier_models: Optional[list[list[int]]] = None,
-    ):
-        self.status = status
-        self.raw_model = list(raw_model) if raw_model is not None else None
-        self.cost = cost
-        self.backend = backend
-        self.assignment = AssignmentView(model, self.raw_model or [])
-        self.tier_costs = list(tier_costs) if tier_costs is not None else None
-        self.tier_models = [list(m) for m in tier_models] if tier_models is not None else None
-
-    @property
-    def ok(self) -> bool:
-        """Return ``True`` when a feasible assignment is available."""
-        return self.status in {"sat", "optimum", "interrupted_sat"}
-
-    @property
-    def proven(self) -> bool:
-        """Return ``True`` when satisfiability, unsatisfiability or optimality is established."""
-        return self.status in {"sat", "optimum", "unsat"}
-
-    def __getitem__(self, obj):
-        return self.assignment[obj]
-
-
-class SoftRef:
-    """Reference handle returned by :meth:`Model.obj.add_soft`."""
-
-    __slots__ = ("group_id", "soft_ids", "_objective", "_generation", "_weight", "_constraint", "_precision", "_scaled_weight")
-
-    def __init__(self, group_id: int, soft_ids: Sequence[int], *, objective=None, weight=0, scaled_weight=0, constraint=None):
-        self.group_id = int(group_id)
-        self.soft_ids = tuple(int(s) for s in soft_ids)
-        self._objective = objective
-        self._generation = objective._generation if objective is not None else None
-        self._weight = weight
-        self._constraint = constraint
-        self._scaled_weight = scaled_weight
-        self._precision = objective._model._objective_precision_decimals if objective is not None else None
-
-    def _check_active(self):
-        if self._objective is None or self._generation != self._objective._generation:
-            raise ValueError("This soft preference was cleared or replaced, or has no active objective.")
-        if self._precision != self._objective._model._objective_precision_decimals:
-            raise ValueError("Objective precision changed; recreate this legacy preference handle.")
-
-    @property
-    def weight(self):
-        self._check_active()
-        return self._weight
-
-
-    def __iter__(self):
-        return iter(self.soft_ids)
-
-    def __len__(self) -> int:
-        return len(self.soft_ids)
-
-    def __repr__(self) -> str:
-        return f"SoftRef(group_id={self.group_id}, soft_ids={list(self.soft_ids)})"
-
-
-class _IncrementalCoordinator:
-    """Internal stateful coordinator for Model-native incremental solving."""
-
-    __slots__ = (
-        "_model",
-        "mode",
-        "sat_solver",
-        "sat_solver_name",
-        "ip_solver",
-        "ip_created",
-        "solver_factory",
-        "solver_kwargs",
-        "ip_next_vid",
-        "soft_lit_by_id",
-        "relaxation_ids",
-        "soft_weight_by_lit",
-        "hard_routed",
-        "soft_routed",
-    )
-
-    def __init__(self, model: "Model"):
-        self._model = model
-        self.mode: str | None = None  # None | sat | maxsat
-        self.sat_solver = None
-        self.sat_solver_name: str | None = None
-        self.ip_solver: IPAMIRSolver | None = None
-        self.ip_created = False
-        self.solver_factory = None
-        self.solver_kwargs: dict = {}
-        self.ip_next_vid = 0
-        self.soft_lit_by_id: dict[int, int] = {}
-        self.relaxation_ids: set[int] = set()
-        self.soft_weight_by_lit: dict[int, int | float] = {}
-        self.hard_routed = 0
-        self.soft_routed = 0
-
-    @property
-    def bound(self) -> bool:
-        """Whether an incremental backend is currently bound."""
-        return self.mode is not None
-
-    def close(self) -> None:
-        """Close and clear the currently bound incremental backend."""
-        if self.sat_solver is not None:
-            self._safe_call(self.sat_solver.delete)
-        if self.ip_solver is not None and self.ip_created:
-            self._safe_call(self.ip_solver.close)
-        self.mode = None
-        self.sat_solver = None
-        self.sat_solver_name = None
-        self.ip_solver = None
-        self.ip_created = False
-        self.solver_factory = None
-        self.solver_kwargs = {}
-        self.ip_next_vid = 0
-        self.soft_lit_by_id.clear()
-        self.relaxation_ids.clear()
-        self.soft_weight_by_lit.clear()
-        self.hard_routed = 0
-        self.soft_routed = 0
-
-    @staticmethod
-    def _safe_call(fn) -> None:
-        """Backend cleanup; teardown must not mask primary failures."""
-        try:
-            fn()
-        except Exception:
-            pass
-
-    def _ip_next_var(self) -> int:
-        if self.ip_solver is not None:
-            try:
-                v = int(self.ip_solver.new_var())
-                self.ip_next_vid = max(self.ip_next_vid, v)
-                return v
-            except NotImplementedError:
-                pass
-        self.ip_next_vid += 1
-        return self.ip_next_vid
-
-    def _reserve_ip_vars(self, max_var: int) -> None:
-        """Reserve original DIMACS IDs before allocating auxiliary variables."""
-        target = max(0, int(max_var))
-        while self.ip_next_vid < target:
-            self._ip_next_var()
-
-    def _route_soft_index(self, idx: int, *, weight: int | float | None = None) -> None:
-        if self.mode != "maxsat" or self.ip_solver is None:
-            return
-        m = self._model
-        sid = m._soft_ids[idx]
-        if sid in self.soft_lit_by_id:
-            return
-        stored_weight, clause = m._soft[idx]
-        if weight is None:
-            weight = stored_weight
-        self._reserve_ip_vars(max((abs(int(l)) for l in clause), default=0))
-        if weight <= 0:
-            return
-        lits = list(clause)
-        if len(lits) == 1:
-            soft_lit = int(lits[0])
-            total = self.soft_weight_by_lit.get(soft_lit, 0) + weight
-            if soft_lit in self.soft_weight_by_lit:
-                self.ip_solver.set_soft(soft_lit, total)
-            else:
-                self.ip_solver.add_soft_unit(soft_lit, weight)
-        else:
-            # Even variables absent from the clauses are owned by the
-            # model. Reserve them before allocating backend-only IDs.
-            self._reserve_ip_vars(m._top_id())
-            relax = self._ip_next_var()
-            m._reserve_literal_ids_up_to(relax)
-            self.relaxation_ids.add(relax)
-            self.ip_solver.add_soft_relaxed(lits, weight, relax)
-            soft_lit, total = -int(relax), weight
-        self.soft_lit_by_id[sid] = soft_lit
-        self.soft_weight_by_lit[soft_lit] = total
-
-    def route_deltas(self, hard_start: int, soft_start: int) -> None:
-        """Push hard/soft changes since offsets into the bound backend."""
-        m = self._model
-        hard_from = min(hard_start, self.hard_routed)
-        soft_from = min(soft_start, self.soft_routed)
-        if m._debug_level >= m.DEBUG_DELTA:
-            m._debug(
-                m.DEBUG_DELTA,
-                f"route_deltas mode={self.mode} hard+={max(0, len(m._hard)-hard_from)} soft+={max(0, len(m._soft)-soft_from)}",
-            )
-        if self.mode is None:
-            return
-        if self.mode == "sat":
-            # SAT backend owns hard clauses only.
-            if soft_from < len(m._soft):
-                return
-            assert self.sat_solver is not None
-            for c in m._hard.iter_from(hard_from):
-                self.sat_solver.add_clause(m._clause_to_dimacs_list(c))
-            self.hard_routed = len(m._hard)
-            self.soft_routed = len(m._soft)
-            return
-        if self.mode == "maxsat":
-            assert self.ip_solver is not None
-            for c in m._hard.iter_from(hard_from):
-                clause = m._clause_to_dimacs_list(c)
-                self._reserve_ip_vars(max((abs(int(l)) for l in clause), default=0))
-                self.ip_solver.add_clause(clause)
-            for i in range(soft_from, len(m._soft)):
-                self._route_soft_index(i)
-            self.hard_routed = len(m._hard)
-            self.soft_routed = len(m._soft)
-
-    def bind_sat(self, sat_solver_name: str | None) -> None:
-        """Bind an incremental SAT backend on current hard clauses."""
-        if self.mode == "sat":
-            return
-        self.close()
-        s = PySATSolver(name=sat_solver_name)
-        s.append_formula(self._model.to_cnf().clauses)
-        self.mode = "sat"
-        self.sat_solver = s
-        self.sat_solver_name = sat_solver_name
-        self.hard_routed = len(self._model._hard)
-        self.soft_routed = len(self._model._soft)
-
-    def bind_maxsat(self, solver, solver_kwargs: dict | None) -> None:
-        """Bind an incremental MaxSAT backend and replay current formula."""
-
-        if self.mode == "maxsat":
-            return
-        self.close()
-        self.soft_lit_by_id.clear()
-        m = self._model
-        created = False
-        if solver is None:
-            solver = DefaultMaxSATSolver
-        if isinstance(solver, IPAMIRSolver):
-            ip_solver = solver
-        else:
-            if solver is None or not callable(solver):
-                raise ValueError("incremental MaxSAT requires a solver class/factory or IPAMIRSolver instance.")
-            # The coordinator is the single owner of formula replay. Passing
-            # the WCNF to replayable solver constructors would load it once
-            # there and then load it again through the routing loop below.
-            ip_solver = solver(formula=None, **(solver_kwargs or {}))
-            created = True
-            if not isinstance(ip_solver, IPAMIRSolver):
-                if hasattr(ip_solver, "close"):
-                    self._safe_call(ip_solver.close)
-                raise TypeError("solver callable must return an IPAMIRSolver instance.")
-
-        if any(isinstance(w, float) for w, _ in m._soft) and not bool(getattr(ip_solver, "supports_float_weights", False)):
-            if created:
-                m._safe_close_backend(ip_solver)
-            raise ValueError("Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver.")
-
-        m._prepare_encoding()
-        # Make the backend visible to the allocator while reserving the
-        # model's existing variable IDs.  Otherwise reservation would only
-        # advance the coordinator counter and not the backend journal.
-        self.ip_solver = ip_solver
-        self.ip_created = created
-        self.ip_next_vid = 0
-        try:
-            self._reserve_ip_vars(max(int(m._top_id()), m._hard.max_var))
-            ip_solver.add_clauses(m._hard)
-            self.mode = "maxsat"
-            self.solver_factory = solver
-            self.solver_kwargs = dict(solver_kwargs or {})
-            for i in range(len(m._soft)):
-                self._route_soft_index(i)
-            self.hard_routed = len(m._hard)
-            self.soft_routed = len(m._soft)
-        except Exception:
-            self.close()
-            raise
-
-    def _solve_live_sat(self, assumptions: Sequence[int], time_limit: Optional[float]) -> SolveResult:
-        """Solve on the bound PySAT instance without discarding its state."""
-        assert self.sat_solver is not None
-        try:
-            sat = solve_pysat_with_time_limit(
-                self.sat_solver,
-                assumptions=assumptions,
-                time_limit=time_limit,
-            )
-        except NotImplementedError as exc:
-            raise NotImplementedError(
-                f"PySAT backend {self.sat_solver_name!r} does not support live time-limited solving."
-            ) from exc
-        if sat is None:
-            return SolveResult(
-                self._model,
-                status="interrupted",
-                raw_model=None,
-                cost=None,
-                backend=f"pysat.{self.sat_solver_name}",
-            )
-        if not sat:
-            return SolveResult(
-                self._model,
-                status="unsat",
-                raw_model=None,
-                cost=None,
-                backend=f"pysat.{self.sat_solver_name}",
-            )
-        model = self.sat_solver.get_model() or []
-        status = "sat"
-        cost = None
-        if self._model._objective_constant != 0:
-            # A constant objective has no soft clauses. SAT already produced
-            # an optimal assignment because every satisfying assignment has
-            # the same objective value.
-            status = "optimum"
-            cost = self._model._format_objective_cost(self._model._objective_constant)
-        return SolveResult(
-            self._model,
-            status=status,
-            raw_model=model,
-            cost=cost,
-            backend=f"pysat.{self.sat_solver_name}",
-        )
-
-    def update_soft_weight(
-        self,
-        soft_id: int,
-        new_weight: int | float,
-        *,
-        allow_zero: bool = False,
-        allow_when_sat: bool = False,
-    ) -> None:
-        """Update one soft weight in bound backend state."""
-        m = self._model
-        sid = int(soft_id)
-        if sid not in m._soft_id_to_index:
-            raise KeyError(f"Unknown soft id {soft_id!r}")
-        idx = m._soft_id_to_index[sid]
-        old_w, _clause = m._soft[idx]
-        if self.mode == "sat":
-            if allow_when_sat:
-                if m._debug_level >= m.DEBUG_DELTA:
-                    m._debug(m.DEBUG_DELTA, f"update_soft route skipped in SAT mode sid={sid}")
-                return
-            raise ValueError("Cannot update soft weights while bound to SAT incremental backend.")
-        if self.mode == "maxsat":
-            if self.ip_solver is None:
-                return
-            if new_weight == 0 and not allow_zero:
-                raise ValueError("Cannot set soft weight to zero without allow_zero=True.")
-            lit = self.soft_lit_by_id.get(sid)
-            if lit is None:
-                self._route_soft_index(idx, weight=new_weight)
-                return
-            if m._debug_level >= m.DEBUG_DELTA:
-                m._debug(
-                    m.DEBUG_DELTA,
-                    f"update_soft route maxsat sid={sid} lit={int(lit)} new={int(new_weight)}",
-                )
-            total = (self.soft_weight_by_lit[lit] - old_w) + new_weight
-            self.ip_solver.set_soft(int(lit), total)
-            self.soft_weight_by_lit[lit] = total
-
-    def prepare(
-        self, *, sat_solver_name: str | None, backend: str, solver,
-        solver_kwargs: dict | None, sat_upgrade: str,
-        explicit: bool = False, assumptions: Optional[Sequence[object]] = None,
-    ) -> None:
-        """Bind and synchronize the model without searching."""
-        m = self._model
-        has_soft = bool(m._soft)
-        b = (backend or "auto").lower()
-        if b not in {"auto", "sat", "maxsat"}:
-            raise ValueError("backend must be one of: auto, sat, maxsat")
-        su = (sat_upgrade or "upgrade").lower()
-        if su not in {"upgrade", "error"}:
-            raise ValueError("sat_upgrade must be one of: upgrade, error")
-
-        if explicit and (solver is not None or solver_kwargs is not None):
-            if b == "sat":
-                raise ValueError("MaxSAT solver options are incompatible with backend='sat'.")
-            b = "maxsat"
-
-        target = "maxsat" if has_soft or b == "maxsat" or self.mode == "maxsat" else "sat"
-        if b == "sat" and target == "maxsat":
-            if explicit:
-                raise ValueError("Cannot prepare SAT with soft constraints or a MaxSAT binding.")
-            if self.mode is None:
-                raise ValueError("Cannot bind SAT backend when model has soft clauses.")
-            if self.mode == "maxsat":
-                raise ValueError("Cannot change incremental backend from MaxSAT to SAT.")
-            # Preserve solve()'s legacy upgrade of a bound SAT model with soft clauses.
-
-        if self.mode == "sat" and target == "maxsat" and su == "error":
-            if explicit:
-                raise ValueError("SAT-to-MaxSAT upgrade is disabled.")
-            if has_soft:
-                raise ValueError("Model is locked to SAT incremental backend; soft constraints are not allowed after SAT bind.")
-            raise ValueError("Cannot change incremental backend from SAT to MaxSAT without soft constraints.")
-
-        if explicit:
-            self._check_binding_options(target, sat_solver_name, solver, solver_kwargs)
-            m.compile(assumptions=assumptions)
-
-        if target != self.mode:
-            if target == "sat":
-                self.bind_sat((sat_solver_name or "g4") if explicit else sat_solver_name)
-            else:
-                self.bind_maxsat(solver, solver_kwargs)
-        m._prepare_encoding()
-        self.route_deltas(len(m._hard), len(m._soft))
-
-        if explicit and self.mode == "maxsat":
-            assert self.ip_solver is not None
-            self._reserve_ip_vars(m._top_id())
-            self.ip_solver.flush()
-
-    def _check_binding_options(self, target, sat_solver_name, solver, solver_kwargs):
-        """Explicit preparation must not silently ignore solver options."""
-        if sat_solver_name is not None:
-            if target == "maxsat":
-                raise ValueError("sat_solver_name is incompatible with a MaxSAT binding.")
-            if self.mode == "sat" and sat_solver_name != self.sat_solver_name:
-                raise ValueError("Close the existing solver with close_incremental() first.")
-        if self.mode == "maxsat":
-            if solver is not None and solver is not self.solver_factory and solver is not self.ip_solver:
-                raise ValueError("Close the existing solver with close_incremental() first.")
-            if solver_kwargs is not None and solver_kwargs != self.solver_kwargs:
-                raise ValueError("Close the existing solver with close_incremental() first.")
-
-    def solve(
-        self,
-        *,
-        sat_solver_name: str,
-        backend: str,
-        solver,
-        solver_kwargs: dict | None,
-        assumptions: Optional[Sequence[object]],
-        raise_on_abnormal: bool,
-        sat_upgrade: str,
-        time_limit: Optional[float],
-    ) -> SolveResult:
-        """Solve using current incremental state, binding backend if needed."""
-        from hermax.core.ipamir_solver_interface import is_feasible
-
-        m = self._model
-        assumptions_dimacs = m._coerce_assumptions(assumptions)
-        self.prepare(sat_solver_name=sat_solver_name, backend=backend,
-                     solver=solver, solver_kwargs=solver_kwargs, sat_upgrade=sat_upgrade)
-
-        if self.mode == "sat":
-            return self._solve_live_sat(assumptions_dimacs, time_limit)
-
-        assert self.mode == "maxsat"
-        assert self.ip_solver is not None
-        if m._rebuild_on_interrupt:
-            if not isinstance(self.ip_solver, InterruptRecovery):
-                raise NotImplementedError(
-                    "The selected live solver does not support interruption recovery."
-                )
-            self.ip_solver.set_rebuild_on_interrupt(True)
-        # Assumptions can reserve otherwise unused IDs after a live bind.
-        self._reserve_ip_vars(max(map(abs, assumptions_dimacs), default=0))
-        self.ip_solver.solve(
-            assumptions=assumptions_dimacs,
-            raise_on_abnormal=bool(raise_on_abnormal),
-            time_limit=time_limit,
-        )
-        st = self.ip_solver.get_status()
-        status = _map_ipamir_status_to_model_status(st)
-        feasible = is_feasible(st)
-        raw_model = None
-        cost = None
-        if feasible:
-            raw_model = self.ip_solver.get_model()
-            c = self.ip_solver.get_cost()
-            cost = m._format_objective_cost(c + m._objective_constant)
-        return SolveResult(m, status=status, raw_model=raw_model, cost=cost, backend=f"hermax.{self.ip_solver.signature()}")
-
-
-def _map_ipamir_status_to_model_status(status) -> str:
-    """Map Hermax/IPAMIR solver statuses to :class:`SolveResult` status strings."""
-    # Local import to avoid importing the MaxSAT wrapper stack during module import.
-    from hermax.core.ipamir_solver_interface import SolveStatus
-
-    if status == SolveStatus.OPTIMUM:
-        return "optimum"
-    if status == SolveStatus.UNSAT:
-        return "unsat"
-    if status == SolveStatus.INTERRUPTED_SAT:
-        return "interrupted_sat"
-    if status == SolveStatus.INTERRUPTED:
-        return "interrupted"
-    if status == SolveStatus.ERROR:
-        return "error"
-    if status == SolveStatus.UNKNOWN:
-        return "unknown"
-    return "unknown"
-
-
 class Model:
     """Pure-Python SAT/MaxSAT modeling container.
 
@@ -946,36 +96,21 @@ class Model:
     modeling objects stay immutable when operators create new values.
     """
     __slots__ = (
-        "_next_id",
-        "_registry",
-        "_lits_by_id",
-        "_intvar_threshold_owner_by_litid",
-        "_intvar_eq_owner_by_litid",
-        "_container_names",
-        "_definitions", "_pending_products", "_hard_abs_upper", "_hard_ladder_orders",
+        "_variable_state",
+        "_definitions", "_pending_products",
         "_count_encoder",
-        "_anon_counter",
         "_hard",
-        "_soft",
+        "_soft_store",
         "_objective_constant",
-        "_const_lits",
-        "_soft_ids",
-        "_soft_id_to_index",
-        "_next_soft_id",
-        "_soft_group_to_ids",
-        "_soft_id_to_group",
-        "_next_soft_group_id",
-        "_soft_raw_weight_by_id",
         "_inc_state",
         "_rebuild_on_interrupt",
         "_obj_proxy",
         "_tier_obj_proxy",
-        "_pb_clause_cache",
         "_operation_cache",
         "_extreme_witnesses",
         "_lazy_extrema",
         "_structure_facts",
-        "_pending_pb_constraints",
+        "_deferred_pb",
         "_auto_commit_pb",
         "_merge_pb_optimization_enabled",
         "_kmerge_config",
@@ -988,7 +123,6 @@ class Model:
         "_debug_stream",
         "_encoding_profile",
         "_binary_min_domain",
-        "_binary_int_bits",
     )
 
     # Global default policy (instance copies this value at construction).
@@ -1002,41 +136,23 @@ class Model:
     DEBUG_VERBOSE = 3
 
     def __init__(self) -> None:
+        self._variable_state = VariableState()
         self._binary_min_domain: int | None = 64
-        self._binary_int_bits: set[int] = set()
-        self._next_id = 1
-        self._registry: dict[str, Literal] = {}
-        self._lits_by_id: dict[int, Literal] = {}
-        self._intvar_threshold_owner_by_litid = ThresholdOwners()
-        self._intvar_eq_owner_by_litid: dict[int, tuple["IntVar", int]] = {}
-        self._container_names: set[str] = set()
         self._definitions = LiteralDefinitions()
         self._pending_products = []
-        self._hard_abs_upper = {}
-        self._hard_ladder_orders = {}
         self._count_encoder: ExactTotalizerPool | None = None
-        self._anon_counter = 0
         self._hard = _ClauseStorage()
-        self._soft: list[tuple[int | float, tuple[int, ...]]] = []
+        self._soft_store = SoftConstraintStore()
         self._objective_constant: int | float = 0
-        self._const_lits: dict[bool, Literal] = {}
-        self._soft_ids: list[int] = []
-        self._soft_id_to_index: dict[int, int] = {}
-        self._next_soft_id = 1
-        self._soft_group_to_ids: dict[int, list[int]] = {}
-        self._soft_id_to_group: dict[int, int] = {}
-        self._next_soft_group_id = 1
-        self._soft_raw_weight_by_id: dict[int, int | float] = {}
         self._inc_state = _IncrementalCoordinator(self)
         self._rebuild_on_interrupt = False
         self._obj_proxy = _ObjectiveProxy(self)
         self._tier_obj_proxy = _TierObjectiveProxy(self)
-        self._pb_clause_cache: dict[tuple, CompiledConstraint] = {}
         self._operation_cache = OperationCache()
         self._extreme_witnesses = {}
         self._lazy_extrema = {}
-        self._structure_facts = StructureFacts()
-        self._pending_pb_constraints: list[_DeferredPBEntry] = []
+        self._structure_facts = ModelFacts()
+        self._deferred_pb = DeferredPB()
         self._auto_commit_pb = False
         self._merge_pb_optimization_enabled = bool(self.MERGE_PB_OPTIMIZATION_ENABLED)
         self._kmerge_config = DEFAULT_KMERGE_CONFIG
@@ -1048,6 +164,74 @@ class Model:
         self._debug_level = 0
         self._debug_stream = None
         self._encoding_profile: EncodingProfile | None = None
+
+    @property
+    def _next_id(self):
+        return self._variable_state.next_id
+
+    @property
+    def _registry(self):
+        return self._variable_state.registry
+
+    @property
+    def _lits_by_id(self):
+        return self._variable_state.lits_by_id
+
+    @property
+    def _intvar_threshold_owner_by_litid(self):
+        return self._variable_state.threshold_owners
+
+    @property
+    def _intvar_eq_owner_by_litid(self):
+        return self._variable_state.equality_owners
+
+    @property
+    def _container_names(self):
+        return self._variable_state.container_names
+
+    @property
+    def _const_lits(self):
+        return self._variable_state.const_lits
+
+    @property
+    def _binary_int_bits(self):
+        return self._variable_state.binary_bits
+
+    @property
+    def _anon_counter(self):
+        return self._variable_state.anon_counter
+
+    @property
+    def _soft(self):
+        return self._soft_store.rows
+
+    @property
+    def _soft_ids(self):
+        return self._soft_store.ids
+
+    @property
+    def _soft_id_to_index(self):
+        return self._soft_store.id_to_index
+
+    @property
+    def _soft_group_to_ids(self):
+        return self._soft_store.group_to_ids
+
+    @property
+    def _soft_id_to_group(self):
+        return self._soft_store.id_to_group
+
+    @property
+    def _soft_raw_weight_by_id(self):
+        return self._soft_store.raw_by_id
+
+    @property
+    def _next_soft_id(self):
+        return self._soft_store.next_id
+
+    @property
+    def _next_soft_group_id(self):
+        return self._soft_store.next_group_id
 
     def set_debug(self, level: int = 1, stream=None) -> None:
         """Configure model debug tracing.
@@ -1210,10 +394,10 @@ class Model:
             )
         scale = 10 ** int(decimals)
         updates = []
-        for sid in self._soft_ids:
-            if self._soft[self._soft_id_to_index[sid]][0] <= 0:
+        for sid in self._soft_store.ids:
+            if self._soft_store.rows[self._soft_store.index_of(sid)][0] <= 0:
                 continue
-            raw = self._soft_raw_weight_by_id.get(sid, 0.0)
+            raw = self._soft_store.raw_by_id.get(sid, 0.0)
             if raw <= 0:
                 continue
             scaled = int(round(raw * scale))
@@ -1332,7 +516,7 @@ class Model:
         return self._tier_obj_proxy
 
     def _has_active_flat_objective(self) -> bool:
-        return bool(self._objective_constant) or any(w > 0 for w, _ in self._soft)
+        return bool(self._objective_constant) or any(w > 0 for w, _ in self._soft_store.rows)
 
     def _ensure_no_flat_objective_active(self) -> None:
         if self._has_active_flat_objective():
@@ -1343,19 +527,7 @@ class Model:
             raise ValueError("model.obj/add_soft and model.tier_obj are mutually exclusive. Clear model.tier_obj first.")
 
     def _reserve_name(self, name: Optional[str]) -> str:
-        if name is None:
-            while True:
-                self._anon_counter += 1
-                candidate = f"_v{self._anon_counter}"
-                if candidate not in self._registry and candidate not in self._container_names:
-                    return candidate
-        if not isinstance(name, str):
-            raise TypeError("name must be a string or None.")
-        if name.startswith("__"):
-            raise ValueError(f"Identifier '{name}' is reserved for internal model constants.")
-        if name in self._registry or name in self._container_names:
-            raise ValueError(f"Identifier '{name}' is already registered in this model.")
-        return name
+        return self._variable_state.reserve_name(name)
 
     def fresh_internal_bool(self, debug_name: Optional[str] = None) -> Literal:
         """Return a fresh internal helper literal.
@@ -1381,25 +553,10 @@ class Model:
         return self._definitions.intern(self, key, definition)
 
     def _reserve_container_name(self, name: str) -> None:
-        if not isinstance(name, str):
-            raise TypeError("name must be a string.")
-        if name.startswith("__"):
-            raise ValueError(f"Identifier '{name}' is reserved for internal model constants.")
-        if name in self._registry or name in self._container_names:
-            raise ValueError(f"Identifier '{name}' is already registered in this model.")
-        self._container_names.add(name)
+        return self._variable_state.reserve_container_name(name)
 
     def _assert_names_available(self, *names: str) -> None:
-        """Validate a batch of generated names without mutating the model."""
-        seen: set[str] = set()
-        for name in names:
-            if not isinstance(name, str):
-                raise TypeError("name must be a string.")
-            if name.startswith("__"):
-                raise ValueError(f"Identifier '{name}' is reserved for internal model constants.")
-            if name in seen or name in self._registry or name in self._container_names:
-                raise ValueError(f"Identifier '{name}' is already registered in this model.")
-            seen.add(name)
+        return self._variable_state.assert_names_available(*names)
 
     @staticmethod
     def _validate_size(value: int, label: str) -> None:
@@ -1439,50 +596,24 @@ class Model:
             raise ValueError("int_set() requires lb <= ub.")
 
     def _new_literal_pair(self, name: str, *, var_id: int | None = None, evaluate=None) -> Literal:
-        if var_id is None:
-            id_ = self._next_id
-            # A live MaxSAT backend may own auxiliary IDs outside the model's
-            # literal registry. Keep future model literals above them.
-            if self._inc_state.bound:
-                inc_state = self._inc_state
-                id_ = max(id_, int(inc_state.ip_next_vid) + 1)
-        else:
-            id_ = int(var_id)
-        if id_ <= 0:
-            raise ValueError("Variable id must be positive.")
-        if id_ in self._lits_by_id or (
-            var_id is not None and id_ in self._intvar_threshold_owner_by_litid
-        ):
-            raise ValueError(f"Variable id {id_} is already allocated.")
-        self._next_id = max(self._next_id, id_ + 1)
-        if evaluate is None:
-            pos = Literal(self, id_, name, True)
-            neg = Literal(self, id_, name, False)
-        else:
-            pos = _PredicateLiteral(self, id_, name, True, evaluate)
-            neg = _PredicateLiteral(self, id_, name, False, evaluate)
-        pos._link_negation(neg)
-        neg._link_negation(pos)
-        self._lits_by_id[id_] = pos
-        return pos
+        return self._variable_state.new_literal_pair(self, name, var_id=var_id, evaluate=evaluate)
 
     def _reserve_literal_ids_up_to(self, var_id: int) -> None:
-        if int(var_id) > 0:
-            self._next_id = max(self._next_id, int(var_id) + 1)
+        return self._variable_state.reserve_through(var_id)
 
     def _get_bool_constant_literal(self, value: bool) -> Literal:
-        cached = self._const_lits.get(bool(value))
+        cached = self._variable_state.const_lits.get(bool(value))
         if cached is not None:
             return cached
 
         name = "__true" if value else "__false"
         # Internal reserved names bypass public reservation checks.
-        if name in self._registry or name in self._container_names:
+        if name in self._variable_state.registry or name in self._variable_state.container_names:
             # Defensive: if a collision exists something already corrupted the model.
             raise ValueError(f"Identifier '{name}' is already registered in this model.")
         lit = self._new_literal_pair(name)
-        self._registry[name] = lit
-        self._const_lits[bool(value)] = lit
+        self._variable_state.registry[name] = lit
+        self._variable_state.const_lits[bool(value)] = lit
 
         # Define the literal's truth value in the hard constraints:
         #   __true  is forced true
@@ -1491,7 +622,7 @@ class Model:
         return lit
 
     def _top_id(self) -> int:
-        return self._next_id - 1
+        return self._variable_state.next_id - 1
 
     def _lit_to_dimacs(self, lit: Literal) -> int:
         return lit.id if lit.polarity else -lit.id
@@ -1547,20 +678,12 @@ class Model:
         return self._new_literal_pair(name, var_id=var_id)
 
     def _find_literal_by_id(self, var_id: int) -> Optional[Literal]:
-        """Find an ordinary literal or materialize one from a reserved range."""
-        lit = self._lits_by_id.get(var_id)
-        if lit is not None:
-            return lit
-        info = self._intvar_threshold_owner_by_litid.get(var_id)
-        if info is None:
-            return None
-        owner, index = info
-        return owner._threshold_lits[index]
+        return self._variable_state.find_literal(var_id)
 
     def _equiv_literals_group(self, a: Literal, b: Literal) -> ClauseGroup:
         """Return a constant-folded literal equivalence ``a <-> b``."""
-        true_lit = self._const_lits.get(True)
-        false_lit = self._const_lits.get(False)
+        true_lit = self._variable_state.const_lits.get(True)
+        false_lit = self._variable_state.const_lits.get(False)
         if a is b:
             return ClauseGroup(self, [])
         if true_lit is not None and a is true_lit:
@@ -1634,7 +757,7 @@ class Model:
     def _predicate_bool(self, evaluate, name: Optional[str] = None) -> Literal:
         final_name = self._reserve_name(name)
         lit = self._new_literal_pair(final_name, evaluate=evaluate)
-        self._registry[final_name] = lit
+        self._variable_state.registry[final_name] = lit
         return lit
 
     def enum(self, name: str, choices: Sequence[str | int], nullable: bool = False) -> EnumVar:
@@ -1782,7 +905,7 @@ class Model:
         try:
             return _realize_integer_source(x)
         finally:
-            self._container_names.remove(name)
+            self._variable_state.container_names.remove(name)
 
     def _new_trunc_remainder(self, x: IntVar, magnitude: int, name: Optional[str]) -> IntVar:
         lb = max(min(x.lb, 0), 1 - magnitude)
@@ -1887,7 +1010,7 @@ class Model:
                 quotient = self.trunc_div(x, magnitude)
             finally:
                 if name is not None:
-                    self._container_names.remove(name)
+                    self._variable_state.container_names.remove(name)
             remainder = self._operation_cache._results.get(key)
         if remainder is not None:
             return remainder if name is None else IntVar._from_offset(remainder, 0, name)
@@ -2638,18 +1761,9 @@ class Model:
             clause_dims = tuple(int(x) for x in clause.dimacs if int(x) != 0)
         else:
             clause_dims = tuple(int(x) for x in clause if int(x) != 0)
-        idx = len(self._soft)
-        self._soft.append((weight, clause_dims))
-        sid = self._next_soft_id
-        self._next_soft_id += 1
-        self._soft_ids.append(sid)
-        self._soft_id_to_index[sid] = idx
-        self._soft_raw_weight_by_id[sid] = weight if raw_weight is None else raw_weight
-        if group_id is not None:
-            gid = int(group_id)
-            self._soft_group_to_ids.setdefault(gid, []).append(sid)
-            self._soft_id_to_group[sid] = gid
-        return sid
+        return self._soft_store.append(
+            weight, clause_dims, group_id=group_id, raw_weight=raw_weight,
+        )
 
     def _set_soft_weight_internal(
         self,
@@ -2660,7 +1774,7 @@ class Model:
         allow_when_sat: bool = False,
     ) -> None:
         sid = int(sid)
-        if sid not in self._soft_id_to_index:
+        if not self._soft_store.contains(sid):
             raise KeyError(f"Unknown soft id {sid!r}")
         if isinstance(new_weight, bool) or not isinstance(new_weight, (int, float)) or not math.isfinite(new_weight):
             raise ValueError("Soft weight must be finite numeric.")
@@ -2670,8 +1784,8 @@ class Model:
         else:
             if new_weight <= 0:
                 raise ValueError("Soft weight must be positive.")
-        idx = self._soft_id_to_index[sid]
-        old_w, clause = self._soft[idx]
+        idx = self._soft_store.index_of(sid)
+        old_w, clause = self._soft_store.rows[idx]
         if self._debug_level >= self.DEBUG_DELTA:
             self._debug(
                 self.DEBUG_DELTA,
@@ -2683,7 +1797,7 @@ class Model:
             allow_zero=bool(allow_zero),
             allow_when_sat=bool(allow_when_sat),
         )
-        self._soft[idx] = (new_weight, clause)
+        self._soft_store.set_weight(sid, new_weight)
 
     def close_incremental(self) -> None:
         """Close any bound incremental backend for this model."""
@@ -2696,28 +1810,16 @@ class Model:
             if bound is not None:
                 source, limit = bound
                 self.__iand__(source.is_in(range(-limit, limit + 1)))
-                key = _Identity(source)
-                self._hard_abs_upper[key] = min(limit, self._hard_abs_upper.get(key, limit))
+                self._structure_facts.record_abs_upper(source, limit)
                 return self
             order = hard_ladder_order(constraint)
             if order is not None:
                 left, right, offset = order
-                source, target = _Identity(left), _Identity(right)
-                neighbors = self._hard_ladder_orders.get(source)
-                if neighbors:
-                    direct = neighbors.get(target)
-                    if direct is not None and direct >= offset:
-                        return self
-                    for i, (middle, first) in enumerate(neighbors.items()):
-                        if i == 8:
-                            break
-                        tail = self._hard_ladder_orders.get(middle)
-                        second = tail.get(target) if tail is not None else None
-                        if second is not None and first + second >= offset:
-                            return self
+                facts = self._structure_facts
+                if facts.implies_ladder_order(left, right, offset):
+                    return self
                 self.__iand__(left._ladder_order_implications(right, -offset))
-                neighbors = self._hard_ladder_orders.setdefault(source, {})
-                neighbors[target] = max(offset, neighbors.get(target, offset))
+                facts.record_ladder_order(left, right, offset)
                 return self
         if isinstance(constraint, _ReifiableClauseGroup):
             parts = constraint._posting_parts()
@@ -2726,7 +1828,7 @@ class Model:
                     self.__iand__(part)
                 return self
         hard0 = len(self._hard)
-        soft0 = len(self._soft)
+        soft0 = len(self._soft_store.rows)
         scope_kind = "add_hard_pb" if isinstance(constraint, PBConstraint) else "add_hard"
         with self.profile_scope(scope_kind):
             inferred = None
@@ -2769,21 +1871,19 @@ class Model:
     def _add_soft(self, weight: int | float, constraint, *, dedup: bool = False, raw_weight: Optional[int | float] = None):
         validate_soft_constraint(self, constraint)
         hard0 = len(self._hard)
-        soft0 = len(self._soft)
-        group_id = self._next_soft_group_id
-        self._next_soft_group_id += 1
-        self._soft_group_to_ids[group_id] = []
+        soft0 = len(self._soft_store.rows)
+        group_id = self._soft_store.new_group()
         sids: list[int] = []
 
         def _done():
             if self._debug_level >= self.DEBUG_DELTA:
                 hard_delta = len(self._hard) - hard0
-                soft_delta = len(self._soft) - soft0
+                soft_delta = len(self._soft_store.rows) - soft0
                 self._debug(self.DEBUG_DELTA, f"add_soft hard_delta={hard_delta} soft_delta={soft_delta}")
                 if self._debug_level >= self.DEBUG_VERBOSE:
                     for i, c in enumerate(self._hard[hard0:]):
                         self._debug(self.DEBUG_VERBOSE, f"  hard+[{i}]={self._clause_to_dimacs_list(c)}")
-                    for i, (w, c) in enumerate(self._soft[soft0:]):
+                    for i, (w, c) in enumerate(self._soft_store.rows[soft0:]):
                         self._debug(
                             self.DEBUG_VERBOSE,
                             f"  soft+[{i}] w={int(w)} cl={self._clause_to_dimacs_list(c)}",
@@ -2791,15 +1891,8 @@ class Model:
             self._inc_state.route_deltas(hard0, soft0)
             return sids
 
-        def _soft_clause_signature(clause: Sequence[int]) -> tuple[int, ...]:
-            return tuple(sorted(set(int(x) for x in clause)))
-
         def _find_soft_sid_for_clause(clause: Sequence[int]) -> int | None:
-            sig = _soft_clause_signature(clause)
-            for i, (_w, c) in enumerate(self._soft):
-                if _soft_clause_signature(c) == sig:
-                    return int(self._soft_ids[i])
-            return None
+            return self._soft_store.find_first(clause)
 
         def _append_or_merge_soft(
             weight_i: int | float,
@@ -2815,9 +1908,9 @@ class Model:
             if sid_existing is None:
                 return self._append_soft_entry(weight_i, clause_i, group_id=group_id_i, raw_weight=raw_weight_i)
             # Accumulate onto existing soft clause.
-            idx_existing = self._soft_id_to_index[sid_existing]
-            old_w, _old_clause = self._soft[idx_existing]
-            old_raw = self._soft_raw_weight_by_id.get(int(sid_existing), old_w) if old_w > 0 else 0
+            idx_existing = self._soft_store.index_of(sid_existing)
+            old_w, _old_clause = self._soft_store.rows[idx_existing]
+            old_raw = self._soft_store.raw_by_id.get(int(sid_existing), old_w) if old_w > 0 else 0
             if weight_i:
                 self._set_soft_weight_internal(
                     sid_existing,
@@ -2825,13 +1918,9 @@ class Model:
                     allow_zero=False,
                     allow_when_sat=True,
                 )
-            self._soft_raw_weight_by_id[int(sid_existing)] = old_raw + (weight_i if raw_weight_i is None else raw_weight_i)
+            self._soft_store.raw_by_id[int(sid_existing)] = old_raw + (weight_i if raw_weight_i is None else raw_weight_i)
             # Keep per-group membership for SoftRef handles.
-            if group_id_i is not None:
-                gid = int(group_id_i)
-                ids = self._soft_group_to_ids.setdefault(gid, [])
-                if sid_existing not in ids:
-                    ids.append(sid_existing)
+            self._soft_store.attach_existing(group_id_i, sid_existing)
             return sid_existing
 
         def _add_soft_group_targeted(group: ClauseGroup) -> None:
@@ -2983,17 +2072,16 @@ class Model:
         self._pb_clause_cache[key] = compiled
         return compiled.materialize(conditions)
 
+    @property
+    def _pending_pb_constraints(self):
+        return self._deferred_pb.pending
+
+    @property
+    def _pb_clause_cache(self):
+        return self._deferred_pb.cache
+
     def _defer_pb_constraint(self, constraint: _PendingPB) -> None:
-        """Queue an already normalized comparison; facts and policy remain live."""
-        current = self._encoding_profile.current_event() if self._encoding_profile is not None else None
-        self._pending_pb_constraints.append(
-            _DeferredPBEntry(
-                constraint=constraint,
-                origin_event_id=None if current is None else current.event_id,
-                origin_kind=None if current is None else current.kind,
-                origin_label=None if current is None else current.label,
-            )
-        )
+        self._deferred_pb.defer(self, constraint)
 
     @property
     def _known_amo_groups(self):
@@ -3009,7 +2097,7 @@ class Model:
     def _register_small_int_eq_family_from_lits(self, lits: Sequence[Literal], *, max_span: int = 8) -> list[list[int]]:
         present: dict[int, tuple[IntVar, set[int]]] = {}
         for lit in lits:
-            owner = self._intvar_eq_owner_by_litid.get(int(self._lit_to_dimacs(lit)))
+            owner = self._variable_state.equality_owners.get(int(self._lit_to_dimacs(lit)))
             if owner is None:
                 continue
             iv, value = owner
@@ -3035,7 +2123,7 @@ class Model:
         all_groupable = not has_integer_terms
         for lit in lits:
             dim = self._lit_to_dimacs(lit)
-            if lit.id not in self._intvar_threshold_owner_by_litid and dim not in self._intvar_eq_owner_by_litid:
+            if lit.id not in self._variable_state.threshold_owners and dim not in self._variable_state.equality_owners:
                 group.append(dim)
             else:
                 all_groupable = False
@@ -3130,8 +2218,8 @@ class Model:
 
             def uses_ladder(expr):
                 return any(
-                    term.literal.id in self._intvar_threshold_owner_by_litid
-                    and self._lit_to_dimacs(term.literal) not in self._intvar_eq_owner_by_litid
+                    term.literal.id in self._variable_state.threshold_owners
+                    and self._lit_to_dimacs(term.literal) not in self._variable_state.equality_owners
                     for term in expr.terms
                 )
             if uses_ladder(lhs_r) or uses_ladder(rhs_r):
@@ -3151,155 +2239,7 @@ class Model:
             return _PendingPB(normalized, constraint._conditions), inferred
 
     def _commit_pb(self, *, route: bool = True) -> None:
-        """Materialize all deferred PB/Card constraints into hard clauses.
-
-        Idempotent: once pending constraints are flushed, repeated calls are
-        no-ops until new PB/Card constraints are added to the model.
-        """
-        if not self._pending_pb_constraints:
-            return
-        with self.profile_scope("commit_pb", metadata={"route": bool(route)}):
-            hard0 = len(self._hard)
-            soft0 = len(self._soft)
-            pending, self._pending_pb_constraints = self._pending_pb_constraints, []
-
-            batch_entries: list[tuple[_DeferredPBEntry, PBItem]] = []
-            staged_groups: list[ClauseGroup] = []
-
-            def _rollback() -> None:
-                # Deferred compilation must be all-or-nothing: callers can
-                # retry after an encoder failure without inheriting clauses
-                # from an earlier item in the same flush.
-                del self._hard[hard0:]
-                self._pending_pb_constraints = pending
-
-            def _register_post_compile(item: PBItem, *, allow: bool) -> None:
-                if not allow:
-                    return
-                if item.is_cardinality and item.bound == 1:
-                    if item.cmp_op == "<=":
-                        self._register_amo_group(item.lits, exactly_one=False)
-                    elif item.cmp_op == "==":
-                        self._register_amo_group(item.lits, exactly_one=True)
-
-            def _stage_group(group: ClauseGroup) -> None:
-                self._hard.extend(group._enforcement_rows())
-                staged_groups.append(group)
-
-            def _compile_single(item: PBItem) -> CompiledConstraint:
-                if self._debug_level >= self.DEBUG_COMPILE:
-                    if item.is_cardinality:
-                        self._debug(
-                            self.DEBUG_COMPILE,
-                            f"encode path=structured_card_auto op={item.cmp_op} bound={int(item.bound)} n={len(item.lits)}",
-                        )
-                    else:
-                        self._debug(
-                            self.DEBUG_COMPILE,
-                            f"encode path=structured_pb_auto op={item.cmp_op} bound={int(item.bound)} n={len(item.lits)} weights_sum={sum(item.get_weights())}",
-                        )
-                try:
-                    cnf = PBCompiler._compile_prepared(
-                        item.lits, item.get_weights(), item.bound, item.cmp_op,
-                        self._structure_facts, self._top_id(), track_enforcement=True,
-                    )
-                    return self._compiled_pb_from_encoding(cnf)
-                except Exception:
-                    _rollback()
-                    raise
-
-            prepared_entries: list[tuple[int, _DeferredPBEntry, PBItem, tuple[str, int, tuple[tuple[int, int], ...]], bool]] = []
-            for idx, entry in enumerate(pending):
-                literals, weights, comparator, bound = entry.constraint.comparison.for_batch()
-                lits = [self._lit_to_dimacs(lit) for lit in literals]
-                self._register_small_int_eq_family_from_lits(literals)
-                pb_item = PBItem(
-                    lits=lits, weights=list(weights) if not all(w == 1 for w in weights) else None,
-                    bound=bound, cmp_op=comparator,
-                )
-                cache_key = _canonical_pb_cache_key(pb_item.cmp_op, pb_item.bound, lits, weights)
-                prepared_entries.append((idx, entry, pb_item, cache_key, bool(entry.constraint.conditions)))
-
-            def _priority(item: PBItem) -> tuple[int, int]:
-                is_card = item.is_cardinality
-                is_amo_eo = is_card and int(item.bound) == 1 and str(item.cmp_op) in {"<=", "=="}
-                if is_amo_eo:
-                    return (0, 0)
-                if is_card:
-                    return (1, 0)
-                return (2, 0)
-
-            prepared_entries.sort(key=lambda row: (_priority(row[2]), row[0]))
-
-            for _idx, entry, pb_item, cache_key, has_conditions in prepared_entries:
-                metadata = {
-                    "origin_event_id": entry.origin_event_id,
-                    "origin_kind": entry.origin_kind,
-                    "origin_label": entry.origin_label,
-                }
-                with self.profile_scope("commit_pb_constraint", metadata=metadata):
-                    cached = self._pb_clause_cache.get(cache_key)
-                    if cached is not None:
-                        if self._debug_level >= self.DEBUG_COMPILE:
-                            self._debug(self.DEBUG_COMPILE, "pb_cache hit")
-                        _stage_group(cached.materialize(entry.constraint.conditions))
-                        _register_post_compile(pb_item, allow=not has_conditions)
-                        continue
-                    if self._debug_level >= self.DEBUG_COMPILE:
-                        self._debug(self.DEBUG_COMPILE, "pb_cache miss")
-
-                    if has_conditions:
-                        compiled = _compile_single(pb_item)
-                        self._pb_clause_cache[cache_key] = compiled
-                        _stage_group(compiled.materialize(entry.constraint.conditions))
-                        _register_post_compile(pb_item, allow=False)
-                        continue
-
-                    can_batch_merge = (
-                        bool(self._merge_pb_optimization_enabled)
-                        and not pb_item.is_cardinality
-                        and pb_item.cmp_op == "<="
-                        and len(pb_item.lits) > 2
-                    )
-                    if can_batch_merge:
-                        batch_entries.append((entry, pb_item))
-                        continue
-
-                    compiled = _compile_single(pb_item)
-                    self._pb_clause_cache[cache_key] = compiled
-                    _stage_group(compiled.materialize())
-                    _register_post_compile(pb_item, allow=True)
-
-            if batch_entries:
-                try:
-                    cnfs = PBCompiler.compile_batch_with_options(
-                        items=[item for _entry, item in batch_entries],
-                        amo_groups=self._structure_facts.amo,
-                        eo_groups=self._structure_facts.eo,
-                        top_id=self._top_id(),
-                        merge_pb_optimization=bool(self._merge_pb_optimization_enabled),
-                        kmerge_config=self._kmerge_config,
-                    )
-                    for cnf in cnfs:
-                        _stage_group(self._cnfplus_to_clausegroup(cnf))
-                except Exception:
-                    _rollback()
-                    raise
-                for _entry, item in batch_entries:
-                    _register_post_compile(item, allow=True)
-
-            # Posting definitions updates their realization state. Wait until
-            # compilation and conversion succeed before updating that state.
-            for group in staged_groups:
-                self._ensure_deferred_defs_in_group(group)
-
-            if self._debug_level >= self.DEBUG_DELTA:
-                self._debug(
-                    self.DEBUG_DELTA,
-                    f"commit_pb count={len(pending)} hard_delta={len(self._hard) - hard0}",
-                )
-            if route:
-                self._inc_state.route_deltas(hard0, soft0)
+        self._deferred_pb.commit(self, route=route)
 
     def _prepare_encoding(self, *, route: bool = True) -> None:
         self._commit_pb(route=route)
@@ -3361,7 +2301,7 @@ class Model:
         """
         if self._tier_obj_proxy.is_active():
             raise ValueError("Model contains tier objectives; use to_wcnf() instead.")
-        if any(weight > 0 for weight, _ in self._soft):
+        if any(weight > 0 for weight, _ in self._soft_store.rows):
             raise ValueError("Model contains soft clauses; use to_wcnf() instead.")
         self._prepare_encoding()
         cnf = _hard_to_cnf(self._hard)
@@ -3385,7 +2325,7 @@ class Model:
         if not bool(self._soft_gcd_opt_enabled):
             return 1
         g = 0
-        for weight, _ in self._soft:
+        for weight, _ in self._soft_store.rows:
             if weight <= 0:
                 continue
             if isinstance(weight, float):
@@ -3409,7 +2349,7 @@ class Model:
         """
         wcnf = _hard_to_wcnf(self._hard)
         merged_soft: dict[tuple[int, ...], int | float] = {}
-        for weight, clause in self._soft:
+        for weight, clause in self._soft_store.rows:
             if weight <= 0:
                 continue
             ww = weight // divisor if divisor > 1 else weight
@@ -3751,7 +2691,7 @@ class Model:
                 raise_on_abnormal=raise_on_abnormal,
             )
 
-        if solver is None and self._soft:
+        if solver is None and self._soft_store.rows:
             solver = _resolve_maxsat_backend(maxsat_backend)
 
         use_incremental = bool(incremental or self._inc_state.bound)
@@ -3761,7 +2701,7 @@ class Model:
             use_incremental
             and self._inc_state.mode is None
             and solver is not None
-            and not self._soft
+            and not self._soft_store.rows
             and (backend or "auto").lower() == "auto"
         ):
             use_incremental = False
@@ -3788,7 +2728,7 @@ class Model:
                 time_limit=limit,
             )
 
-        if self._soft:
+        if self._soft_store.rows:
             return self._solve_with_hermax_solver(
                 solver=DefaultMaxSATSolver,
                 solver_kwargs={},
@@ -3960,7 +2900,7 @@ class Model:
         """
         final_name = self._reserve_name(name)
         lit = self._new_literal_pair(final_name)
-        self._registry[final_name] = lit
+        self._variable_state.registry[final_name] = lit
         return lit
 
     def int(self, name: str, lb: int, ub: int) -> IntVar:

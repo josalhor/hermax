@@ -378,7 +378,7 @@ def test_objective_add_does_not_scan_existing_soft_entries():
     m &= a
     m &= b
     m.obj.add(a, weight=2)
-    m._soft = NoIteration(m._soft)
+    m._soft_store.rows = NoIteration(m._soft_store.rows)
     m.obj.add(b, weight=3)
-    m._soft = m._soft[:]
+    m._soft_store.rows = m._soft_store.rows[:]
     assert m.solve().cost == 5

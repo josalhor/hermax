@@ -392,7 +392,7 @@ def absolute(model, source, name=None):
         upper = max(abs(lo), abs(hi))
         cutoff = model._binary_min_domain
         if type(source) is IntVar and (cutoff is None or upper + 1 < cutoff):
-            upper = model._hard_abs_upper.get(_Identity(source), upper)
+            upper = model._structure_facts.abs_upper(source, upper)
         if lower == upper:
             return model.as_int(lower)
         out = model.int(model._reserve_name(None), lower, upper)

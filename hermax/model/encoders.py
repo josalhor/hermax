@@ -81,7 +81,7 @@ class EncodingProfile:
             _start_ns=time.perf_counter_ns(),
             _start_top_id=model._top_id(),
             _start_hard=len(model._hard),
-            _start_soft=len(model._soft),
+            _start_soft=len(model._soft_store.rows),
             _start_pending_pb=len(model._pending_pb_constraints),
         )
         self._next_event_id += 1
@@ -95,7 +95,7 @@ class EncodingProfile:
         event.duration_sec = max(0.0, (time.perf_counter_ns() - event._start_ns) / 1_000_000_000.0)
         event.literal_delta = int(model._top_id() - event._start_top_id)
         event.hard_clause_delta = int(len(model._hard) - event._start_hard)
-        event.soft_clause_delta = int(len(model._soft) - event._start_soft)
+        event.soft_clause_delta = int(len(model._soft_store.rows) - event._start_soft)
         event.pending_pb_delta = int(len(model._pending_pb_constraints) - event._start_pending_pb)
         event.success = bool(success)
         self.events.append(event)
