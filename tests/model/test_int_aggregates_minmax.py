@@ -627,3 +627,30 @@ def test_model_sum_var_empty_rejected():
     m = Model()
     with pytest.raises(ValueError, match="empty"):
         m.sum_var([], name="total")
+
+
+@pytest.mark.parametrize("kind", ["min", "max"])
+def test_sparse_extreme_reuses_thresholds_on_completion(kind):
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    xs = m.int_vector("x", 3, -5, 6)
+    expr = getattr(xs, kind)()
+    high, low = expr >= 4, expr >= -2
+    assert expr._realized is None
+    result = getattr(m, kind)(xs)
+    assert (result >= 4) is high
+    assert (result >= -2) is low
+    expected = -3 if kind == "min" else 5
+    assert m.solve(assumptions=[x == v for x, v in zip(xs, (0, -3, 5))])[result] == expected
+
+
+@pytest.mark.parametrize("kind", ["min", "max"])
+def test_binary_extreme_upgrades_tied_winners(kind):
+    m = Model()
+    m.set_integer_binary_threshold(2)
+    a, b = m.int_vector("x", 2, -3, 4)
+    result = getattr(m, kind)([a, b])
+    tied = [a == 2, b == 2]
+    assert m.solve(assumptions=tied)[result] == 2
+    m &= result != b
+    assert not m.solve(assumptions=tied).ok

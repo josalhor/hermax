@@ -39,6 +39,7 @@ from ._int_thresholds import ThresholdLiterals
 from . import _binary_integer
 from .globals.all_different import (
     filter_domains as _filter_all_different_domains,
+    integer_pairwise_rows as _integer_pairwise_rows,
     prefer_bipartite as _prefer_bipartite_all_different,
     prefer_binary_bipartite as _prefer_binary_bipartite_all_different,
 )
@@ -778,6 +779,10 @@ class IntVar:
             self._initialize(model, name, lb, ub, [], is_view=False)
             return
         binary = model._binary_min_domain is not None and count + 1 >= model._binary_min_domain
+        self._allocate_encoding(model, name, lb, ub, binary)
+
+    def _allocate_encoding(self, model, name, lb, ub, binary):
+        count = ub - lb
         if binary:
             self._initialize(model, name, lb, ub, _binary_integer.NoOrderThresholds(), is_view=False)
             _binary_integer.initialize(self)
@@ -819,6 +824,9 @@ class IntVar:
         """Primary representation: ``order`` or ``binary``."""
         return "binary" if self._binary_primary else "order"
 
+    def _decode(self, assignment):
+        return assignment._decode_integer(self)
+
     def _value_literals(self):
         if self._binary_primary:
             return [self._model._dimacs_to_lit(bit) for bit in self._binary_view]
@@ -845,15 +853,18 @@ class IntVar:
         model = source._model
         model._reserve_container_name(name)
         out = cls.__new__(cls)
-        out._initialize(
-            model, name, source.lb + offset, source.ub + offset,
+        out._initialize_offset(source, offset, name)
+        return out
+
+    def _initialize_offset(self, source, offset, name):
+        self._initialize(
+            source._model, name, source.lb + offset, source.ub + offset,
             source._threshold_lits, is_view=True,
         )
         if source._binary_primary:
-            out._binary_primary = True
-            out._binary_view = source._binary_view
-            out._encoding_source = source._encoding_owner()
-        return out
+            self._binary_primary = True
+            self._binary_view = source._binary_view
+            self._encoding_source = source._encoding_owner()
 
     @classmethod
     def _from_bool(cls, literal: Literal) -> "IntVar":
@@ -1249,9 +1260,25 @@ class IntVar:
             gaps.append((start, self.ub))
 
         def exclude(intervals):
-            return ClauseGroup(self._model, [
-                self.forbid_interval(lo, hi) for lo, hi in intervals
-            ])
+            model = self._model
+            realized = model._realized_literal_defs
+            clauses = []
+            for lo, hi in intervals:
+                predicate = None
+                if type(self) is IntVar and self.lb < lo <= hi < self.ub:
+                    if lo == hi:
+                        cached = self._eq_lits.get(lo)
+                        if cached is not None and not self._binary_primary:
+                            predicate = cached
+                    else:
+                        predicate = self._cmp_cache.get(("in_range", lo, hi))
+                # Reuse the reverse implication of an exact interval
+                # definition without bringing any new definition into CNF.
+                if predicate is not None and predicate.id in realized:
+                    clauses.append(Clause(model, [~predicate]))
+                else:
+                    clauses.append(self.forbid_interval(lo, hi))
+            return ClauseGroup(model, clauses)
 
         return _ReifiableClauseGroup(
             self._model, lambda: exclude(gaps), lambda: exclude(runs)
@@ -1649,12 +1676,12 @@ class _BaseVector:
                 for item in self:
                     _binary_integer.materialize_ladder(item)
             else:
-                # Avoid value-column enumeration for wide or sparse domains.
-                rows = ClauseStorage()
-                for i, left in enumerate(self._items):
-                    for right in self._items[i + 1:]:
-                        rows.extend((left != right)._enforcement_rows())
-                return ClauseGroup._from_dimacs_trusted(model, rows)
+                bipartite = False
+        if model._inc_state.bound:
+            model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
+        if integers and not bipartite:
+            rows = _integer_pairwise_rows(model, self._items)
+            return ClauseGroup._from_dimacs_trusted(model, rows)
         domains = ([range(x.lb, x.ub + 1) for x in self] if integers else
                    [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self])
         analysis = _filter_all_different_domains(domains)
@@ -1662,8 +1689,6 @@ class _BaseVector:
             return ClauseGroup(model, [Clause(model, [])])
         supported = analysis
         clauses, amo_groups = ClauseStorage(), []
-        if model._inc_state.bound:
-            model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
 
         def atoms(item, value):
             if integers:
@@ -2021,7 +2046,7 @@ class IntVector(_BaseVector):
             raise ValueError("Cannot compute max of an empty IntVector.")
         if len(self._items) == 1:
             return self._items[0]
-        return MaxExpr(self._model, self._items, "max", name=name)
+        return self._model._lazy_extreme(self._items, "max", name=name)
 
     def min(self, name: Optional[str] = None):
         """Create and return an ``IntVar`` equal to the minimum of the vector.
@@ -2033,7 +2058,7 @@ class IntVector(_BaseVector):
             raise ValueError("Cannot compute min of an empty IntVector.")
         if len(self._items) == 1:
             return self._items[0]
-        return MaxExpr(self._model, self._items, "min", name=name)
+        return self._model._lazy_extreme(self._items, "min", name=name)
 
     def upper_bound(self, name: Optional[str] = None):
         """Create an ``IntVar`` constrained to be >= every element in the vector.
@@ -2124,20 +2149,21 @@ class IntVector(_BaseVector):
 
     def increasing(self) -> ClauseGroup:
         """Return nondecreasing chain constraints ``x[i] <= x[i+1]``."""
+        return self._increasing(False)
+
+    def _increasing(self, strict):
+        from .globals.ordering import increasing_rows
         model = self._model
 
         def positive():
-            return ClauseGroup(model, [
-                clause for left, right in zip(self._items, self._items[1:])
-                for clause in (left <= right)._enforcement_rows()
-            ])
+            return increasing_rows(model, self._items, strict)
 
         def negative():
             clauses, witnesses = [], []
             for left, right in zip(self._items, self._items[1:]):
                 witness = model.bool()
                 witnesses.append(witness)
-                clauses.extend((left > right).only_if(witness)._enforcement_rows())
+                clauses.extend((left >= right if strict else left > right).only_if(witness)._enforcement_rows())
             clauses.append(Clause(model, witnesses))
             return ClauseGroup(model, clauses)
 
@@ -2159,27 +2185,9 @@ class IntVector(_BaseVector):
         if len(self) == 0:
             return _deferred_constant_constraint(self._model, False)
 
-        def definition(root: Literal) -> ClauseGroup:
-            # Each signal describes the strict comparison of its remaining suffix.
-            flags = [root] + [self._model.fresh_internal_bool() for _ in self._items[1:]]
-            clauses = []
-            for i, (left, right) in enumerate(zip(self._items, other._items)):
-                signal = flags[i]
-                if i + 1 == len(flags):
-                    clauses.extend((left < right).only_if(signal)._enforcement_rows())
-                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
-                else:
-                    following = flags[i + 1]
-                    clauses.extend((left <= right).only_if(signal)._enforcement_rows())
-                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
-                    clauses.extend((left < right).only_if(signal).only_if(~following)._enforcement_rows())
-                    clauses.extend((left > right).only_if(~signal).only_if(following)._enforcement_rows())
-            return ClauseGroup(self._model, clauses)
-
         def indicator() -> Literal:
-            return self._model.canonical_internal_bool(
-                ("lex_suffix", _Identity(self), _Identity(other)), definition=definition
-            )
+            from .globals.ordering import lex_indicator
+            return lex_indicator(self._model, self._items, other._items)
 
         def _build() -> ClauseGroup:
             return ClauseGroup(self._model, [Clause(self._model, [indicator()])])
@@ -2391,7 +2399,7 @@ class AssignmentView:
         if isinstance(obj, Literal):
             return self._decode_literal(obj)
         if isinstance(obj, IntVar):
-            return self._decode_integer(obj)
+            return obj._decode(self)
         if isinstance(obj, (Term, PBExpr, _LazyIntExpr, _MultiplexerInt,
                             _VectorElementBool, _VectorElementInt)):
             return self._evaluate_expression(obj)

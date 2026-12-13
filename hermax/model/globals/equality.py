@@ -4,8 +4,50 @@ from numbers import Integral
 
 from .._circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, _BooleanComposition
+from .all_different import _supported_intervals, _intersections, filter_domains
 from .common import _and_indicator, _defined, _excluded, _flatten, _group, _integer_items, _or_indicator
 from .counting import _prefer_value_columns, nvalue
+
+
+def all_equal(model, items):
+    items = _integer_items(model, items)
+    if len(items) < 2:
+        return _group(model, ())
+    lo, hi = max(x.lb for x in items), min(x.ub for x in items)
+    if lo > hi:
+        return _group(model, (False,))
+    original = _group(model, (a == b for a, b in zip(items, items[1:])))
+    if (len(items) < 3 or len({id(x) for x in items}) != len(items)
+            or any(x._binary_primary or x._is_view for x in items)):
+        return original
+    bounds = sum(int(x.lb < lo) + int(x.ub > hi) for x in items)
+    if not bounds:
+        return original
+    original_size = sum(
+        2 * (min(a.ub, b.ub) - max(a.lb, b.lb)) + int(a.lb != b.lb) + int(a.ub != b.ub)
+        for a, b in zip(items, items[1:])
+    )
+    if bounds + 2 * (len(items) - 1) * (hi - lo) >= original_size:
+        return original
+
+    def positive():
+        rows = []
+        previous = None
+        for x in items:
+            ids = x._threshold_ids()
+            if x.lb < lo:
+                rows.append((ids[lo - x.lb - 1],))
+            if x.ub > hi:
+                rows.append((-ids[hi - x.lb],))
+            current = ids[lo - x.lb:hi - x.lb]
+            if previous is not None:
+                for a, b in zip(previous, current):
+                    rows.extend(((-a, b), (a, -b)))
+            previous = current
+        return ClauseGroup._from_dimacs_trusted(model, rows)
+
+    return _BooleanComposition(model, positive, lambda: _flatten(model, [~original]),
+                               iff_builder=original.iff)
 
 
 def inverse(model, forward, reverse):
@@ -14,23 +56,33 @@ def inverse(model, forward, reverse):
     if len(forward) != len(reverse):
         raise ValueError("Inverse arrays must have the same length.")
     size = len(forward)
-    required, channels = [], []
-    for sources, targets in ((forward, reverse), (reverse, forward)):
-        for i, source in enumerate(sources):
-            lo, hi = max(0, source.lb), min(size - 1, source.ub)
-            if lo > hi:
-                return _group(model, [False])
-            if source.lb < lo:
-                required.append(source >= lo)
-            if source.ub > hi:
-                required.append(source <= hi)
-            for j in range(lo, hi + 1):
-                chosen = source == j
-                target = targets[j]
-                if not target.lb <= i <= target.ub:
-                    required.append(~chosen)
-                elif sources is forward:
-                    channels.append((chosen, target == i))
+    # Only mutually possible edges can participate in a permutation.
+    rows = [[j for j in range(max(0, x.lb), min(size, x.ub + 1))
+             if reverse[j].lb <= i <= reverse[j].ub] for i, x in enumerate(forward)]
+    supported = filter_domains(rows)
+    if supported is None:
+        return _group(model, [False])
+    transpose = [[] for _ in reverse]
+    channels = []
+    for i, row in enumerate(supported):
+        for j in row:
+            transpose[j].append(i)
+            if len(row) > 1:
+                channels.append((forward[i] == j, reverse[j] == i))
+
+    required = []
+    for sources, domains in ((forward, supported), (reverse, transpose)):
+        for x, kept in zip(sources, domains):
+            if len(kept) == 1:
+                if x.lb != x.ub:
+                    required.append(x == kept[0])
+                continue
+            if x.lb < kept[0]:
+                required.append(x >= kept[0])
+            if x.ub > kept[-1]:
+                required.append(x <= kept[-1])
+            for a, b in zip(kept, kept[1:]):
+                required.extend(~(x == v) for v in range(a + 1, b))
 
     def positive():
         parts = list(required)
@@ -63,18 +115,41 @@ def all_different_except(model, items, excluded=(0,)):
         raise TypeError('Excluded values must be integers.')
     excluded = set(map(int, excluded))
     parts = []
+    unique = {}
+    repeated = set()
+    for x in items:
+        if id(x) in unique:
+            repeated.add(id(x))
+        unique[id(x)] = x
+    for key in repeated:
+        x = unique.pop(key)
+        if not any(x.lb <= v <= x.ub for v in excluded):
+            return _group(model, [False])
+        parts.append(_excluded(model, x, excluded))
+    items = tuple(unique.values())
+    supported = _supported_intervals(items, excluded)
+    if supported is None:
+        return _group(model, [False])
+    for x, runs in zip(items, supported):
+        if runs != [(x.lb, x.ub)]:
+            parts.append(x._allowed_runs(runs))
     if any(x._binary_primary for x in items) or sum(x.ub-x.lb+1 for x in items) > 4*len(items)**2:
         for i, x in enumerate(items[:-1]):
-            excluded_x = _excluded(model, x, excluded)
-            for y in items[i+1:]:
-                # Equal pairs are allowed only at an excluded value.
-                parts.append((x != y).only_if(~excluded_x))
+            guard = None
+            for j in range(i + 1, len(items)):
+                if not any(b - a + 1 > len(excluded) or any(v not in excluded for v in range(a, b + 1))
+                           for a, b in _intersections(supported[i], supported[j])):
+                    continue
+                if guard is None:
+                    guard = ~_excluded(model, x, excluded)
+                parts.append((x != items[j]).only_if(guard))
     else:
         columns = {}
-        for x in items:
-            for value in range(x.lb, x.ub+1):
-                if value not in excluded:
-                    columns.setdefault(value, []).append(x)
+        for x, runs in zip(items, supported):
+            for lo, hi in runs:
+                for value in range(lo, hi + 1):
+                    if value not in excluded:
+                        columns.setdefault(value, []).append(x)
         parts.extend(sum(x == v for x in owners) <= 1 for v, owners in columns.items() if len(owners)>1)
     return _group(model, parts)
 
@@ -122,6 +197,24 @@ def all_equal_except(model, items, excluded=(0,)):
             model, positive, lambda: (count() >= 2).clauses(),
             iff_builder=lambda flag: (count() <= 1).iff(flag),
         )
+
+    if len(items) >= 5 and all(x._binary_primary and x.lb == items[0].lb for x in items):
+        def anchor(flag=None):
+            # A violation has both an included match and an included mismatch.
+            representative = model.int(model._reserve_name(None), items[0].lb, max(x.ub for x in items))
+            matches, differences = [], []
+            for x in items:
+                same = _defined(model, x == representative)
+                included = ~_excluded(model, x, excluded_values)
+                matches.append(_and_indicator(model, included, same))
+                differences.append(_and_indicator(model, included, ~same))
+            guard = [] if flag is None else [flag]
+            parts = [Clause(model, guard + matches), Clause(model, guard + differences)]
+            if flag is not None:
+                parts.extend(Clause(model, [~flag, ~d]) for d in differences)
+            return ClauseGroup(model, parts)
+
+        return _BooleanComposition(model, positive, anchor, iff_builder=anchor)
 
     def negative():
         witnesses = []

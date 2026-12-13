@@ -1,5 +1,6 @@
 from collections import deque
 
+from hermax.internal._clause_storage import ClauseStorage
 from .. import _binary_integer
 
 
@@ -122,14 +123,95 @@ def filter_domains(domains):
     return supported
 
 
-def _matching_filter(domains):
+def integer_pairwise_rows(model, items):
+    rows = ClauseStorage()
+    supported = _supported_intervals(items)
+    if supported is None:
+        rows.append(())
+        return rows
+
+    # Pruning belongs to the guarded positive relation, never to the variables.
+    for item, runs in zip(items, supported):
+        if runs != [(item.lb, item.ub)]:
+            rows.extend(item._allowed_runs(runs)._enforcement_rows())
+
+    for i, left in enumerate(items):
+        for j in range(i + 1, len(items)):
+            right = items[j]
+            if left.ub < right.lb or right.ub < left.lb:
+                continue
+            common = _intersections(supported[i], supported[j])
+            if (left._binary_primary or right._binary_primary
+                    or left._threshold_lits is right._threshold_lits):
+                if next(common, None) is not None:
+                    rows.extend((left != right)._enforcement_rows())
+                continue
+            # Keep the original ladder boundaries even at a pruned endpoint.
+            for lo, hi in common:
+                for value in range(lo, hi + 1):
+                    rows.append(tuple(-model._lit_to_dimacs(atom) for x in (left, right)
+                                      for atom in x._exact_value_atoms(value)))
+    return rows
+
+
+def _supported_intervals(items, excluded=()):
+    """Match blocks of interchangeable values without expanding integer domains."""
+    bounds = [(x.lb, x.ub) for x in items]
+    if all(hi - lo + 1 >= len(items) or any(lo <= v <= hi for v in excluded)
+           for lo, hi in bounds):
+        return [[pair] for pair in bounds]
+    if all(pair == bounds[0] for pair in bounds):
+        return None
+    edges = sorted({v for lo, hi in bounds for v in (lo, hi + 1)})
+    index = {v: i for i, v in enumerate(edges)}
+    domains = [range(index[lo], index[hi + 1]) for lo, hi in bounds]
+    capacities = [b - a for a, b in zip(edges, edges[1:])]
+    # All values in a block have identical owners. An exception in
+    # that block gives it unlimited capacity for this matching.
+    if excluded:
+        from bisect import bisect_right
+        for v in excluded:
+            if edges[0] <= v < edges[-1]:
+                capacities[bisect_right(edges, v) - 1] = len(items)
+    analysis = _matching_filter(domains, capacities)
+    if analysis is None:
+        return None
+    supported = []
+    for blocks in analysis[0]:
+        runs = []
+        for block in blocks:
+            lo, hi = edges[block], edges[block + 1] - 1
+            if runs and runs[-1][1] + 1 == lo:
+                lo = runs.pop()[0]
+            runs.append((lo, hi))
+        supported.append(runs)
+    return supported
+
+
+def _intersections(left, right):
+    """Yield intersections of sorted, disjoint runs."""
+    i = j = 0
+    while i < len(left) and j < len(right):
+        a, b = left[i]
+        c, d = right[j]
+        if a <= d and c <= b:
+            yield max(a, c), min(b, d)
+        if b <= d:
+            i += 1
+        if d <= b:
+            j += 1
+
+
+def _matching_filter(domains, capacities=None, minimum=None):
     n = len(domains)
     values = tuple(dict.fromkeys(value for domain in domains for value in domain))
     indices = {value: i for i, value in enumerate(values)}
     rows = [[indices[value] for value in domain] for domain in domains]
-    owner = [-1] * len(values)
+    limits = [1] * len(values) if capacities is None else [capacities[v] for v in values]
+    owners = [[] for _ in values]
     match = [-1] * n
-    for start in range(n):
+
+    def augment(start, cap):
         queue = deque([start])
         via = {}
         end = -1
@@ -139,18 +221,36 @@ def _matching_filter(domains):
                 if value in via:
                     continue
                 via[value] = x
-                if owner[value] < 0:
+                if len(owners[value]) < cap[value]:
                     end = value
                     break
-                queue.append(owner[value])
+                queue.extend(owners[value])
         if end < 0:
-            return None
+            return False
         while end >= 0:
             x = via[end]
             previous = match[x]
             match[x] = end
-            owner[end] = x
+            if previous >= 0:
+                owners[previous].remove(x)
+            owners[end].append(x)
             end = previous
+        return True
+
+    if minimum is not None:
+        # Fill mandatory slots first. Later augmentations preserve their loads.
+        lower = [minimum[v] for v in values]
+        remaining = sum(minimum.values())
+        for i in range(n):
+            if remaining == 0:
+                break
+            if augment(i, lower):
+                remaining -= 1
+        if remaining:
+            return None
+    for start in range(n):
+        if match[start] < 0 and not augment(start, limits):
+            return None
 
     graph = [[] for _ in range(n + len(values))]
     reverse = [[] for _ in graph]
@@ -161,7 +261,20 @@ def _matching_filter(domains):
             reverse[b].append(a)
 
     # Alternating paths to spare values and alternating cycles preserve support.
-    reachable = {n + value for value, x in enumerate(owner) if x < 0}
+    reachable = {n + value for value, xs in enumerate(owners) if len(xs) < limits[value]}
+    if minimum is not None:
+        # A spare slot can exchange load only with a column above its minimum.
+        sink = len(graph)
+        graph.append([])
+        reverse.append([])
+        for node in reachable:
+            graph[node].append(sink)
+            reverse[sink].append(node)
+        for v, xs in enumerate(owners):
+            if len(xs) > lower[v]:
+                graph[sink].append(n + v)
+                reverse[n + v].append(sink)
+        reachable.clear()
     stack = list(reachable)
     while stack:
         for node in reverse[stack.pop()]:
@@ -202,5 +315,7 @@ def _matching_filter(domains):
         kept = [values[v] for v in row if match[x] == v or n + v in reachable
                 or component[x] == component[n + v]]
         supported.append(domains[x] if len(kept) == len(row) else kept)
+    if minimum is not None:
+        return supported, None
     required = {value for i, value in enumerate(values) if n + i not in reachable}
     return supported, required

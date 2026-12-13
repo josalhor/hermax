@@ -41,8 +41,10 @@ def test_matching_filter_skips_wide_domains_that_cannot_prune():
     [(1, 1), (3, 3), (0, 4)],  # Multiple separate forbidden intervals.
     [(0, 1), (0, 1), (8, 9), (8, 9)],  # Two separate permutations.
 ])
-def test_integer_filtering_truth_table_and_gating(backend, mode, domains):
+@pytest.mark.parametrize('threshold', [None, 2, 3])
+def test_integer_filtering_truth_table_and_gating(backend, mode, domains, threshold):
     m = Model()
+    m.set_integer_binary_threshold(threshold)
     xs = m.vector([m.int(f'x{i}', lb, ub) for i, (lb, ub) in enumerate(domains)])
     gate = m.bool('gate')
     condition = xs.all_different(backend=backend)

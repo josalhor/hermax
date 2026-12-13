@@ -14,6 +14,9 @@ def test_automatic_amo_size_and_reserved_ids(count, equality):
     if count <= cutoff:
         assert cnf.nv == 2000
         assert len(cnf.clauses) == count * (count - 1) // 2 + equality
+    elif count == 1024:
+        assert cnf.nv == 2000 + 126
+        assert len(cnf.clauses) == 2298
     else:
         assert cnf.nv == 2000 + count - 1
         assert len(cnf.clauses) == 3 * count - 3
@@ -106,3 +109,16 @@ def test_complementary_amo_has_only_necessary_units(lits, expected, equality):
             count = sum(values[abs(lit) - 1] == (lit > 0) for lit in lits)
             assumptions = [i if value else -i for i, value in enumerate(values, 1)]
             assert solver.solve(assumptions=assumptions) == (count == 1 if equality else count <= 1)
+
+
+@pytest.mark.parametrize("equality", [False, True])
+def test_closed_product_signed_partial_row(equality):
+    lits = [i if i % 2 else -i for i in range(1, 250)]
+    cnf = encode_amo(lits, top_id=249, equality=equality)
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        assert solver.solve(assumptions=[-lit for lit in lits]) == (not equality)
+        assert not solver.solve(assumptions=[lits[0], lits[-1]])
+        ok, fixed = solver.propagate(assumptions=[lits[-1]])
+        assert ok and set(-lit for lit in lits[:-1]) <= set(fixed)
+        if equality:
+            assert lits[-1] in solver.propagate(assumptions=[-lit for lit in lits[:-1]])[1]

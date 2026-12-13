@@ -141,3 +141,23 @@ def test_maximum_nvalue_permutation_with_offsets_and_constants(binary):
     for a, b, bit in product(range(-2, 2), range(-1, 2), [False, True]):
         assumptions = [x == a, y == b, flag if bit else ~flag]
         assert m.solve(assumptions=assumptions).ok == (bit == (len({-2, a, 0, b}) == 4))
+
+
+def test_nvalue_tight_maximum_allows_repetitions():
+    m = Model()
+    x, y, z = m.int_vector("x", 3, 0, 2)
+    count = m.nvalue([x, y, z, x], excluded=[0])
+    assert (count.lb, count.ub) == (0, 2)
+    m &= count == 2
+    assert m.solve(assumptions=[x == 1, y == 1, z == 2]).ok
+    assert not m.solve(assumptions=[x == 0, y == 1, z == 1]).ok
+
+
+def test_open_gcc_forced_count_preserves_escape_and_negative_branch():
+    m = Model()
+    x, y = m.int("x", 0, 1), m.int("y", 1, 2)
+    flag = m.bool()
+    m &= m.gcc([x, y], [0, 1], [1, 0]).iff(flag)
+    for a, b, bit in product((0, 1), (1, 2), (False, True)):
+        result = m.solve(assumptions=[x == a, y == b, flag if bit else ~flag])
+        assert result.ok == (bit == (a == 0 and b == 2))

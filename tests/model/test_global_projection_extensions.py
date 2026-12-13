@@ -92,3 +92,64 @@ def test_unposted_ends_and_validation(model):
     assert m.solve().ok
     m &= ~~constraint
     assert not m.solve().ok
+
+
+def test_reservoir_carries_level_across_separated_windows(model):
+    m = model
+    x, y = m.int("x", -2, 0), m.int("y", 8, 10)
+    p = m.bool()
+    relation = m.reservoir([-2, -1, 0, x, 8, 9, 10, y],
+                           [1, 1, 1, -2, -1, -1, -1, 2], -1, 2,
+                           presence=[True, p, True, True, True, p, True, True])
+
+    def valid(a, b, active):
+        events = [(-2, 1), (-1, active), (0, 1), (a, -2),
+                  (8, -1), (9, -active), (10, -1), (b, 2)]
+        return all(-1 <= sum(d for t, d in events if t <= tick) <= 2 for tick, _ in events)
+
+    check_projection(m, [x, y, m.as_int(p)], relation, valid)
+
+
+def test_regular_reuses_label_gate_across_repeated_positions(model):
+    m = model
+    x = m.int("x", 0, 2)
+    edges = [(0, 0, 0), (0, 2, 0)]
+    check_projection(m, [x], m.regular([x, x], edges, 0, [0]), lambda v: v != 1)
+
+
+def test_regular_complete_selector_partition(model):
+    m = model
+    x, y = m.int_vector("x", 2, 0, 2)
+    edges = [(0, v, v + 1) for v in range(3)] + [(v + 1, v, 4) for v in range(3)]
+    check_projection(m, [x, y], m.regular([x, y], edges, 0, [4]), lambda a, b: a == b)
+
+
+def test_element_repeated_axis_uses_shorter_dimension(model):
+    m = model
+    i, x = m.int("i", -1, 3), m.int("x", -1, 1)
+    lookup = m.nd_element([[x, 7, 7], [7, -2, 7]], [i, i])
+    check_projection(m, [i, x], lookup != 0,
+                     lambda j, v: j == 1 or (j == 0 and v != 0))
+
+
+def test_element_identical_slices_still_require_valid_indices(model):
+    m = model
+    i, j = m.int_vector("i", 2, -1, 2)
+    lookup = m.nd_element([[3, -2], [3, -2]], [i, j])
+    check_projection(m, [i, j], lookup.value == 0,
+                     lambda a, b: not (0 <= a < 2 and 0 <= b < 2))
+
+
+def test_repeated_exception_and_inverse_with_forced_pair(model):
+    m = model
+    x, y = m.int_vector("v", 2, -1, 2)
+    check_projection(m, [x, y], m.all_different_except([x, x, y], [-1, 2]),
+                     lambda a, b: a in (-1, 2))
+    check_projection(m, [x, y], m.inverse([x, 0], [1, y]),
+                     lambda a, b: a == 1 and b == 0)
+
+
+def test_among_large_descending_range(model):
+    x = model.int("x", -2, 2)
+    count = model.among([x, x], range(10**12, -1, -1))
+    check_projection(model, [x], count == 2, lambda v: v >= 0)

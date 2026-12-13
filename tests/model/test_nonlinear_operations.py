@@ -185,3 +185,29 @@ def test_foreign_models_invalid_types_and_operator_guidance():
     with pytest.raises(TypeError):abs(.5*m.bool('b'))
     with pytest.raises(TypeError,match=r'model.product'):x*x
     with pytest.raises(TypeError,match=r'model.product'):m.bool('c')*x
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_product_comparisons_and_later_materialization(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x, y = m.int('x', -3, 4), m.int('y', -2, 3)
+    p = m.product(x, y)
+    named = m.product(y, x, name='p')
+    guard = m.bool()
+    m &= (named <= -3).iff(guard)
+    m &= (p == 6).only_if(~guard)
+    try:
+        first = m.solve(assumptions=[x == 2, y == -2], incremental=True, backend='sat')
+        assert first.ok and first[guard] and first[p] == first[named] == -4
+        assert not m.solve(assumptions=[x == 0], incremental=True, backend='sat').ok
+        # A new comparison after compilation must also be exact.
+        assert not m.solve(assumptions=[guard, p > 0], incremental=True, backend='sat').ok
+        m.set_integer_binary_threshold(2 if threshold is None else None)
+        m &= named + x == 8
+        last = m.solve(incremental=True, backend='sat')
+        assert last.ok and (last[x], last[y], last[p]) == (2, 3, 6)
+        assert p.encoding == ('order' if threshold is None else 'binary')
+        assert first[p] == first[named] == -4
+    finally:
+        m.close_incremental()

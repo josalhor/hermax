@@ -109,6 +109,53 @@ def merge_thresholds(model, chains, thresholds, *, shared=False):
     return list(clauses), dict(outputs)
 
 
+def _prefer_triples(model, inputs, shared):
+    # Including the rank links, a ternary merge saves one literal over
+    # two binary merges. Each leftover linked pair costs two extra.
+    n = len(inputs)
+    triples = pairs = 0
+    while n > 1:
+        groups, remainder = divmod(n, 3)
+        triples += groups
+        pairs += remainder == 2
+        n = groups + bool(remainder)
+    if triples < 2 * pairs:
+        return False
+    ids = [model._lit_to_dimacs(x) for x in inputs]
+    if len(set(map(abs, ids))) != len(ids):
+        return False
+    if shared:
+        # Any cached binary subtree needs a previously defined leaf pair.
+        for a, b in zip(ids[::2], ids[1::2]):
+            lo, hi = sorted((a, b))
+            if (model._definitions.lookup(("circuit_and", (lo, hi))) is not None or
+                    model._definitions.lookup(("circuit_and", (-hi, -lo))) is not None):
+                return False
+    return True
+
+
+def _triple_thresholds(circuit, inputs, thresholds):
+    rows = [(lit, False) for lit in inputs]
+    while len(rows) > 1:
+        merged = []
+        for i in range(0, len(rows), 3):
+            group = rows[i:i + 3]
+            if len(group) == 1:
+                merged.extend(group)
+                continue
+            first = (circuit.or_many(a for a, _ in group)
+                     if len(rows) > 3 or 1 in thresholds else None)
+            if len(group) == 2:
+                second = circuit.second(*group[0], *group[1])
+            else:
+                second = circuit.second_of_three(group)
+            if first is not None:
+                circuit.link_ranks(first, second)
+            merged.append((first, second))
+        rows = merged
+    return circuit.clauses, {rank: rows[0][rank - 1] for rank in thresholds}
+
+
 def _build_thresholds(model, chains, thresholds, circuit):
     thresholds = sorted(set(thresholds))
     if not thresholds:
@@ -133,6 +180,10 @@ def _build_thresholds(model, chains, thresholds, circuit):
         for lower, upper in zip(thresholds, thresholds[1:]):
             _append_implication(clauses, model, inverted[upper], inverted[lower])
         return clauses, inverted
+    if limit == 2 and all(len(row) == 1 for row in chains):
+        inputs = [row[0] for row in chains]
+        if _prefer_triples(model, inputs, circuit.shared):
+            return _triple_thresholds(circuit, inputs, thresholds)
     nodes = {}
     next_id = max(abs(model._lit_to_dimacs(lit)) for row in chains for lit in row) + 1
 

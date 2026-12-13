@@ -8,6 +8,9 @@ from .._binary_integer import compile_pb
 
 _PRODUCT_TABLE_PAIRS = 64
 _SQUARE_TABLE_VALUES = 32
+# Bound work before falling back to the shared product encoding.
+_PRODUCT_MAX_CUTS = 4
+_PRODUCT_MAX_RUNS = 64
 
 
 def _validate(model, value):
@@ -87,6 +90,8 @@ def _linear_integer(model, value):
 
 
 def _named(result, name):
+    if name is not None and isinstance(result, _Product):
+        return _Product(result._left, result._right, result.lb, result.ub, name, result)
     return result if name is None else IntVar._from_offset(result, 0, name)
 
 
@@ -160,27 +165,181 @@ def product(model, left, right, name=None):
         lo, hi = min(corners), max(corners)
         if square:
             lo = 0 if a.lb <= 0 <= a.ub else min(a.lb*a.lb, a.ub*a.ub)
+        if not square:
+            return _Product(a, b, lo, hi, model._reserve_name(None))
         out = model.int(model._reserve_name(None), lo, hi)
-        if square and a.ub-a.lb+1 <= _SQUARE_TABLE_VALUES:
-            definition = model.table([a, out], allowed=[(v, v*v) for v in range(a.lb, a.ub+1)])
-        elif (a.ub-a.lb+1)*(b.ub-b.lb+1) <= _PRODUCT_TABLE_PAIRS:
-            definition = model.table([a, b, out], allowed=[(x,y,x*y) for x in range(a.lb,a.ub+1) for y in range(b.lb,b.ub+1)])
-        else:
-            from ..expressions import sum_expr
-            ax, by = a._get_binary_view(), b._get_binary_view()
-            terms = [a.lb*b.lb]
-            terms.extend((b.lb << i)*model._dimacs_to_lit(bit) for i,bit in enumerate(ax) if b.lb)
-            terms.extend((a.lb << j)*model._dimacs_to_lit(bit) for j,bit in enumerate(by) if a.lb)
-            for i, x in enumerate(ax):
-                for j, y in enumerate(by):
-                    gate = _and(model, x, y)
-                    if gate is not None:
-                        terms.append((1 << (i+j))*gate)
-            definition = compile_pb(model, PBExpr.from_item(out), '==', sum_expr(terms))
-        out._register_value_definition(definition)
+        _define_product(model, out, a, b, square=True)
         return out
 
     return _named(model._operation_cache.get_or_create(key, build), name)
+
+
+def _define_product(model, out, a, b, square=False):
+    if square and a.ub-a.lb+1 <= _SQUARE_TABLE_VALUES:
+        definition = model.table([a, out], allowed=[(v, v*v) for v in range(a.lb, a.ub+1)])
+    elif (a.ub-a.lb+1)*(b.ub-b.lb+1) <= _PRODUCT_TABLE_PAIRS:
+        definition = model.table([a, b, out], allowed=[(x,y,x*y) for x in range(a.lb,a.ub+1) for y in range(b.lb,b.ub+1)])
+    else:
+        from ..expressions import sum_expr
+        ax, by = a._get_binary_view(), b._get_binary_view()
+        terms = [a.lb*b.lb]
+        terms.extend((b.lb << i)*model._dimacs_to_lit(bit) for i,bit in enumerate(ax) if b.lb)
+        terms.extend((a.lb << j)*model._dimacs_to_lit(bit) for j,bit in enumerate(by) if a.lb)
+        for i, x in enumerate(ax):
+            for j, y in enumerate(by):
+                gate = _and(model, x, y)
+                if gate is not None:
+                    terms.append((1 << (i+j))*gate)
+        definition = compile_pb(model, PBExpr.from_item(out), '==', sum_expr(terms))
+    out._register_value_definition(definition)
+
+
+class _Product(IntVar):
+    """Integer whose encoding slots are initialized on first use of its bits."""
+
+    __slots__ = ("_left", "_right", "_source", "_binary", "_ready", "_cuts", "_compiled")
+
+    def __init__(self, left, right, lb, ub, name, source=None):
+        self._model = model = left._model
+        model._reserve_container_name(name)
+        self.name, self.lb, self.ub = name, lb, ub
+        self._left, self._right = left, right
+        self._source = source
+        self._ready = False
+        self._compiled = 0
+        threshold = model._binary_min_domain
+        self._binary = threshold is not None and ub - lb + 1 >= threshold
+        self._cuts = {} if source is None else source._cuts
+        if source is None:
+            model._pending_products.append(self)
+
+    @property
+    def encoding(self):
+        if self._source is not None:
+            return self._source.encoding
+        return "binary" if self._binary else "order"
+
+    def _decode(self, assignment):
+        # Works even for solutions saved before the bits were allocated.
+        return assignment[self._left] * assignment[self._right]
+
+    def __getattr__(self, name):
+        if name not in IntVar.__slots__:
+            raise AttributeError(name)
+        self._materialize()
+        return object.__getattribute__(self, name)
+
+    def _materialize(self):
+        if self._ready:
+            return
+        if self._source is not None:
+            self._initialize_offset(self._source, 0, self.name)
+            self._ready = True
+            return
+        self._allocate_encoding(self._model, self.name, self.lb, self.ub, self._binary)
+        self._ready = True
+        _define_product(self._model, self, self._left, self._right)
+
+    def _compile_product(self):
+        # If arithmetic needs the integer, reuse its bits for every pending
+        # comparison. Previously exported comparisons are already exact.
+        if not self._cuts:
+            self._materialize()
+        model = self._model
+        for i, (k, signal) in enumerate(self._cuts.items()):
+            if i < self._compiled:
+                continue
+            if self._ready or not _project_le(self, k, signal):
+                self._materialize()
+                above = super()._cmp_lit(">=", k + 1)
+                model._hard.extend((Clause(model, [above, signal]), Clause(model, [~above, ~signal])))
+            else:
+                for other, previous in self._cuts.items():
+                    if other == k:
+                        break
+                    pair = [~previous, signal] if other < k else [~signal, previous]
+                    model._hard.append(Clause(model, pair))
+            self._compiled += 1
+
+    def _cmp_lit(self, tag, value):
+        if self._source is not None:
+            return self._source._cmp_lit(tag, value)
+        k = value - int(tag in ("<", ">="))
+        if k not in self._cuts and not self._ready:
+            if k < self.lb or k >= self.ub:
+                return self._model._get_bool_constant_literal((k >= self.ub) == (tag in ("<", "<=")))
+            if len(self._cuts) >= _PRODUCT_MAX_CUTS:
+                self._materialize()
+                return super()._cmp_lit(tag, value)
+            if self._compiled and self._compiled == len(self._cuts):
+                self._model._pending_products.append(self)
+            self._cuts[k] = self._model._predicate_bool(lambda result: result[self] <= k)
+        if k in self._cuts:
+            return self._cuts[k] if tag in ("<", "<=") else ~self._cuts[k]
+        return super()._cmp_lit(tag, value)
+
+    def __eq__(self, value):
+        if type(value) is int and self.lb <= value <= self.ub:
+            if self._source is not None:
+                return self._source == value
+            if not self._ready:
+                from .common import _and_indicator
+                return _and_indicator(self._model, self >= value, self <= value)
+        return super().__eq__(value)
+
+
+def _project_le(out, k, signal):
+    """Split by sign and cover each monotone region with threshold clauses."""
+    model = out._model
+    # For nonnegative k encode xy >= k+1 with equal signs. For negative
+    # k encode xy <= k with opposite signs. Each event needs |xy| >= target.
+    root = -signal.id if k >= 0 else signal.id
+    x, y = out._left, out._right
+    target = k + 1 if k >= 0 else -k
+    plans = []
+    for sx in (1, -1):
+        sy = sx if k >= 0 else -sx
+        lo, hi = (x.lb, x.ub) if sx > 0 else (-x.ub, -x.lb)
+        yl, yh = (y.lb, y.ub) if sy > 0 else (-y.ub, -y.lb)
+        if max(hi, 0) * max(yh, 0) < target:
+            continue
+        # The required y magnitude is constant across each quotient run.
+        start = max(lo, (target - 1) // yh + 1)
+        runs = []
+        while start <= hi:
+            q = (target - 1) // start
+            end = hi if q < yl or not q else min(hi, (target - 1) // q)
+            runs.append((start, end, q + 1))
+            if len(runs) > _PRODUCT_MAX_RUNS:
+                return False
+            start = end + 1
+        plans.append((sx, sy, lo, hi, yl, runs))
+
+    def threshold(var, sign, t):
+        return model._lit_to_dimacs(var >= t if sign > 0 else var <= -t)
+
+    events, rows = [], []
+    for sx, sy, lo, hi, yl, runs in plans:
+        event = root if len(plans) == 1 else model.fresh_internal_bool().id
+        if runs[0][0] > lo:
+            rows.append((-event, threshold(x, sx, runs[0][0])))
+        for start, end, cut in runs:
+            # Lower corner implies success. Upper corner implies failure.
+            row = [event]
+            if start > lo:
+                row.append(-threshold(x, sx, start))
+            if cut > yl:
+                ybit = threshold(y, sy, cut)
+                row.append(-ybit)
+                rows.append((-event, ybit, threshold(x, sx, end + 1))
+                            if end < hi else (-event, ybit))
+            rows.append(tuple(row))
+        events.append(event)
+    if len(events) > 1:
+        rows.extend((-event, root) for event in events)
+        rows.append((-root, *events))
+    model._register_literal_definition(signal, ClauseGroup._from_dimacs_trusted(model, rows))
+    return True
 
 
 def absolute(model, source, name=None):

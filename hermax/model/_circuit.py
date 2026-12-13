@@ -155,6 +155,31 @@ class ExactCircuit:
             lambda out: ((-c, -a, out), (-c, a, -out), (c, -b, out), (c, b, -out)),
         )
 
+    def link_ranks(self, first, second):
+        # Expose monotonicity even when the child counts are unresolved.
+        row = (-self._dim(second), self._dim(first))
+        if self.shared:
+            self._definitions.append(row)
+        else:
+            self.clauses.append(Clause._from_dimacs_trusted(self.model, row))
+
+    def second_of_three(self, group):
+        children = tuple(sorted((self._dim(a), self._dim(b) if b is not False else 0)
+                                for a, b in group))
+
+        def rows(out):
+            for i, (_, second) in enumerate(children):
+                left = children[i - 1][0]
+                right = children[i - 2][0]
+                yield -left, -right, out
+                if second:
+                    yield -second, out
+                    yield -out, second, left, right
+                else:
+                    yield -out, left, right
+
+        return self.define(("circuit_second_three", children), rows)
+
     def second(self, a,b,c,d):
         # The child signals satisfy b => a and d => c.
         # This is an exact definition relative to those ladder invariants.

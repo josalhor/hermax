@@ -1,11 +1,131 @@
 """Simultaneous reservoir events."""
 
+from bisect import bisect_right
+from collections import defaultdict
+from itertools import accumulate
 from numbers import Integral
 
 from .._circuit import ExactCircuit
 from ..expressions import PBExpr, sum_expr
 from .common import _boolean_inputs, _group, _integer_items
 from .cumulative import _order_indicator
+
+
+def _jump_bounds(model, events):
+    """Bound a simultaneous jump, accounting for opposite flag polarities."""
+    constant = 0
+    weights = defaultdict(int)
+    for _, demand, flag in events:
+        if flag is True:
+            constant += demand
+        else:
+            lit = model._lit_to_dimacs(flag)
+            if lit < 0:
+                constant += demand
+                demand = -demand
+            weights[abs(lit)] += demand
+    return (constant + sum(min(0, w) for w in weights.values()),
+            constant + sum(max(0, w) for w in weights.values()))
+
+
+def _profile(groups, sign):
+    """Upper bound on sign * level. Positive jumps enter early, negative ones late."""
+    changes = defaultdict(int)
+    for time, low, high in groups:
+        jump = high if sign > 0 else -low
+        changes[time.lb] += max(0, jump)
+        changes[time.ub] += min(0, jump)
+
+    points = sorted(changes)
+    levels = list(accumulate((changes[t] for t in points), initial=0))
+    # Range maxima over endpoint indices, independent of the horizon.
+    n = len(levels)
+    tree = [0] * n + levels
+    for i in range(n - 1, 0, -1):
+        tree[i] = max(tree[2 * i], tree[2 * i + 1])
+
+    def peak(start, end):
+        left = n + bisect_right(points, start)
+        if start == end:
+            return tree[left]
+        right = n + bisect_right(points, end)
+        result = tree[left]
+        while left <= right:
+            if left % 2:
+                result = max(result, tree[left])
+                left += 1
+            if not right % 2:
+                result = max(result, tree[right])
+                right -= 1
+            left //= 2
+            right //= 2
+        return result
+
+    return peak
+
+
+def _checks(model, events, minimum, maximum):
+    grouped = defaultdict(list)
+    for event in events:
+        grouped[id(event[0])].append(event)
+    groups = [(row[0][0], *_jump_bounds(model, row)) for row in grouped.values()]
+    groups.sort(key=lambda group: group[0].lb)
+    # Windows that touch can fire simultaneously and must stay together.
+    blocks = []
+    earliest = end = groups[0][0].lb
+    for i, (time, _, _) in enumerate(groups):
+        if time.lb > end:
+            blocks.append((i, end))
+        end = max(end, time.ub)
+    latest = end
+    blocks.append((len(groups), latest))
+    flags = [abs(model._lit_to_dimacs(p)) for _, _, p in events if p is not True]
+    shared = len(set(flags)) < len(flags)
+    final_low, final_high = _jump_bounds(model, events)
+    # Checkpoints are (event index, strict offset) or (None, fixed tick).
+    checks = defaultdict(list)
+    for sign, limit in ((1, maximum), (-1, -minimum)):
+        peak = _profile(groups, sign)
+        if peak(earliest, latest) <= limit:
+            continue
+        jumps = [(t, lo, hi) if sign > 0 else (t, -hi, -lo) for t, lo, hi in groups]
+        if latest - earliest + 1 <= len(events):
+            for tick in range(earliest, latest + 1):
+                if peak(tick, tick) > limit and any(
+                        hi > 0 and t.lb <= tick <= t.ub for t, _, hi in jumps):
+                    checks[None, tick].append(sign)
+            continue
+
+        after, before, local = [], [], []
+        start = 0
+        for stop, end in blocks:
+            forward, reverse = [], []
+            for i in range(start, stop):
+                t, lo, hi = jumps[i]
+                if hi > 0 and peak(t.lb, t.ub) > limit:
+                    forward.append((i, 0))
+                # Immediately before this time the anchor group is absent.
+                if lo < 0 and (peak(t.lb - 1, t.lb - 1) > limit or
+                               (t.lb < t.ub and peak(t.lb, t.ub - 1) - max(0, hi) > limit)):
+                    reverse.append((i, 1))
+            after.extend(forward)
+            before.extend(reverse)
+            # A violation ends at a correcting jump or persists to the
+            # boundary. Boundary checks include the entire preceding history.
+            if end < latest:
+                if peak(end, end) > limit:
+                    reverse.append((None, end))
+            elif (final_high if sign > 0 else -final_low) > limit:
+                if shared:
+                    checks[None, latest].append(sign)
+                else:
+                    reverse.append((None, latest))
+                    before.append((None, latest))
+            local.extend(min(forward, reverse, key=len))
+            start = stop
+        for key in min(after, before, local, key=len):
+            checks[key].append(sign)
+    return groups, checks
 
 
 def reservoir(model, times, demands, minimum, maximum, presence):
@@ -31,32 +151,22 @@ def reservoir(model, times, demands, minimum, maximum, presence):
         level = sum_expr((d * present for _, d, present in events), PBExpr(model, []))
         return _group(model, bounds(level))
 
-    earliest = min(time.lb for time, _, _ in events)
-    latest = max(time.ub for time, _, _ in events)
+    groups, checks = _checks(model, events, int(minimum), int(maximum))
     parts = []
     with ExactCircuit(model, shared=True) as circuit:
-        if latest - earliest + 1 <= len(events):
-            for t in range(earliest, latest + 1):
-                level = sum_expr((d * circuit.and2(present, time <= t)
-                                  for time, d, present in events), PBExpr(model, []))
-                parts.extend(bounds(level))
-        else:
-            # A new upper (lower) violation needs a positive (negative)
-            # event at that time, even when several events coincide.
-            # Shared presence literals can cancel or reinforce one another.
-            # The final level exposes those dependencies without time tests.
-            flags = [abs(model._lit_to_dimacs(p)) for _, _, p in events if p is not True]
-            if len(set(flags)) < len(flags):
-                total = sum_expr((d * p for _, d, p in events), PBExpr(model, []))
-                parts.extend(bounds(total))
-            checkpoints = {}
-            for time, demand, _ in events:
-                checkpoints.setdefault(id(time), (time, set()))[1].add(demand > 0)
-            for checkpoint, signs in checkpoints.values():
-                level = sum_expr((d * circuit.and2(present, _order_indicator(model, time, checkpoint))
-                                  for time, d, present in events), PBExpr(model, []))
-                if True in signs:
-                    parts.append(level <= int(maximum))
-                if False in signs:
-                    parts.append(level >= int(minimum))
+        for (index, offset), signs in checks.items():
+            terms = []
+            for time, demand, present in events:
+                if index is None:
+                    if time.lb > offset:
+                        continue
+                    occurs = True if time.ub <= offset else time <= offset
+                else:
+                    occurs = _order_indicator(model, time, groups[index][0], offset)
+                terms.append(demand * circuit.and2(present, occurs))
+            level = sum_expr(terms, PBExpr(model, []))
+            if 1 in signs:
+                parts.append(level <= int(maximum))
+            if -1 in signs:
+                parts.append(level >= int(minimum))
     return _group(model, parts)

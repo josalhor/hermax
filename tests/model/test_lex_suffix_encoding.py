@@ -52,3 +52,12 @@ def test_repeated_reification_reuses_suffix_definition():
     after=m._top_id(),len(m.to_cnf().clauses)
     assert after[0]==before[0]
     assert after[1]==before[1]+2
+
+
+def test_strict_chain_infeasibility_is_guarded():
+    m = Model()
+    xs = m.int_vector("xs", 3, 0, 1)
+    flag = m.bool()
+    m &= m.lex_chain([[x] for x in xs], strict=True).iff(flag)
+    assert m.solve(assumptions=[~flag, xs[0] == 1]).ok
+    assert not m.solve(assumptions=[flag]).ok

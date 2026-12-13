@@ -1,6 +1,8 @@
 """Cumulative resource constraints with explicit posting and reification."""
 
+from bisect import bisect_right
 from heapq import nlargest, nsmallest
+from itertools import accumulate, combinations
 
 from hermax.internal.operation_cache import _Identity
 
@@ -51,6 +53,65 @@ def _activity_indicator(model, start, duration, time):
         return circuit.and2(begins, ends)
 
 
+def _residual_plan(jobs, capacity):
+    """Conflicting pairs and necessary start checks for positive jobs that fit."""
+    if sum(nlargest(2, (w for _, _, w in jobs))) <= capacity:
+        return None
+    pairs = []
+    for i, j in combinations(range(len(jobs)), 2):
+        s, d, w = jobs[i]
+        other, width, r = jobs[j]
+        if w + r > capacity and s.lb < other.ub + width and other.lb < s.ub + d:
+            pairs.append((i, j))
+    if not pairs:
+        return None
+    if sum(nsmallest(2, (w for _, _, w in jobs))) > capacity:
+        return pairs, []
+
+    # At most one heavy job can run. For each heavy weight include all
+    # compatible light jobs. Between earliest starts the possible active
+    # set only shrinks, so the sweep is independent of the horizon.
+    needed = set()
+    for t in {s.lb for s, _, _ in jobs}:
+        active = [i for i, (s, d, _) in enumerate(jobs) if s.lb <= t < s.ub + d]
+        weights = sorted(jobs[i][2] for i in active)
+        split = bisect_right(weights, capacity // 2)
+        light, heavy = weights[:split], weights[split:]
+        total = list(accumulate(light, initial=0))
+        best = [0]
+        for w in heavy:
+            best.append(max(best[-1], w + total[bisect_right(light, capacity - w)]))
+        for i in active:
+            s, _, w = jobs[i]
+            if i in needed or s.ub < t:
+                continue
+            if 2 * w > capacity:
+                maximum = w + total[bisect_right(light, capacity - w)]
+            else:
+                maximum = max(total[-1], best[bisect_right(heavy, capacity - w)])
+            if maximum > capacity:
+                needed.add(i)
+
+    # At the latest start in an overload every other running job must
+    # overlap this anchor and be compatible with it. Keep only those terms.
+    checks = []
+    for i in sorted(needed):
+        anchor, _, w = jobs[i]
+        candidates = [j for j, (s, d, r) in enumerate(jobs)
+                      if j != i and w + r <= capacity and s.lb <= anchor.ub and anchor.lb < s.ub + d]
+        checks.append((i, candidates))
+    return pairs, checks
+
+
+def _task_load(model, time, jobs):
+    terms = []
+    for start, duration, demand in jobs:
+        active = True if start is time else _activity_indicator(model, start, duration, time)
+        if active is not False:
+            terms.append(demand if active is True else demand * active)
+    return sum_expr(terms)
+
+
 class _CumulativeEncoding:
     def __init__(self, model, jobs, capacity, backend):
         self.model = model
@@ -71,6 +132,36 @@ class _CumulativeEncoding:
             start._binary_primary for start, _, _ in jobs
         )
         self._point_loads = {}
+
+        # Only fixed mandatory jobs on the variable-valued start path.
+        self._residual = None
+        if (self._variable_events and all(w <= capacity for _, _, w in jobs)
+                and not self._cannot_overload()):
+            self._residual = _residual_plan(jobs, capacity)
+
+    def _residual_parts(self):
+        model, jobs, capacity = self.model, self.jobs, self.capacity
+        pairs, checks = self._residual
+
+        def before(left, width, right):
+            # A tight ordering fixes both endpoints. Expose that directly
+            # even when the binary comparator would hide the bound.
+            if left is not right and left.lb + width == right.ub:
+                with ExactCircuit(model, shared=True) as circuit:
+                    return circuit.and2(left == left.lb, right == right.ub)
+            return _order_indicator(model, left, right, width)
+
+        parts = []
+        for i, j in pairs:
+            s, d, _ = jobs[i]
+            other, width, _ = jobs[j]
+            directions = (before(s, d, other), before(other, width, s))
+            parts.append(Clause(model, [lit for lit in directions if lit is not False]))
+        for i, candidates in checks:
+            start, _, demand = jobs[i]
+            load = _task_load(model, start, (jobs[j] for j in candidates))
+            parts.append(load <= capacity - demand)
+        return parts
 
     def _cannot_overload(self):
         if self._redundant is None:
@@ -95,20 +186,7 @@ class _CumulativeEncoding:
         if isinstance(time, IntVar):
             key = id(time)
             if key not in self._point_loads:
-                terms = []
-                m = self.model
-                for start, duration, demand in self.jobs:
-                    if start is time:
-                        terms.append(demand)
-                        continue
-                    active = _activity_indicator(m, start, duration, time)
-                    if active is False:
-                        continue
-                    if active is True:
-                        terms.append(demand)
-                        continue
-                    terms.append(demand * active)
-                self._point_loads[key] = sum_expr(terms)
+                self._point_loads[key] = _task_load(self.model, time, self.jobs)
             return self._point_loads[key]
         terms = []
         m = self.model
@@ -154,12 +232,16 @@ class _CumulativeEncoding:
         if self._cannot_overload():
             self._positive = parts
             return parts
+        demands = [r for _, _, r in self.jobs]
+        exclusive = pairwise_only and sum(nsmallest(2, demands)) > self.capacity
+        if self._residual is not None and not exclusive:
+            self._positive = self._residual_parts()
+            return self._positive
         m._get_bool_constant_literal(True)
         m._get_bool_constant_literal(False)
         if self.capacity == 0:
             self._positive = [False]
             return self._positive
-        demands = [r for _, _, r in self.jobs]
         largest = nlargest(2, demands)
         if len(largest) == 2 and sum(largest) > self.capacity:
             for i, (si, di, ri) in enumerate(self.jobs):
@@ -177,12 +259,10 @@ class _CumulativeEncoding:
                     else:
                         selector = m.bool()
                         parts.extend((left.only_if(selector), right.only_if(~selector)))
-        if pairwise_only and largest[0] <= self.capacity and (
-            len(largest) == 1 or sum(nsmallest(2, demands)) > self.capacity
-        ):
+        if exclusive and largest[0] <= self.capacity:
             # Pairwise exclusion is sufficient when every pair overloads.
-            # Do not cache this posting-only form: reification retains load
-            # circuits so overload can propagate to its result literal.
+            # The selector is only a witness. Reification needs exact signals,
+            # so never cache this posting-only form.
             return parts
         # A load increase can occur only at an actual job start, which is
         # included in the union of possible start times.
@@ -193,6 +273,10 @@ class _CumulativeEncoding:
 
     def negative_parts(self):
         if self._negative is not None:
+            return self._negative
+        if self._residual is not None:
+            violations = [~_defined(self.model, part) for part in self.positive_parts()]
+            self._negative = [Clause(self.model, violations)]
             return self._negative
         if self._cannot_overload():
             self._negative = [False]
@@ -373,8 +457,9 @@ class _CumulativeConstraint(_BooleanComposition):
     def __init__(self, encoding, conditions=()):
         self._encoding = encoding
         self._conditions = conditions
+        exact = isinstance(encoding, _VariableCumulativeEncoding) or encoding._residual is not None
         super().__init__(encoding.model, self._positive_group, self._negative_group,
-                         iff_builder=self._equivalence if isinstance(encoding, _VariableCumulativeEncoding) else None)
+                         iff_builder=self._equivalence if exact else None)
 
     def _equivalence(self, flag):
         violation, = self._encoding.negative_parts()

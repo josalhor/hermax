@@ -952,7 +952,7 @@ class Model:
         "_intvar_threshold_owner_by_litid",
         "_intvar_eq_owner_by_litid",
         "_container_names",
-        "_definitions",
+        "_definitions", "_pending_products",
         "_count_encoder",
         "_anon_counter",
         "_hard",
@@ -972,6 +972,8 @@ class Model:
         "_tier_obj_proxy",
         "_pb_clause_cache",
         "_operation_cache",
+        "_extreme_witnesses",
+        "_lazy_extrema",
         "_structure_facts",
         "_pending_pb_constraints",
         "_auto_commit_pb",
@@ -1009,6 +1011,7 @@ class Model:
         self._intvar_eq_owner_by_litid: dict[int, tuple["IntVar", int]] = {}
         self._container_names: set[str] = set()
         self._definitions = LiteralDefinitions()
+        self._pending_products = []
         self._count_encoder: ExactTotalizerPool | None = None
         self._anon_counter = 0
         self._hard = _ClauseStorage()
@@ -1028,6 +1031,8 @@ class Model:
         self._tier_obj_proxy = _TierObjectiveProxy(self)
         self._pb_clause_cache: dict[tuple, CompiledConstraint] = {}
         self._operation_cache = OperationCache()
+        self._extreme_witnesses = {}
+        self._lazy_extrema = {}
         self._structure_facts = StructureFacts()
         self._pending_pb_constraints: list[_DeferredPBEntry] = []
         self._auto_commit_pb = False
@@ -1701,7 +1706,9 @@ class Model:
     def product(self, x, y, name: Optional[str] = None) -> IntVar:
         """Return the exact product of two bounded integer expressions.
 
-        Boolean factors use direct gating.
+        Boolean factors use direct gating. For comparisons with constants
+        the compiler can encode the comparison directly. The result remains
+        an IntVar and can be decoded or used in arithmetic at any time.
         """
         return nonlinear.product(self, x, y, name=name)
 
@@ -1777,7 +1784,11 @@ class Model:
 
     @staticmethod
     def supports_variable_divisor(lower: int, upper: int) -> bool:
-        """Return whether native truncating arithmetic handles this divisor domain."""
+        """Check whether both results can be materialized for any dividend.
+
+        Constant quotient comparisons also work on wider domains. A bounded
+        dividend can further reduce the number of relevant divisor values.
+        """
         return partial_integer.supports_divisor_domain(lower, upper)
 
     @cached_operation()
@@ -1960,35 +1971,50 @@ class Model:
         self &= ClauseGroup(self, clauses)
         return out
 
+    def _lazy_extreme(self, items, kind, name=None):
+        if name is not None:
+            return MaxExpr(self, items, kind, name=name)
+        key = kind, frozenset(_Identity(x) for x in items)
+        if key not in self._lazy_extrema:
+            self._lazy_extrema[key] = MaxExpr(self, items, kind)
+        return self._lazy_extrema[key]
+
     @cached_operation(normalize={"items": tuple}, unordered=("items",))
     def _build_int_aggregate_extreme(self, items: Sequence[IntVar], kind: str, name: Optional[str] = None) -> IntVar:
         if not items:
             raise ValueError(f"Cannot compute {kind} of an empty IntVector.")
         if len(items) == 1:
             return items[0]
-        items = tuple({id(item): item for item in items}.values())
-        if len(items) == 1:
-            return items[0] if name is None else IntVar._from_offset(items[0], 0, name)
-
         assert kind in {"max", "min"}, f"Unknown extreme kind {kind!r}"
+        original = items
+        items = tuple({id(item): item for item in items}.values())
+        # Keep one anchor even when it is a constant at the output bound.
         if kind == "max":
-            out_lb = max(x.lb for x in items)
-            out_ub = max(x.ub for x in items)
             winner = max(items, key=lambda x: x.lb)
-            determined = all(x is winner or x.ub <= winner.lb for x in items)
+            items = tuple(x for x in items if x is winner or x.ub > winner.lb)
+            out_lb, out_ub = winner.lb, max(x.ub for x in items)
         else:
-            out_lb = min(x.lb for x in items)
-            out_ub = min(x.ub for x in items)
             winner = min(items, key=lambda x: x.ub)
-            determined = all(x is winner or x.lb >= winner.ub for x in items)
-        if determined:
+            items = tuple(x for x in items if x is winner or x.lb < winner.ub)
+            out_lb, out_ub = min(x.lb for x in items), winner.ub
+        if len(items) == 1:
             return winner if name is None else IntVar._from_offset(winner, 0, name)
         out_name = self._reserve_name(None) if name is None else name
+        lazy = self._lazy_extreme(original, kind) if name is None else None
+        if lazy is not None and lazy._ranks:
+            return lazy._complete_ladder(out_name)
         z = self.int(out_name, lb=out_lb, ub=out_ub)
+        if lazy is not None:
+            lazy._realized = z
         is_max = kind == "max"
         if z._binary_primary or any(x._binary_primary for x in items):
+            from ._binary_integer import extreme_witness
             witnesses = []
             for item in items:
+                if (z._binary_primary and item._binary_primary and item.lb == z.lb
+                        and len(item._binary_view) == len(z._binary_view)):
+                    witnesses.append(extreme_witness(item, z) if is_max else extreme_witness(z, item))
+                    continue
                 self &= (item <= z) if is_max else (z <= item)
                 witness = self.bool()
                 self &= (z == item).only_if(witness)
@@ -2342,15 +2368,12 @@ class Model:
 
     def all_equal(self, items) -> ClauseGroup:
         """Require all items to have the same value."""
-        items = _integer_items(self, items)
-        return _group(self, (left == right for left, right in zip(items, items[1:])))
+        return equality.all_equal(self, items)
 
     def increasing(self, items, *, strict=False) -> ClauseGroup:
         """Require increasing order, allowing ties unless strict is true."""
         items = _integer_items(self, items)
-        if not strict and items:
-            return self.vector(items).increasing()
-        return _group(self, (left < right for left, right in zip(items, items[1:])))
+        return self.vector(items)._increasing(bool(strict)) if items else _group(self, ())
 
     def decreasing(self, items, *, strict=False) -> ClauseGroup:
         """Require decreasing order, allowing ties unless strict is true."""
@@ -2359,6 +2382,11 @@ class Model:
     def lex_chain(self, rows, *, strict=False) -> ClauseGroup:
         """Require consecutive rows to be in lexicographic order."""
         vectors = [IntVector(self, None, _integer_items(self, row)) for row in rows]
+        from .globals.ordering import feasible_chain
+        if any(len(row) != len(vectors[0]) for row in vectors):
+            raise ValueError("Vector lengths differ")
+        if len(vectors) > 2 and not feasible_chain(vectors, strict):
+            return _group(self, [False])
         return _group(self, (
             left.lexicographic_less_than(right) if strict else left.lexicographic_less_or_equal(right)
             for left, right in zip(vectors, vectors[1:])
@@ -2533,8 +2561,8 @@ class Model:
             allowed: Iterable of rows. Every satisfying assignment must match
                 one row after duplicate and impossible rows are removed.
 
-        The encoder is chosen from the table size. Larger tables use row
-        selectors and an at-least-one constraint. Supports ``.iff(literal)``
+        Hermax chooses between direct rows, compressed patterns and a
+        decision diagram based on table structure. Supports ``.iff(literal)``
         and ``.implies(literal)`` as well as conditional enforcement.
         """
         return table(self, items, allowed)
@@ -3191,6 +3219,11 @@ class Model:
 
     def _prepare_encoding(self, *, route: bool = True) -> None:
         self._commit_pb(route=route)
+        # Standalone product outputs must have bits in the exported formula.
+        while self._pending_products:
+            product = self._pending_products[-1]
+            product._compile_product()
+            self._pending_products.pop()
         self._ensure_all_pending_literal_defs_realized()
 
     def compile(self, *, assumptions: Optional[Sequence[object]] = None) -> None:

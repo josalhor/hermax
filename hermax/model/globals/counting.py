@@ -1,14 +1,23 @@
 """Occurrence counts and distinct-value constraints."""
 
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from heapq import heappop, heappush
+
+from hermax.internal.operation_cache import _Identity
 from .._circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, sum_expr
 from ..variables import _integer_runs
+from .all_different import _matching_filter
 from .common import _defined, _group, _integer_items, _values
 
 
 def count_equal(model, items, value):
     target, = _integer_items(model, (value,))
     terms = []
+    # Range predicates can cost more than existing equality channels.
+    group_fixed = not (target._binary_primary or target._eq_lits or target._encoding_owner()._eq_lits)
+    fixed = Counter()
     for item in _integer_items(model, items):
         if item is target:
             terms.append(1)
@@ -17,21 +26,50 @@ def count_equal(model, items, value):
         elif target.lb == target.ub:
             terms.append(1 if item.lb == item.ub else item == target.lb)
         elif item.lb == item.ub:
-            terms.append(target == item.lb)
+            if group_fixed:
+                fixed[item.lb] += 1
+            else:
+                terms.append(target == item.lb)
         else:
-            terms.append(_defined(model, item == target))
+            key = ("count_equal", frozenset((_Identity(item), _Identity(target))))
+            terms.append(model.canonical_internal_bool(
+                key, definition=lambda flag: (item == target).iff(flag)))
+    if fixed:
+        # Values with the same frequency contribute the same weight.
+        groups = {}
+        for v, weight in fixed.items():
+            groups.setdefault(weight, []).append(v)
+        for weight, values in groups.items():
+            for lo, hi in _integer_runs(sorted(values)):
+                if lo == target.lb and hi == target.ub:
+                    terms.append(weight)
+                else:
+                    terms.append(weight * target.in_range(lo, hi))
     return sum_expr(terms, PBExpr(model, []))
 
 
 def among(model, items, values, *, backend):
     if backend not in ("auto", "threshold", "indicator"):
         raise ValueError("Unknown among backend.")
-    runs = _integer_runs(_values(values))
+    if isinstance(values, range) and abs(values.step) == 1:
+        if values.step > 0:
+            lo, hi = values.start, values.stop - 1
+        else:
+            lo, hi = values.stop + 1, values.start
+        runs = [(lo, hi)] if lo <= hi else []
+    else:
+        runs = _integer_runs(_values(values))
+    ends = [hi for _, hi in runs]
+    domains = {}
     terms = []
     with ExactCircuit(model, shared=True) as circuit:
         for item in _integer_items(model, items):
-            clipped = [(max(lo, item.lb), min(hi, item.ub)) for lo, hi in runs
-                       if lo <= item.ub and item.lb <= hi]
+            bounds = item.lb, item.ub
+            if bounds not in domains:
+                start = bisect_left(ends, item.lb)
+                stop = bisect_left(runs, (item.ub + 1,), lo=start)
+                domains[bounds] = [(max(lo, item.lb), min(hi, item.ub)) for lo, hi in runs[start:stop]]
+            clipped = domains[bounds]
             if not clipped:
                 continue
             if clipped == [(item.lb, item.ub)]:
@@ -67,9 +105,33 @@ def gcc(model, items, values, occurrences, *, closed):
     if closed and not (sum(max(0, count.lb) for count in occurrences) <= size
                        <= sum(min(size, count.ub) for count in occurrences)):
         return _group(model, [False])
-    parts.extend(count_equal(model, items, value) == count for value, count in columns.items())
-    if closed:
-        parts.extend(item.is_in(domain) for item in items)
+    # An unrestricted escape column represents all uncounted values in open GCC.
+    rows = []
+    for x in items:
+        row = domain[bisect_left(domain, x.lb):bisect_right(domain, x.ub)]
+        if not closed and len(row) < x.ub - x.lb + 1:
+            row.append(None)
+        rows.append(row)
+    upper = {v: min(size, count.ub) for v, count in columns.items()}
+    lower = {v: max(0, count.lb) for v, count in columns.items()}
+    upper[None], lower[None] = size, 0
+    analysis = _matching_filter(rows, upper, lower if any(lower.values()) else None)
+    if analysis is None:
+        return _group(model, [False])
+
+    terms = {v: [] for v in columns}
+    for x, row, kept in zip(items, rows, analysis[0]):
+        if None not in kept:
+            if len(kept) < x.ub - x.lb + 1:
+                parts.append(x._allowed_values(kept))
+        elif kept is not row:
+            rejected = set(row).difference(kept)
+            parts.extend(x.forbid_interval(a, b) for a, b in _integer_runs(sorted(rejected)))
+        for v in kept:
+            if v is not None:
+                terms[v].append(1 if len(kept) == 1 else x == v)
+    for v, count in columns.items():
+        parts.append(sum_expr(terms[v], PBExpr(model, [])) == count)
     return _group(model, parts)
 
 
@@ -78,9 +140,41 @@ def _prefer_value_columns(items):
     return count >= 4 and sum(x.ub - x.lb + 1 for x in items) <= max(4 * count, count * (count - 1) // 2)
 
 
+def nvalue_bounds(items, excluded):
+    """Exact for independent intervals, safe bounds for correlated views."""
+    mandatory, ranked = [], []
+    for x in items:
+        left, right = bisect_left(excluded, x.lb), bisect_right(excluded, x.ub)
+        if left == right:
+            mandatory.append(x)
+        # Delete excluded positions from the ordered integer line.
+        if x.lb - left <= x.ub - right:
+            ranked.append((x.lb - left, x.ub - right))
+
+    # A minimum hitting set also identifies mutually disjoint first occurrences.
+    roots = set()
+    last = None
+    for x in sorted(mandatory, key=lambda x: x.ub):
+        if last is None or x.lb > last:
+            roots.add(id(x))
+            last = x.ub
+
+    # Match distinct positions to the earliest ending available intervals.
+    ranked.sort(reverse=True)
+    active = []
+    upper = 0
+    while ranked or active:
+        if not active:
+            position = ranked[-1][0]
+        while ranked and ranked[-1][0] <= position:
+            heappush(active, ranked.pop()[1])
+        if heappop(active) >= position:
+            upper += 1
+            position += 1
+    return roots, upper
+
+
 def nvalue(model, items, excluded):
-    items = _integer_items(model, items)
-    excluded = set(_values(excluded))
     terms = []
     with ExactCircuit(model, shared=True) as circuit:
         if _prefer_value_columns(items):
@@ -91,12 +185,8 @@ def nvalue(model, items, excluded):
                         columns.setdefault(value, []).append(True if item.lb == item.ub else item == value)
             terms.extend(circuit.or_many(column) for column in columns.values())
         else:
-            seen = set()
             distinct = []
             for item in items:
-                if id(item) in seen:
-                    continue
-                seen.add(id(item))
                 matches = [item == value for value in excluded if item.lb <= value <= item.ub]
                 matches.extend(_defined(model, item == other) for other in distinct
                                if other.lb <= item.ub and item.lb <= other.ub)

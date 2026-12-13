@@ -1,11 +1,42 @@
 """Exact integer preimages of constant power comparisons."""
+from itertools import groupby
 from math import isqrt
 from operator import eq, ge, gt, le, lt, ne
 
-from ..expressions import _deferred_constant_constraint
+from ..expressions import ClauseGroup, _deferred_constant_constraint
 
 
 _COMPARISONS = {"==": eq, "!=": ne, ">=": ge, ">": gt, "<=": le, "<": lt}
+
+
+def materialize_power(source, exponent, lo, hi):
+    """Define binary result bits from runs of input values on small domains."""
+    model = source._model
+    threshold = model._binary_min_domain
+    width = (hi - lo).bit_length()
+    if (exponent < 3 or threshold is None or hi - lo + 1 < threshold
+            or source.ub - source.lb >= 32 or width > 96):
+        return None
+
+    values = [value**exponent - lo for value in range(source.lb, source.ub + 1)]
+    out = model.int(model._reserve_name(None), lo, hi)
+    rows = []
+    cuts = {}
+    for j, bit in enumerate(out._get_binary_view()):
+        states = ((value >> j) & 1 for value in values)
+        start = source.lb
+        for on, run in groupby(states):
+            end = start + sum(1 for _ in run)
+            row = [bit if on else -bit]
+            for boundary, sign in ((start, -1), (end, 1)):
+                if source.lb < boundary <= source.ub:
+                    if boundary not in cuts:
+                        cuts[boundary] = model._lit_to_dimacs(source >= boundary)
+                    row.append(sign * cuts[boundary])
+            rows.append(tuple(row))
+            start = end
+    out._register_value_definition(ClauseGroup._from_dimacs_trusted(model, rows))
+    return out
 
 
 def _floor_root(value, exponent):

@@ -65,12 +65,46 @@ def uses_binary_integer(model, lhs, rhs):
     )
 
 
+def extreme_witness(left, right):
+    """Enforce left <= right and return a private witness of equality."""
+    model = left._model
+    a, b = left._binary_view, right._binary_view
+    prefix = ()
+    rows = []
+    for i in reversed(range(len(a))):
+        x, y = a[i], b[i]
+        q = model.fresh_internal_bool().id
+        # While higher bits tie the first differing bit must favor right.
+        rows.append((*prefix, -x, y))
+        if prefix:
+            rows.append((-q, -prefix[0]))
+        rows.append((-q, x, -y))
+        reverse = ((*prefix, -x, q), (*prefix, y, q))
+        if i:
+            rows.extend(reverse)
+        prefix = (-q,)
+    model._hard.extend(rows)
+    # Tied winners need not all be selected. Complete the last equivalence
+    # only if this pair is later used as an observable equality predicate.
+    model._extreme_witnesses[a, b] = q, reverse
+    return model._dimacs_to_lit(q)
+
+
 def equal_relation(left, right, *, negate=False):
     """Compare binary offsets directly when their origins agree."""
     if not (left._binary_primary and right._binary_primary and left.lb == right.lb):
         return None
     model = left._model
     a, b = left._binary_view, right._binary_view
+    if model._extreme_witnesses:
+        key = (a, b) if (a, b) in model._extreme_witnesses else (b, a)
+        match = model._extreme_witnesses.get(key)
+        if match is not None:
+            q, reverse = match
+            if reverse:
+                model._hard.extend(reverse)
+                model._extreme_witnesses[key] = q, ()
+            return ClauseGroup._from_dimacs_trusted(model, [(-q if negate else q,)])
     clauses, differences = [], []
     for i in range(max(len(a), len(b))):
         x = a[i] if i < len(a) else None
@@ -99,7 +133,7 @@ def equal_relation(left, right, *, negate=False):
     return ClauseGroup._from_dimacs_trusted(model, clauses)
 
 
-def order_relation(left, right, shift=0, *, indicator=None):
+def order_relation(left, right, shift=0, *, indicator=None, tie=None):
     """Encode left <= right + shift directly for aligned binary offsets.
 
     Each state witnesses that the low bits satisfy the comparison. Only
@@ -120,6 +154,8 @@ def order_relation(left, right, shift=0, *, indicator=None):
              for i in range(max(len(a), len(b)))]
     pairs = [(x, y) for x, y in pairs if x != y]
     if not pairs:
+        if tie is not None:
+            return tie.iff(indicator)
         if indicator is not None:
             dim = model._lit_to_dimacs(indicator)
             return ClauseGroup._from_dimacs_trusted(model, [(dim if delta == 0 else -dim,)])
@@ -134,7 +170,8 @@ def order_relation(left, right, shift=0, *, indicator=None):
             return
         clauses.append(list(dict.fromkeys(literal for literal in row if literal is not False)))
 
-    state = delta == 0
+    # For lexicographic order the next suffix decides equal bit strings.
+    state = delta == 0 if tie is None else model._lit_to_dimacs(tie)
     for i, (x, y) in enumerate(pairs):
         if i == len(pairs) - 1:
             out = True if indicator is None else model._lit_to_dimacs(indicator)

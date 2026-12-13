@@ -6,7 +6,7 @@ from hermax.model.encoders import _EncoderDispatch as Dispatch
 
 
 @pytest.mark.parametrize('pattern', [
-    (1, 2, 3, 4, 5), (1, 1, 2, 3), (1, -1, 2, 3), (1, 2, -2, 3, 1),
+    (1, 2, 3, 4, 5), (1, -2, 3, 4, 5, -6, 7), (1, 1, 2, 3), (1, -1, 2, 3), (1, 2, -2, 3, 1),
 ])
 @pytest.mark.parametrize('thresholds', [[2], [1, 2]])
 def test_two_threshold_merge_matches_arithmetic(pattern, thresholds):
@@ -40,8 +40,8 @@ def test_two_threshold_merge_avoids_intermediate_gates():
     model = Model()
     bits = list(model.bool_vector('b', 512))
     clauses, _ = Dispatch._build_sequential_ge_counter(model, bits, thresholds=[2])
-    assert len(clauses) == 3573
-    assert model._next_id - 1 - len(bits) == 1021
+    assert len(clauses) == 3062
+    assert model._next_id - 1 - len(bits) == 511
 
 
 @pytest.mark.parametrize('signed', [False, True])

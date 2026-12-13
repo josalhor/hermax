@@ -1,4 +1,5 @@
 from __future__ import annotations
+from bisect import bisect_left
 import math
 import warnings
 from copy import copy
@@ -1376,6 +1377,11 @@ class PowerExpr(_LazyIntExpr):
                 self._realized = self._model.as_int(self.lb)
             else:
                 factor = self._src._realize() if isinstance(self._src, _LazyIntExpr) else self._src
+                from .globals.power import materialize_power
+                projected = materialize_power(factor, self._exponent, self.lb, self.ub)
+                if projected is not None:
+                    self._realized = projected
+                    return projected
                 result = None
                 exponent = self._exponent
                 while exponent:
@@ -1398,25 +1404,31 @@ class PowerExpr(_LazyIntExpr):
 class NValueExpr(_LazyIntExpr):
     """Distinct-value count with lazy PB construction."""
 
-    __slots__ = ("_items", "_excluded", "_pb")
+    __slots__ = ("_items", "_excluded", "_pb", "_lb", "_ub")
 
     def __init__(self, model, items, excluded):
+        from .globals.counting import nvalue_bounds
         super().__init__(model)
-        self._items, self._excluded = items, excluded
+        items = tuple({id(x): x for x in items}.values())
+        roots, self._ub = nvalue_bounds(items, excluded)
+        self._lb = len(roots)
+        self._items = sorted(items, key=lambda x: id(x) not in roots)
+        self._excluded = excluded
         self._pb = None
 
     @property
     def lb(self):
-        return int(bool(self._items) and not self._excluded)
+        return self._lb
 
     @property
     def ub(self):
-        return len(self._items)
+        return self._ub
 
     def _as_pbexpr(self):
         from .globals.counting import nvalue
         if self._pb is None:
-            self._pb = nvalue(self._model, self._items, self._excluded)
+            self._pb = (PBExpr(self._model, [], self.lb) if self.lb == self.ub
+                        else nvalue(self._model, self._items, set(self._excluded)))
         return self._pb
 
     @property
@@ -1456,10 +1468,12 @@ class NValueExpr(_LazyIntExpr):
             op, rhs = ">=", rhs + 1
         if (op == "<=" and rhs >= self.ub) or (op == ">=" and rhs <= self.lb):
             return _deferred_constant_constraint(model, True)
-        if op == ">=" and rhs == 2 and self.ub != 2:
+        if (op == "<=" and rhs < self.lb) or (op == ">=" and rhs > self.ub):
+            return _deferred_constant_constraint(model, False)
+        if op == ">=" and rhs == 2 and len(items) != 2:
             op, rhs, negate = "<=", 1, True
 
-        if rhs == self.ub and op in ("==", "!=", ">="):
+        if rhs == len(items) and op in ("==", "!=", ">="):
             relation = model.vector(items).all_different()
             if not excluded and len(items) >= 4:
                 lo, hi = min(x.lb for x in items), max(x.ub for x in items)
@@ -1568,13 +1582,15 @@ class ScaleExpr(_LazyIntExpr):
 class MaxExpr(_LazyIntExpr):
     """Lazy vector aggregate/bound derived integer expression."""
 
-    __slots__ = ("_items", "_kind", "_name", "_lb", "_ub")
+    __slots__ = ("_items", "_kind", "_name", "_lb", "_ub", "_ranks", "_keys")
 
     def __init__(self, model: "Model", items: Sequence["IntVar"], kind: str, name: Optional[str] = None):
         super().__init__(model)
         self._items = tuple(items)
         self._kind = kind
         self._name = name
+        self._ranks = {}
+        self._keys = []
         assert kind in {"max", "min", "upper_bound", "lower_bound"}, f"Unknown aggregate kind {kind!r}"
         if kind in {"max", "upper_bound"}:
             self._lb = max(x.lb for x in self._items)
@@ -1592,6 +1608,59 @@ class MaxExpr(_LazyIntExpr):
     def ub(self) -> int:
         """Upper bound of this lazy aggregate expression."""
         return self._ub
+
+    def _make_rank(self, k):
+        from ._circuit import ExactCircuit
+        sources = [x >= k for x in self._items if x.lb < k <= x.ub]
+        with ExactCircuit(self._model, shared=True) as circuit:
+            if self._kind == "max":
+                signal = circuit.or_many(sources)
+            else:
+                signal = circuit.or_many(~lit for lit in sources)
+                signal = not signal if isinstance(signal, bool) else ~signal
+        return self._model._get_bool_constant_literal(signal) if isinstance(signal, bool) else signal
+
+    def _rank(self, k):
+        if k <= self.lb or k > self.ub:
+            return self._model._get_bool_constant_literal(k <= self.lb)
+        if k not in self._ranks:
+            signal = self._make_rank(k)
+            # Preserve propagation between neighboring requested thresholds.
+            i = bisect_left(self._keys, k)
+            if i:
+                self._model._hard.append(Clause(self._model, [~signal, self._ranks[self._keys[i - 1]]]))
+            if i < len(self._keys):
+                self._model._hard.append(Clause(self._model, [signal, ~self._ranks[self._keys[i]]]))
+            self._keys.insert(i, k)
+            self._ranks[k] = signal
+        return self._ranks[k]
+
+    def _complete_ladder(self, name):
+        from .variables import IntVar
+        bits = []
+        for k in range(self.lb + 1, self.ub + 1):
+            signal = self._ranks[k] if k in self._ranks else self._make_rank(k)
+            if bits and (k not in self._ranks or k - 1 not in self._ranks):
+                self._model._hard.append(Clause(self._model, [~signal, bits[-1]]))
+            bits.append(signal)
+        self._model._reserve_container_name(name)
+        result = IntVar.__new__(IntVar)
+        result._initialize(self._model, name, self.lb, self.ub, bits, is_view=True)
+        self._realized = result
+        return result
+
+    def _compare_constant(self, op, rhs):
+        from .globals.common import _group
+        if self._kind not in ("min", "max") or self._name is not None or self._realized is not None:
+            return NotImplemented
+        if any(x._binary_primary for x in self._items):
+            return NotImplemented
+        if op in ("==", "!="):
+            lo, hi = self._rank(rhs), self._rank(rhs + 1)
+            return (_group(self._model, [lo, ~hi]) if op == "==" else
+                    Clause(self._model, [~lo, hi]))
+        rank = self._rank(rhs + int(op in ("<=", ">")))
+        return rank if op in (">=", ">") else ~rank
 
     def _realize(self) -> "IntVar":
         if self._realized is None:
@@ -1998,6 +2067,10 @@ def _coerce_pb_comparison_operand(value) -> PBExpr | None:
 
 def _compare_pb_operands(lhs, op: str, rhs):
     """Build a PB comparison when both operands have a PB representation."""
+    if isinstance(lhs, MaxExpr) and type(rhs) is int:
+        specialized = lhs._compare_constant(op, rhs)
+        if specialized is not NotImplemented:
+            return specialized
     if isinstance(lhs, PowerExpr) and type(rhs) is int:
         return lhs._compare_constant(op, rhs)
     if isinstance(lhs, NValueExpr) and type(rhs) is int:
@@ -2008,10 +2081,10 @@ def _compare_pb_operands(lhs, op: str, rhs):
     rhs_expr = _coerce_pb_comparison_operand(rhs)
     if rhs_expr is None:
         from .globals.partial_integer import PartialInt
-        if isinstance(rhs, PartialInt):
-            from operator import eq, ge, gt, le, lt, ne
-            reverse = {"==": eq, "!=": ne, "<": gt, "<=": ge, ">": lt, ">=": le}
-            return rhs._compare(reverse[op], lhs)
+        from .variables import IntVar, _IndexedInt, _INTEGER_COMPARISONS
+        if isinstance(rhs, PartialInt) or (isinstance(lhs, IntVar) and isinstance(rhs, _IndexedInt)):
+            reverse = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+            return _INTEGER_COMPARISONS[reverse[op]](rhs, lhs)
     if lhs_expr is None or rhs_expr is None:
         return NotImplemented
     model = _ensure_same_model(lhs_expr, rhs_expr)

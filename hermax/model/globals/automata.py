@@ -2,9 +2,12 @@
 
 from numbers import Integral
 
-from ..expressions import Clause, ClauseGroup
+from hermax.internal.operation_cache import _Identity
+
+from .._circuit import ExactCircuit
+from ..expressions import Clause, ClauseGroup, _BooleanComposition
 from ..variables import _integer_runs
-from .common import _and_indicator, _group, _integer_items, _or_indicator
+from .common import _group, _integer_items, _or_indicator
 
 
 def _matches(item, labels, repeated):
@@ -17,9 +20,9 @@ def _matches(item, labels, repeated):
     return [item.in_range(lo, hi) for lo, hi in _integer_runs(labels)]
 
 
-def _and_matching_labels(model, shared, matches):
+def _and_matching_labels(circuit, shared, matches):
     if len(matches) == 1:
-        return _and_indicator(model, shared, matches[0])
+        return circuit.and2(shared, matches[0])
     # Repeated inputs can make the shared signal itself one of the matches.
     opposite = ~shared
     remaining = []
@@ -28,7 +31,7 @@ def _and_matching_labels(model, shared, matches):
             return shared
         if match is not opposite:
             remaining.append(match)
-    return _and_indicator(model, shared, _or_indicator(model, remaining))
+    return circuit.and2(shared, circuit.or_many(remaining))
 
 
 def precedence(model, items, values):
@@ -39,67 +42,213 @@ def precedence(model, items, values):
 
     values = tuple(map(int, values))
     parts = []
-    last = len(items) - 1
-    for a, b in zip(values, values[1:]):
+    # At most one new rank can appear per position. Repeated labels
+    # retain the original pairwise interpretation.
+    distinct = len(set(values)) == len(values)
+    reachable = []
+    rank = 0
+    for x in items:
+        if rank < len(values) and x.lb <= values[rank] <= x.ub:
+            rank += 1
+        reachable.append(rank if distinct else len(values))
+
+    for target, (a, b) in enumerate(zip(values, values[1:]), 2):
         seen = None
+        pending = []
         for i, x in enumerate(items):
             if x.lb <= b <= x.ub:
                 match = x == b
-                parts.append(~match if seen is None else match.implies(seen))
-            if i < last and x.lb <= a <= x.ub:
-                match = x == a
-                seen = match if seen is None else _or_indicator(model, [seen, match])
+                if reachable[i] >= target:
+                    for source in pending:
+                        lit = source == a
+                        seen = lit if seen is None else _or_indicator(model, [seen, lit])
+                    pending.clear()
+                    parts.append(~match if seen is None else match.implies(seen))
+                else:
+                    parts.append(~match)
+            if x.lb == x.ub == a:
+                break
+            if reachable[i] >= target - 1 and x.lb <= a <= x.ub:
+                pending.append(x)
     return _group(model, parts)
+
+
+def _quotient(layers, boundary):
+    """Merge equal labelled continuations and reverse the live graph."""
+    classes = dict.fromkeys(boundary, 0)
+    result = []
+    for layer in reversed(layers):
+        signatures = {}
+        for src, label, dst in layer:
+            if dst in classes:
+                signatures.setdefault(src, set()).add((label, classes[dst]))
+        if not signatures:
+            return None
+        # A label can lead to several classes in a nondeterministic automaton.
+        ids = {}
+        classes = {src: ids.setdefault(frozenset(edges), len(ids))
+                   for src, edges in signatures.items()}
+        result.append([(child, label, parent) for edges, parent in ids.items()
+                       for label, child in edges])
+    return result
+
+
+def _partition_mux(circuit, x, sources, previous):
+    """Use a supported mux only for a complete partition into singleton labels."""
+    if len(sources) < 2 or len(sources) != x.ub - x.lb + 1:
+        return None
+    branches = {}
+    for src, labels in sources.items():
+        if len(labels) != 1 or isinstance(previous[src], bool):
+            return None
+        branches[labels[0]] = previous[src]
+    if len(branches) != len(sources):
+        return None
+    pairs = tuple((circuit._dim(x == v), circuit._dim(branches[v])) for v in sorted(branches))
+
+    def rows(out):
+        for selector, flag in pairs:
+            yield -selector, -flag, out
+            yield -selector, flag, -out
+        # Propagate agreement even before the input selects a branch.
+        yield (-out, *(flag for _, flag in pairs))
+        yield (out, *(-flag for _, flag in pairs))
+
+    return circuit.define(("regular_mux", pairs), rows)
+
+
+class _RegularCircuit(ExactCircuit):
+    """Private reachability gates. Only enforcement rows consume their IDs."""
+
+    def __init__(self, model):
+        super().__init__(model)
+        self.gates = {}
+        self.signals = {}
+        self.emitted = set()
+
+    def define(self, key, rows, *, complement=False):
+        signal = self.signals.get(key)
+        if signal is None:
+            out = self.model.fresh_internal_bool()
+            signal = ~out if complement else out
+            self.signals[key] = signal
+            self.gates[out.id] = tuple(rows(out.id))
+        return ~signal if complement else signal
+
+    def enforce(self, rows):
+        rows = list(rows)
+        pending = [lit for row in rows for lit in row]
+        definitions = []
+        seen = set()
+        while pending:
+            lit = pending.pop()
+            if lit in seen or lit in self.emitted or abs(lit) not in self.gates:
+                continue
+            seen.add(lit)
+            for row in self.gates[abs(lit)]:
+                if -lit in row:
+                    definitions.append(row)
+                    pending.extend(child for child in row if child != -lit)
+        if definitions:
+            self.model.__iand__(ClauseGroup._from_dimacs_trusted(self.model, definitions))
+            self.emitted.update(seen)
+        return ClauseGroup._from_dimacs_trusted(self.model, rows)
 
 
 def regular(model, items, transitions, start, accepting):
     items = _integer_items(model, items)
-    accepting = set(accepting)
-    outgoing = {}
-    for source, value, target in transitions:
+    transitions = tuple(tuple(row) for row in transitions)
+    for _, value, _ in transitions:
         if not isinstance(value, Integral):
             raise TypeError('Transition labels must be integers.')
-        outgoing.setdefault(source, {}).setdefault(target, []).append(int(value))
+    transitions = frozenset(transitions)
+    accepting = frozenset(accepting)
+    key = (regular, tuple(map(_Identity, items)), transitions, start, accepting)
+    parts = model._operation_cache.get_or_create(
+        key, lambda: _regular_roots(model, items, transitions, start, accepting)
+    )
+    circuit = _regular_circuit(model)
+    if any(part is False for part in parts):
+        return _group(model, [False])
+    ids = tuple(circuit._dim(part) for part in parts)
+
+    def equivalent(flag):
+        guard = circuit._dim(flag)
+        return circuit.enforce([*((-guard, lit) for lit in ids),
+                                (guard, *(-lit for lit in ids))])
+
+    return _BooleanComposition(
+        model, lambda: circuit.enforce((lit,) for lit in ids),
+        lambda: circuit.enforce([tuple(-lit for lit in ids)]),
+        iff_builder=equivalent,
+    )
+
+
+def _regular_circuit(model):
+    return model._operation_cache.get_or_create(_RegularCircuit, lambda: _RegularCircuit(model))
+
+
+def _regular_roots(model, items, transitions, start, accepting):
+    outgoing = {}
+    for source, value, target in transitions:
+        outgoing.setdefault(source, set()).add((int(value), target))
     if not items:
-        return _group(model, [start in accepting])
+        return () if start in accepting else (False,)
+
     frontier = {start}
     layers = []
     for x in items:
-        layer = {}
-        for source in frontier:
-            edges = {
-                target: tuple(value for value in labels if x.lb <= value <= x.ub)
-                for target, labels in outgoing.get(source, {}).items()
-            }
-            layer[source] = {target: labels for target, labels in edges.items() if labels}
+        layer = [(src, label, dst) for src in frontier for label, dst in outgoing.get(src, ())
+                 if x.lb <= label <= x.ub]
+        if not layer:
+            return (False,)
         layers.append(layer)
-        frontier = {target for edges in layer.values() for target in edges}
-        if not frontier:
-            return _group(model, [False])
+        frontier = {dst for _, _, dst in layer}
 
-    viable = frontier & accepting
-    for layer in reversed(layers):
-        for source, edges in layer.items():
-            layer[source] = {target: labels for target, labels in edges.items() if target in viable}
-        viable = {source for source, edges in layer.items() if edges}
-        if not viable:
-            return _group(model, [False])
-
+    # The first pass also trims dead ends. The second merges equal prefixes
+    # and restores the original direction. Both boundaries now have ID zero.
+    reverse = _quotient(layers, frontier & accepting)
+    if reverse is None:
+        return (False,)
+    layers = _quotient(reverse, [0])
     repeated = len({id(x) for x in items}) != len(items)
-    previous = {start: True}
-    for x, layer in zip(items, layers):
-        incoming = {}
-        for source, prefix in previous.items():
-            for target, labels in layer[source].items():
-                matches = _matches(x, labels, repeated)
-                term = (_or_indicator(model, matches) if prefix is True
-                        else _and_matching_labels(model, prefix, matches))
-                incoming.setdefault(target, []).append(term)
-        previous = {state: _or_indicator(model, terms)
-                    for state, terms in incoming.items()}
-    return _group(model, [Clause(model, [flag for state, flag in previous.items()
-                                       if state in accepting])])
-
+    parts = []
+    previous = {0: True}
+    with _regular_circuit(model) as circuit:
+        for x, layer in zip(items, layers):
+            incoming = {}
+            for src, label, dst in layer:
+                incoming.setdefault(dst, {}).setdefault(src, []).append(label)
+            current = {}
+            for dst, sources in incoming.items():
+                if not repeated:
+                    mux = _partition_mux(circuit, x, sources, previous)
+                    if mux is not None:
+                        current[dst] = mux
+                        continue
+                terms = []
+                for src, labels in sources.items():
+                    prefix = previous[src]
+                    if len(labels) == x.ub - x.lb + 1:
+                        terms.append(prefix)
+                        continue
+                    matches = _matches(x, labels, repeated)
+                    if repeated and not isinstance(prefix, bool):
+                        terms.append(_and_matching_labels(circuit, prefix, matches))
+                    else:
+                        terms.append(circuit.and2(prefix, circuit.or_many(matches)))
+                current[dst] = circuit.or_many(terms)
+            # Every accepting path crosses this one state. Keep shared-prefix
+            # factoring across the boundary when the same input occurs again.
+            if len(current) == 1 and not repeated:
+                if current[0] is not True:
+                    parts.append(current[0])
+                previous = {0: True}
+            else:
+                previous = current
+    if previous[0] is not True:
+        parts.append(previous[0])
+    return tuple(parts)
 
 def mdd(model, items, transitions, start):
     items = _integer_items(model, items)
@@ -142,7 +291,8 @@ def mdd(model, items, transitions, start):
             if child == terminal:
                 terms.append(_or_indicator(model, matches))
             else:
-                terms.append(_and_matching_labels(model, signals[child], matches))
+                with ExactCircuit(model, shared=True) as circuit:
+                    terms.append(_and_matching_labels(circuit, signals[child], matches))
         signals[node] = _or_indicator(model, terms)
     parts.append(signals[start])
     return _group(model, parts)

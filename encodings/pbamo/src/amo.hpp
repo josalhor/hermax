@@ -4,6 +4,7 @@
 #include "structuredpb/cnf.hpp"
 #include "structuredpb/types.hpp"
 
+#include <cmath>
 #include <unordered_set>
 
 namespace structuredpb {
@@ -60,6 +61,34 @@ inline void add_amo_group(const std::vector<int>& group, CnfFormula& cnf,
         }
         if (equality)
             cnf.add_clause(group);
+        return;
+    }
+    // A balanced rectangle minimizes rows + columns. With sequential axes,
+    // a closed product costs 2s-2 auxiliaries, 2n+4s-6 clauses and
+    // 6n+8s-16 literals (s = rows + columns). The literal budget is
+    // tightest. Recursing on either axis can only improve these bounds.
+    const auto width = static_cast<std::size_t>(std::ceil(std::sqrt(n)));
+    const auto height = (n + width - 1) / width;
+    if (8 * (height + width - 1) <= n) {
+        auto axis = [&](std::size_t count, std::size_t stride, bool exact) {
+            Clause occupied;
+            occupied.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                const int flag = variables.new_var();
+                occupied.push_back(flag);
+                Clause support{-flag};
+                const auto first = stride == 1 ? i * width : i;
+                const auto end = stride == 1 ? std::min(first + width, n) : n;
+                for (auto j = first; j < end; j += stride) {
+                    cnf.add_clause({-group[j], flag});
+                    support.push_back(group[j]);
+                }
+                cnf.add_clause(std::move(support));
+            }
+            add_amo_group(occupied, cnf, variables, exact);
+        };
+        axis(height, 1, equality);
+        axis(width, width, false);
         return;
     }
     // A cut means no input in this prefix has been selected.

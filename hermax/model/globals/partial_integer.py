@@ -24,8 +24,9 @@ class PartialInt:
     ``value``. The total value is zero on undefined inputs.
     """
 
-    def __init__(self, model, defined, realize, *, equal=None):
+    def __init__(self, model, defined, realize, *, equal=None, compare=None):
         self._equal = equal
+        self._specialize = compare
         self._model = model
         self.defined = defined
         self._realize = realize
@@ -36,6 +37,19 @@ class PartialInt:
         if self._value is None:
             self._value = self._realize()
         return self._value
+
+    def value_or(self, default: int) -> IntVar:
+        """Return a total integer, using the given constant on undefined inputs."""
+        if type(default) is not int:
+            raise TypeError("value_or() expects an integer constant.")
+        model = self._model
+        if self.defined is model._const_lits.get(False):
+            return model.as_int(default)
+        if default == 0 or self.defined is model._const_lits.get(True):
+            return self.value
+        return _defined_value(model, model._get_bool_constant_literal(True), (
+            (self.defined, self.value), (~self.defined, model.as_int(default)),
+        ))
 
     def __bool__(self):
         raise TypeError("Compare the partial integer explicitly or use .defined.")
@@ -49,6 +63,10 @@ class PartialInt:
             return _group(model, (self.defined, rhs.defined, comparison(self.value, rhs.value)))
         if comparison is eq and self._equal is not None:
             relation = self._equal(rhs)
+            if relation is not NotImplemented:
+                return relation
+        if self._specialize is not None:
+            relation = self._specialize(comparison, rhs)
             if relation is not NotImplemented:
                 return relation
         return _group(model, (self.defined, comparison(self.value, rhs)))
@@ -93,12 +111,52 @@ def _defined_value(model, defined, cases):
     return out
 
 
+def _quotient_comparison(model, x, y, defined, op, k):
+    """Compare trunc(x/y) to a constant without enumerating the divisors."""
+    limit = max(abs(x.lb), abs(x.ub))
+    if abs(k) > limit:
+        return defined if op(0, k) else _deferred_constant_constraint(model, False)
+
+    # For y > 0, q >= t means x >= t*y if t > 0, else x > (t-1)*y.
+    # A negative divisor reverses the inequality. q < t uses its complement.
+    def threshold(t, lower):
+        factor = t if t > 0 else t - 1
+        bound = y if factor == 1 else factor * y
+        if lower:
+            positive, negative = (ge, le) if t > 0 else (gt, lt)
+        else:
+            positive, negative = (lt, gt) if t > 0 else (le, ge)
+        if y.lb >= 0:
+            return [positive(x, bound)]
+        if y.ub <= 0:
+            return [negative(x, bound)]
+        sign = y > 0
+        return [positive(x, bound).only_if(sign), negative(x, bound).only_if(~sign)]
+
+    if op in (ge, gt):
+        parts = threshold(k if op is ge else k + 1, lower=True)
+    elif op in (lt, le):
+        parts = threshold(k if op is lt else k + 1, lower=False)
+    else:
+        parts = threshold(k, lower=True) + threshold(k + 1, lower=False)
+        if op is ne:
+            # Complement equality before adding definedness. Undefined != k is false.
+            parts = [~_group(model, parts)]
+    if y.lb <= 0 <= y.ub:
+        parts.append(defined)
+    return _group(model, parts)
+
+
 def variable_trunc(model, dividend, divisor, *, remainder):
-    if not supports_divisor_domain(divisor.lb, divisor.ub):
-        raise NotImplementedError(
-            f"Native division and modulo support up to {_DIVISOR_CASE_LIMIT} nonzero divisor values."
-        )
     source, divisor = _integer_items(model, (dividend, divisor))
+    limit = max(abs(source.lb), abs(source.ub))
+    lo, hi = max(-limit, divisor.lb), min(limit, divisor.ub)
+    wide = not supports_divisor_domain(divisor.lb, divisor.ub)
+    can_materialize = lo > hi or supports_divisor_domain(lo, hi)
+    if remainder and not can_materialize:
+        raise NotImplementedError(
+            f"Modulo supports up to {_DIVISOR_CASE_LIMIT} nonzero divisors within the dividend magnitude."
+        )
     if divisor.lb == divisor.ub == 0:
         defined = model._get_bool_constant_literal(False)
     elif divisor.lb > 0 or divisor.ub < 0:
@@ -107,16 +165,31 @@ def variable_trunc(model, dividend, divisor, *, remainder):
         defined = ~(divisor == 0)
     operation = model.trunc_mod if remainder else model.trunc_div
 
+    def cases():
+        # Both outer intervals have quotient zero and remainder x.
+        if divisor.lb < -limit:
+            yield divisor < -limit, source if remainder else model.as_int(0)
+        if divisor.ub > limit:
+            yield divisor > limit, source if remainder else model.as_int(0)
+        for d in range(lo, hi + 1):
+            if d:
+                yield divisor == d, operation(source, d)
+
     def realize():
-        return _defined_value(
-            model,
-            defined,
-            (
-                (divisor == value, operation(source, value))
-                for value in range(divisor.lb, divisor.ub + 1)
-                if value
-            ),
-        )
+        if not can_materialize:
+            raise NotImplementedError(
+                f"Materializing a quotient supports up to {_DIVISOR_CASE_LIMIT} nonzero divisors "
+                "within the dividend magnitude. Compare the quotient to a constant instead."
+            )
+        return _defined_value(model, defined, cases())
+
+    if wide:
+        def compare(op, rhs):
+            if type(rhs) is not int:
+                return NotImplemented
+            return _quotient_comparison(model, source, divisor, defined, op, rhs)
+
+        return PartialInt(model, defined, realize, compare=None if remainder else compare)
 
     def equal(rhs):
         if type(rhs) is not int:
@@ -180,14 +253,35 @@ def nd_element(model, array, indices):
         return (len(members), *shape), tuple(item for _, item in children)
 
     shape, array = normalize(array, 0)
+    # Repeated coordinates must agree, even on axes of different lengths.
+    axes = {}
+    unique = []
+    sizes = []
+    positions = []
+    for index, size in zip(indices, shape):
+        if id(index) not in axes:
+            axes[id(index)] = len(sizes)
+            unique.append(index)
+            sizes.append(size)
+        pos = axes[id(index)]
+        sizes[pos] = min(sizes[pos], size)
+        positions.append(pos)
+    indices = tuple(unique)
+
+    def entry_at(coordinates):
+        entry = array
+        for pos in positions:
+            entry = entry[coordinates[pos]]
+        return entry
+
     ranges = [
-        range(max(0, index.lb), min(index.ub, size - 1) + 1) for index, size in zip(indices, shape)
+        range(max(0, index.lb), min(index.ub, size - 1) + 1) for index, size in zip(indices, sizes)
     ]
     if not all(ranges):
         return PartialInt(model, model._get_bool_constant_literal(False), lambda: model.as_int(0))
     guards = [
         index.in_range(0, size - 1)
-        for index, size in zip(indices, shape)
+        for index, size in zip(indices, sizes)
         if index.lb < 0 or size <= index.ub
     ]
     with ExactCircuit(model, shared=True) as circuit:
@@ -198,21 +292,47 @@ def nd_element(model, array, indices):
         defined = model._get_bool_constant_literal(defined)
 
     def realize():
-        cases = []
+        # Intern identical slices bottom up. IDs are local to each layer.
+        layers = [{} for _ in indices]
+        entries = {}
+
+        def visit(coords):
+            depth = len(coords)
+            if depth == len(indices):
+                entry = entry_at(coords)
+                entries[id(entry)] = entry
+                return id(entry)
+            children = tuple(visit((*coords, v)) for v in ranges[depth])
+            layer = layers[depth]
+            return layer.setdefault(children, len(layer))
+
+        root = visit(())
+        incoming = {root: [True]}
         with ExactCircuit(model, shared=True) as circuit:
-            choices = [
-                [(value, index == value) for value in bounds]
-                for index, bounds in zip(indices, ranges)
-            ]
-            for coordinates in product(*choices):
-                entry, guard = array, True
-                for value, signal in coordinates:
-                    entry = entry[value]
-                    guard = circuit.and2(guard, signal)
+            for index, bounds, layer in zip(indices, ranges, layers):
+                following = {}
+                selectors = {}
+                for children, node in layer.items():
+                    prefix = circuit.or_many(incoming[node])
+                    groups = {}
+                    for v, child in zip(bounds, children):
+                        groups.setdefault(child, []).append(v)
+                    for child, labels in groups.items():
+                        if len(labels) == index.ub - index.lb + 1:
+                            match = True
+                        else:
+                            for v in labels:
+                                if v not in selectors:
+                                    selectors[v] = index == v
+                            match = (selectors[labels[0]] if len(labels) == 1 else
+                                     circuit.or_many(selectors[v] for v in labels))
+                        following.setdefault(child, []).append(circuit.and2(prefix, match))
+                incoming = following
+            cases = []
+            for key, signals in incoming.items():
+                guard = signals[0] if len(signals) == 1 else circuit.or_many(signals)
                 if guard is not False:
-                    cases.append(
-                        (model._get_bool_constant_literal(True) if guard is True else guard, entry)
-                    )
+                    cases.append((defined if guard is True else guard, entries[key]))
         return _defined_value(model, defined, cases)
 
     def equal(rhs):
@@ -226,17 +346,14 @@ def nd_element(model, array, indices):
             # unconditional equality or extra integer for the selected value.
             index, = indices
             return _group(model, [defined, *(
-                (array[i] == rhs).only_if(index == i) for i in ranges[0]
+                (entry_at((i,)) == rhs).only_if(index == i) for i in ranges[0]
             )])
 
         # A constant lookup is an extensional relation. The coordinate
         # columns themselves enforce definedness, including under negation.
         def rows():
             for coordinates in product(*ranges):
-                entry = array
-                for index in coordinates:
-                    entry = entry[index]
-                yield (*coordinates, entry.lb)
+                yield (*coordinates, entry_at(coordinates).lb)
 
         return table(model, (*indices, rhs), rows(), supports=True)
 
