@@ -2,6 +2,7 @@
 #define STRUCTUREDPB_CNF_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <initializer_list>
 #include <stdexcept>
@@ -35,9 +36,33 @@ struct CnfFormula {
         if (conditions_.empty()) {
             if (track_enforcement_) enforcement_rows.push_back(clauses.size());
             add_clause(clause);
+        } else {
+            add_enforcement(clause.begin(), clause.size());
         }
-        else
-            add_enforcement(Clause(clause));
+    }
+
+    void add_enforcement(const int* literals, std::size_t count) {
+        if (track_enforcement_) enforcement_rows.push_back(clauses.size());
+        if (conditions_.empty()) {
+            add_clause(literals, count);
+            return;
+        }
+        std::array<int, 16> short_clause;
+        if (count + conditions_.size() <= short_clause.size()) {
+            if (count)
+                std::copy_n(literals, count, short_clause.data());
+            std::transform(conditions_.begin(), conditions_.end(), short_clause.data() + count,
+                           [](int lit) { return -lit; });
+            add_clause(short_clause.data(), count + conditions_.size());
+        } else {
+            Clause clause;
+            clause.reserve(count + conditions_.size());
+            if (count)
+                clause.insert(clause.end(), literals, literals + count);
+            for (int lit : conditions_)
+                clause.push_back(-lit);
+            add_clause(clause.data(), clause.size());
+        }
     }
 
     void add_clause(Clause clause) {
@@ -51,15 +76,20 @@ struct CnfFormula {
     }
 
     void add_clause(std::initializer_list<int> clause) {
-        // Append directly: short clauses need no temporary heap vector.
-        for (int lit : clause) {
-            if (lit == 0) {
-                throw std::invalid_argument("structuredpb: clause contains literal 0");
+        add_clause(clause.begin(), clause.size());
+    }
+
+    void add_clause(const int* literals, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+            const int lit = literals[i];
+            if (lit == 0 || lit == std::numeric_limits<int>::min()) {
+                throw std::invalid_argument("structuredpb: invalid clause literal");
             }
             num_vars = std::max(num_vars, std::abs(lit));
         }
-        clauses.append(clause.begin(), clause.size());
+        clauses.append(literals, count);
     }
+
 private:
     std::vector<int> conditions_;
     bool track_enforcement_;

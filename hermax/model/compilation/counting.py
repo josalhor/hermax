@@ -4,7 +4,9 @@ from functools import lru_cache
 from itertools import count
 
 from hermax.utils import batcher_odd_even_unary_add_network, _unary_merge_comparator_count
-from ..expressions import Clause
+from hermax.internal import _pbamo
+from hermax.internal._clause_storage import ClauseStorage
+from ..expressions import Clause, ClauseGroup
 from .circuit import ExactCircuit
 
 
@@ -92,7 +94,7 @@ def count_thresholds(model, literals, thresholds, *, shared=False):
     return merge_thresholds(model, [[lit] for lit in literals], thresholds, shared=shared)
 
 
-def merge_thresholds(model, chains, thresholds, *, shared=False):
+def merge_thresholds(model, chains, thresholds, *, shared=False, _regional=False):
     thresholds = tuple(sorted(set(thresholds)))
     if not thresholds:
         return [], {}
@@ -100,14 +102,54 @@ def merge_thresholds(model, chains, thresholds, *, shared=False):
         return _build_thresholds(model, chains, thresholds, ExactCircuit(model))
     # Preserve occurrence order, chain boundaries and requested ranks:
     # these can affect the particular pruned network and propagation.
-    key = (merge_thresholds, tuple(tuple(model._lit_to_dimacs(lit) for lit in row)
-                                  for row in chains), thresholds)
+    dims = tuple(tuple(model._lit_to_dimacs(lit) for lit in row) for row in chains)
+    key = (merge_thresholds, dims, thresholds)
+
     def build():
+        if _regional:
+            return _regional_thresholds(model, dims, thresholds)
         with ExactCircuit(model, shared=True) as circuit:
             clauses, outputs = _build_thresholds(model, chains, thresholds, circuit)
         return tuple(clauses), tuple(outputs.items())
+
     clauses, outputs = model._operation_cache.get_or_create(key, build)
     return list(clauses), dict(outputs)
+
+
+def _regional_thresholds(model, dims, thresholds):
+    """Compile a cold rank network or complete an existing rank pair."""
+    cache = model._operation_cache._results
+    want_first = 1 in thresholds
+    other = cache.get((merge_thresholds, dims, (2,) if want_first else (1, 2)))
+    if other is not None:
+        second = dict(other[1])[2]
+        if not want_first:
+            return (), ((2, second),)
+        support = cache.get((_regional_thresholds, dims))
+        if support is None:
+            # A legacy rank-two network has no stored regional root.
+            support = [row[0] for row in dims]
+        layer = [model._dimacs_to_lit(dim) for dim in support]
+        with ExactCircuit(model, shared=True) as circuit:
+            width = 3
+            while len(layer) > 1:
+                layer = [circuit.or_many(layer[i:i + width]) for i in range(0, len(layer), width)]
+                width = 4
+        first = layer[0]
+        _append_implication(circuit.clauses, model, second, first)
+        return tuple(circuit.clauses), ((1, first), (2, second))
+
+    inputs = [row[0] for row in dims]
+    before = model._top_id()
+    rows, top, first, second, support = _pbamo._encode_reified_one_count(inputs, before, want_first)
+    model._reserve_literal_ids_up_to(top)
+    group = ClauseGroup._from_dimacs_trusted(model, ClauseStorage._wrap(rows))
+    model._definitions.publish_packed(model, group, before + 1, top, sorted(map(abs, inputs)))
+    second = model._dimacs_to_lit(second)
+    if want_first:
+        return (), ((1, model._dimacs_to_lit(first)), (2, second))
+    cache[(_regional_thresholds, dims)] = tuple(dim for dim in support if dim)
+    return (), ((2, second),)
 
 
 def _prefer_triples(model, inputs, shared):

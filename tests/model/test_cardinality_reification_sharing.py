@@ -4,7 +4,79 @@ from pysat.solvers import Solver
 from hermax.model import Model
 from hermax.model.expressions import sum_expr
 from hermax.model.compilation.encoders import _EncoderDispatch
+from hermax.model.compilation.counting import count_thresholds
 from hermax.encoder._cardinality_policy import reified_equality_lower_bound
+from hermax.internal import _pbamo
+
+
+@pytest.mark.parametrize('equality', [False, True])
+@pytest.mark.parametrize('lits', [
+    [1, 1, -2, 3], [1, -1, 1, -2], [1, 1, -1, -1], [1, -1, 2, -2],
+    [1, 1, -2, -2], [1, 1, -40001, 40000],
+])
+def test_asserted_cardinality_preserves_alias_occurrences(equality, lits):
+    reserve = max(map(abs, lits)) + 1
+    clauses, top = _pbamo._encode_amo_packed(lits, reserve, equality, True)
+    assert top == reserve
+    ids = sorted(set(map(abs, lits)))
+    with Solver(bootstrap_with=clauses) as solver:
+        for signs in itertools.product([-1, 1], repeat=len(ids)):
+            fixed = [sign * var for sign, var in zip(signs, ids)]
+            count = sum(lit in fixed for lit in lits)
+            assert solver.solve(assumptions=fixed) == (count == 1 if equality else count <= 1)
+
+
+@pytest.mark.parametrize('arity', [7, 11, 241])
+@pytest.mark.parametrize('equality', [False, True])
+def test_guarded_one_count_propagates_violation_to_guard(arity, equality):
+    model = Model()
+    bits = list(model.bool_vector('b', arity))
+    guard, second = model.bool_vector('guards', 2)
+    count = sum_expr(bits)
+    relation = count == 1 if equality else count <= 1
+    model &= relation.only_if(guard).only_if(~second)
+    invalid = [-bit.id for bit in bits] if equality else [bits[0].id, bits[-1].id]
+    with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
+        ok, implied = solver.propagate(assumptions=[-second.id, *invalid])
+        assert ok and -guard.id in implied
+        assert solver.solve(assumptions=[guard.id, second.id, *invalid])
+        assert not solver.solve(assumptions=[guard.id, -second.id, *invalid])
+
+
+def test_guard_overlap_forces_no_unconditional_input():
+    model = Model()
+    bits = list(model.bool_vector('b', 12))
+    guard, other = bits[:2]
+    count = sum_expr([guard, ~other, *bits[2:]])
+    model &= (count == 1).only_if(guard).only_if(other)
+    with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
+        fixed = [bit.id for bit in bits[2:]]
+        assert solver.solve(assumptions=[guard.id, -other.id, *fixed])
+        assert not solver.solve(assumptions=[guard.id, other.id, *fixed])
+        assert solver.solve(assumptions=[guard.id, other.id, *(-lit for lit in fixed)])
+
+
+def test_asserted_eo_checkpoint_keeps_guarded_template_separate():
+    model = Model()
+    bits = list(model.bool_vector('b', 11))
+    guard = model.bool('guard')
+    eo = sum_expr(bits) == 1
+    model &= eo.only_if(guard)
+    guarded = model.to_cnf()
+    with Solver(bootstrap_with=guarded.clauses) as solver:
+        ok, implied = solver.propagate(assumptions=[-bit.id for bit in bits])
+        assert ok and -guard.id in implied
+
+    guarded_aux = guarded.nv - len(bits) - 1
+    model &= eo
+    both = model.to_cnf()
+    assert guarded_aux > 0
+    assert both.nv - guarded.nv == guarded_aux
+    with Solver(bootstrap_with=both.clauses) as solver:
+        for selected in bits:
+            fixed = [bit.id if bit is selected else -bit.id for bit in bits]
+            assert solver.solve(assumptions=[*fixed, guard.id])
+        assert not solver.solve(assumptions=[-bit.id for bit in bits])
 
 
 @pytest.mark.parametrize('n,bound,max_vars,max_clauses', [
@@ -123,6 +195,72 @@ def test_reified_one_count_shares_counter(equality):
     c=m.to_cnf()
     assert len(c.clauses)<5000
     assert c.nv<2500
+
+
+@pytest.mark.parametrize('equality', [False, True])
+def test_large_reified_one_count_propagates_inputs_and_indicator(equality):
+    model = Model()
+    bits = list(model.bool_vector('b', 129))
+    inputs = [~bit if i % 2 else bit for i, bit in enumerate(bits)]
+    flag = model.bool('r')
+    duplicate = model.bool('s')
+    count = sum_expr(inputs)
+    relation = count == 1 if equality else count <= 1
+    model &= relation.iff(flag)
+    first = model.to_cnf()
+    model &= relation.iff(duplicate)
+    cnf = model.to_cnf()
+    assert cnf.nv == first.nv
+
+    dims = [model._lit_to_dimacs(lit) for lit in inputs]
+    live = [*dims[:2], *dims[-2:], flag.id]
+    fixed = [-lit for lit in dims[2:-2]]
+    solutions = []
+    for values in itertools.product([False, True], repeat=4):
+        truth = sum(values) == 1 if equality else sum(values) <= 1
+        solutions.append({lit if value else -lit for lit, value in zip(live, (*values, truth))})
+    visible = set(live) | {-lit for lit in live}
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        for values in itertools.product([None, False, True], repeat=len(live)):
+            partial = {lit if value else -lit for lit, value in zip(live, values) if value is not None}
+            support = [solution for solution in solutions if partial <= solution]
+            ok, implied = solver.propagate(assumptions=[*fixed, *partial])
+            assert ok == bool(support)
+            if support:
+                assert (set(implied) | partial) & visible == set.intersection(*support)
+
+
+def test_large_reified_eo_reuses_existing_rank_two():
+    model = Model()
+    bits = list(model.bool_vector('b', 129))
+    flag = model.bool('r')
+    _, existing = count_thresholds(model, bits, (2,), shared=True)
+    model &= (sum_expr(bits) == 1).iff(flag)
+    _, outputs = count_thresholds(model, bits, (1, 2), shared=True)
+    assert outputs[2] is existing[2]
+    with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
+        zeros = [-bit.id for bit in bits[1:]]
+        assert solver.solve(assumptions=[bits[0].id, flag.id, *zeros])
+        assert not solver.solve(assumptions=[bits[0].id, -flag.id, *zeros])
+
+
+def test_large_reified_eo_completes_regional_amo_with_one_gate():
+    model = Model()
+    bits = list(model.bool_vector('b', 129))
+    amo, eo = model.bool_vector('rank_flags', 2)
+    count = sum_expr(bits)
+    model &= (count <= 1).iff(amo)
+    before = model.to_cnf()
+    model &= (count == 1).iff(~eo)
+    after = model.to_cnf()
+    assert after.nv == before.nv + 1
+    assert len(after.clauses) <= len(before.clauses) + 8
+    with Solver(bootstrap_with=after.clauses) as solver:
+        for selected in (0, 1, 2, len(bits)):
+            fixed = [bit.id if i < selected else -bit.id for i, bit in enumerate(bits)]
+            expected = [amo.id if selected <= 1 else -amo.id, -eo.id if selected == 1 else eo.id]
+            ok, implied = solver.propagate(assumptions=fixed)
+            assert ok and set(expected) <= set(implied)
 
 
 @pytest.mark.parametrize('n',range(6))

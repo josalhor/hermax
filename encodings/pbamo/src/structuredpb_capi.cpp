@@ -7,14 +7,18 @@
 #include <numeric>
 #include <limits>
 #include <algorithm>
+#include <array>
+#include <type_traits>
 #include <memory>
 #include <cstdint>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "structuredpb/encoder.hpp"
 #include "structuredpb/partition.hpp"
 #include "structuredpb/rggt_equality.hpp"
 #include "amo.hpp"
+#include "reified_one_count.hpp"
 #include "unit_equality_plan.hpp"
 
 namespace {
@@ -331,11 +335,101 @@ PyObject* py_available_encoders(PyObject*, PyObject*) {
     }
 }
 
+template<bool Guarded, class Mark>
+void encode_normalized_amo(std::vector<int>& group, structuredpb::CnfFormula& cnf,
+                         structuredpb::VariableManager& variables, bool equality, Mark mark) {
+    bool aliased = false;
+    int minimum = 0;
+    // Two saturating counts per ID. The minimum contribution is the
+    // smaller polarity count, summed over all IDs.
+    for (int lit : group) {
+        auto& counts = mark(std::abs(lit));
+        aliased |= counts != 0;
+        const int positive = counts & 3, negative = counts >> 2;
+        const int p = positive + (lit > 0 && positive < 2);
+        const int n = negative + (lit < 0 && negative < 2);
+        minimum += std::min(p, n) - std::min(positive, negative);
+        if (minimum > 1) {
+            structuredpb::add_amo_exclusion<Guarded>(cnf, {});
+            return;
+        }
+        counts = p | (n << 2);
+    }
+    if (aliased) {
+        std::size_t kept = 0;
+        for (int lit : group) {
+            const int id = std::abs(lit);
+            auto& counts = mark(id);
+            if (!counts)
+                continue;
+            const int p = counts & 3, n = counts >> 2;
+            counts = 0;
+            if (minimum) {
+                if (p != n)
+                    structuredpb::add_amo_exclusion<Guarded>(cnf, {p > n ? -id : id});
+            } else if (p == 2 || n == 2) {
+                structuredpb::add_amo_exclusion<Guarded>(cnf, {p ? -id : id});
+            } else {
+                group[kept++] = lit;
+            }
+        }
+        if (minimum)
+            return;
+        group.resize(kept);
+    }
+    structuredpb::add_amo_group<Guarded>(group, cnf, variables, equality, true, equality);
+}
+
+PyObject* py_encode_reified_one_count(PyObject*, PyObject* args) {
+    PyObject* input = nullptr;
+    int top, first;
+    if (!PyArg_ParseTuple(args, "O!ip", &PyList_Type, &input, &top, &first))
+        return nullptr;
+    try {
+        if (top < 0 || PyList_GET_SIZE(input) < 2 ||
+            PyList_GET_SIZE(input) > std::numeric_limits<int>::max())
+            throw std::invalid_argument("invalid reified count arity or reserved ID");
+        std::vector<int> lits;
+        lits.reserve(PyList_GET_SIZE(input));
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(input); ++i) {
+            const long lit = PyLong_AsLong(PyList_GET_ITEM(input, i));
+            if (PyErr_Occurred())
+                return nullptr;
+            if (!lit || lit < -top || lit > top)
+                throw std::invalid_argument("invalid rank input");
+            lits.push_back(static_cast<int>(lit));
+        }
+        const auto* api = hermax::clauses::import_api();
+        if (!api)
+            return nullptr;
+        structuredpb::CnfFormula cnf({PyMem_Malloc, PyMem_Free});
+        structuredpb::VariableManager vars(top);
+        auto result = structuredpb::add_reified_one_count(lits, cnf, vars, first);
+        auto* clauses = api->adopt(&cnf.clauses);
+        if (!clauses)
+            return nullptr;
+        const auto& support = result.root_support;
+        return Py_BuildValue("Niii(iii)", clauses, vars.max_var(), result.ranks.first,
+                             result.ranks.second, support[0], support[1], support[2]);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return nullptr;
+    }
+}
+
 PyObject* py_encode_amo_packed(PyObject*, PyObject* args) {
     PyObject* inputs = nullptr;
-    int top_id = 0, equality = 0;
-    if (!PyArg_ParseTuple(args, "Oip", &inputs, &top_id, &equality))
+    PyObject* guards = nullptr;
+    int top_id = 0, equality = 0, checkpoints = 0;
+    if (!PyArg_ParseTuple(args, "Oip|pO!", &inputs, &top_id, &equality, &checkpoints,
+                          &PyList_Type, &guards))
         return nullptr;
+    if (guards && !checkpoints) {
+        PyErr_SetString(PyExc_ValueError, "AMO guards require checkpoint encoding");
+        return nullptr;
+    }
     if (!PyList_Check(inputs)) {
         PyErr_SetString(PyExc_TypeError, "AMO inputs must be a list");
         return nullptr;
@@ -345,8 +439,31 @@ PyObject* py_encode_amo_packed(PyObject*, PyObject* args) {
         return nullptr;
     }
     try {
+        std::vector<int> conditions;
+        std::unordered_set<int> active;
+        bool vacuous = false;
+        int fixed = 0;
+        if (guards) {
+            for (Py_ssize_t i = 0; i < PyList_GET_SIZE(guards); ++i) {
+                PyObject* item = PyList_GET_ITEM(guards, i);
+                if (!PyLong_Check(item) || PyBool_Check(item))
+                    throw std::invalid_argument("AMO guards must be integer literals");
+                const long lit = PyLong_AsLong(item);
+                if (PyErr_Occurred())
+                    return nullptr;
+                if (!lit || lit <= -std::numeric_limits<int>::max() ||
+                    lit >= std::numeric_limits<int>::max())
+                    throw std::invalid_argument("AMO guard ID is outside the supported range");
+                top_id = std::max(top_id, std::abs(static_cast<int>(lit)));
+                vacuous |= active.count(-lit) != 0;
+                if (active.insert(lit).second)
+                    conditions.push_back(lit);
+            }
+        }
         std::vector<int> group;
         group.reserve(PyList_GET_SIZE(inputs));
+        int lowest = std::numeric_limits<int>::max(), highest = 0, previous = 0;
+        bool increasing = true, decreasing = true;
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(inputs); ++i) {
             PyObject* item = PyList_GET_ITEM(inputs, i);
             if (!PyLong_Check(item) || PyBool_Check(item)) {
@@ -361,15 +478,79 @@ PyObject* py_encode_amo_packed(PyObject*, PyObject* args) {
                 PyErr_SetString(PyExc_ValueError, "AMO literal ID is outside the supported range");
                 return nullptr;
             }
+            const int id = std::abs(static_cast<int>(lit));
+            top_id = std::max(top_id, id);
+            if (guards) {
+                if (active.count(lit)) {
+                    fixed = std::min(fixed + 1, 2);
+                    continue;
+                }
+                if (active.count(-lit))
+                    continue;
+            }
             group.push_back(static_cast<int>(lit));
-            top_id = std::max(top_id, std::abs(static_cast<int>(lit)));
+            if (checkpoints) {
+                lowest = std::min(lowest, id);
+                highest = std::max(highest, id);
+                increasing &= !previous || previous < id;
+                decreasing &= !previous || previous > id;
+                previous = id;
+            }
         }
         const auto* api = hermax::clauses::import_api();
         if (!api)
             return nullptr;
-        structuredpb::CnfFormula cnf({PyMem_Malloc, PyMem_Free});
+        structuredpb::CnfFormula cnf({PyMem_Malloc, PyMem_Free}, std::move(conditions));
         structuredpb::VariableManager variables(top_id);
-        structuredpb::add_amo_group(group, cnf, variables, equality != 0);
+        if (vacuous) {
+            // A contradictory guard conjunction never enables enforcement.
+        } else if (fixed > 1) {
+            cnf.add_enforcement({});
+        } else if (fixed == 1) {
+            active.clear();
+            bool impossible = false;
+            for (int lit : group) {
+                if (active.count(-lit)) {
+                    impossible = true;
+                    break;
+                }
+                active.insert(lit);
+            }
+            if (impossible)
+                cnf.add_enforcement({});
+            else
+                for (int lit : group)
+                    if (active.erase(lit))
+                        cnf.add_enforcement({-lit});
+        } else {
+            auto emit = [&](auto guarded) {
+                constexpr bool Guarded = decltype(guarded)::value;
+                if (!checkpoints || increasing || decreasing) {
+                    structuredpb::add_amo_group<Guarded>(group, cnf, variables, equality != 0,
+                                                        checkpoints != 0, equality != 0);
+                    return;
+                }
+                const auto span = static_cast<std::size_t>(highest - lowest) + 1;
+                if (span <= 256) {
+                    std::array<std::uint8_t, 256> counts{};
+                    encode_normalized_amo<Guarded>(group, cnf, variables, equality,
+                                                   [&](int id) -> auto& { return counts[id - lowest]; });
+                } else if (span <= (1U << 20) && (span + 3) / 4 <= group.size()) {
+                    std::vector<std::uint8_t> counts(span);
+                    encode_normalized_amo<Guarded>(group, cnf, variables, equality,
+                                                   [&](int id) -> auto& { return counts[id - lowest]; });
+                } else {
+                    std::unordered_map<int, std::uint8_t> counts;
+                    counts.reserve(group.size());
+                    encode_normalized_amo<Guarded>(group, cnf, variables, equality,
+                                                   [&](int id) -> auto& { return counts[id]; });
+                }
+            };
+            if (guards)
+                emit(std::true_type{});
+            else
+                emit(std::false_type{});
+        }
         PyObject* clauses = api->adopt(&cnf.clauses);
         if (!clauses)
             return nullptr;
@@ -525,6 +706,7 @@ PyObject* py_overlap_partition(PyObject*, PyObject* args) {
 PyMethodDef module_methods[] = {
     {"_overlap_partition", py_overlap_partition, METH_VARARGS, nullptr},
     {"_unit_equality_size", py_unit_equality_size, METH_VARARGS, nullptr},
+    {"_encode_reified_one_count", py_encode_reified_one_count, METH_VARARGS, nullptr},
     {"_encode_amo_packed", py_encode_amo_packed, METH_VARARGS, nullptr},
     {"_encode_leq_packed", reinterpret_cast<PyCFunction>(py_encode_leq_packed),
      METH_VARARGS | METH_KEYWORDS, nullptr},

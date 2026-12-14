@@ -762,9 +762,18 @@ class _EncoderDispatch:
             if not _EncoderDispatch._can_share_reified_count(model, literals, bound, indicator):
                 return None
         thresholds = [bound, bound + 1] if comparison == "==" else [bound + 1]
-        clauses, outputs = _EncoderDispatch._build_sequential_ge_counter(
-            model, literals, thresholds=thresholds, shared=True,
-        )
+        # Keep the narrow rank network at small arities and for aliased
+        # inputs or an indicator that overlaps an input.
+        if bound == 1 and len(literals) >= 128 and len({
+            literal.id for literal in literals if literal.id != indicator.id
+        }) == len(literals):
+            clauses, outputs = merge_thresholds(
+                model, [[lit] for lit in literals], thresholds, shared=True, _regional=True,
+            )
+        else:
+            clauses, outputs = _EncoderDispatch._build_sequential_ge_counter(
+                model, literals, thresholds=thresholds, shared=True,
+            )
         below_next = _EncoderDispatch._negate_bool_or_lit(outputs[bound + 1])
         _EncoderDispatch._lit_implies(clauses, model, indicator, below_next)
         if comparison == "==":

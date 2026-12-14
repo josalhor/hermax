@@ -24,8 +24,13 @@ class _EncodedCNF(CNFPlus):
         self.atmosts = atmosts
 
 
-def encode_amo(lits, top_id, *, equality=False):
-    clauses, nv = _pbamo._encode_amo_packed(list(lits), top_id, equality)
+def encode_amo(lits, top_id, *, equality=False, _checkpoints=False, _guards=()):
+    args = (list(lits), top_id, equality)
+    if _guards:
+        args += (True, list(_guards))
+    elif _checkpoints:
+        args += (True,)
+    clauses, nv = _pbamo._encode_amo_packed(*args)
     return EncodedConstraint(ClauseStorage._wrap(clauses), nv)
 
 
