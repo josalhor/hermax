@@ -43,7 +43,6 @@ def normalize_signed_terms(
     literal_key = key or (lambda literal: literal)  # type: ignore[return-value]
     coefficients: dict[Hashable, int] = {}
     literals: dict[Hashable, _Literal] = {}
-    order: list[Hashable] = []
     normalized_constant = int(constant)
 
     for weight, literal in terms:
@@ -60,13 +59,12 @@ def normalize_signed_terms(
         if literal_id not in coefficients:
             coefficients[literal_id] = 0
             literals[literal_id] = literal
-            order.append(literal_id)
         coefficients[literal_id] += coefficient
 
     return NormalizedPBTerms(
         terms=tuple(
             (coefficients[literal_id], literals[literal_id])
-            for literal_id in order
+            for literal_id in coefficients
             if coefficients[literal_id] > 0
         ),
         constant=normalized_constant,

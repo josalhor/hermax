@@ -142,9 +142,12 @@ class EncodingProfile:
 class _NormalizedComparison:
     literals: tuple[Literal, ...]
     weights: tuple[int, ...]
-    comparator: str
     bound: int
     reduced: ReducedPBBound
+
+    @property
+    def comparator(self) -> str:
+        return self.reduced.comparator
 
     def complement(self):
         """Complement an inequality without rebuilding or rescaling its sum."""
@@ -156,7 +159,7 @@ class _NormalizedComparison:
         else:
             raise ValueError("An equality has no single-inequality complement.")
         return _NormalizedComparison(
-            self.literals, self.weights, comparator, self.bound + step,
+            self.literals, self.weights, self.bound + step,
             ReducedPBBound(
                 reduced.weights, comparator, reduced.bound + step, reduced.total,
                 None if reduced.truth is None else not reduced.truth,
@@ -277,7 +280,7 @@ class _EncoderDispatch:
         comparator, bound = _EncoderDispatch._bound_from_zero_compare(op, const)
         weights = tuple(w for w, _ in pairs)
         return _NormalizedComparison(
-            tuple(lit for _, lit in pairs), weights, comparator, bound,
+            tuple(lit for _, lit in pairs), weights, bound,
             reduce_positive_bound(weights, comparator, bound),
         )
 

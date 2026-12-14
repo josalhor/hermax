@@ -95,10 +95,6 @@ class _Column:
     shift: int
     mask: int
     labels: tuple | None
-    indices: dict | None
-
-    def encode(self, value) -> int:
-        return int(value) - self.lower if self.indices is None else self.indices[value]
 
     def decode(self, digit: int):
         return digit + self.lower if self.labels is None else self.labels[digit]
@@ -115,6 +111,7 @@ class _TableRows:
         self.items = tuple(items)
         self.width = len(self.items)
         columns = []
+        index_maps = []
         shift = 0
         for item in reversed(self.items):
             if isinstance(item, IntVar):
@@ -126,7 +123,8 @@ class _TableRows:
                 lower, size = 0, len(labels)
             bits = max(1, (size - 1).bit_length())
             indices = None if labels is None else {value: i for i, value in enumerate(labels)}
-            columns.append(_Column(lower, size, shift, (1 << bits) - 1, labels, indices))
+            columns.append(_Column(lower, size, shift, (1 << bits) - 1, labels))
+            index_maps.append(indices)
             shift += bits
         self.columns = tuple(reversed(columns))
         self._ascending_shifts = tuple(column.shift for column in columns)
@@ -137,9 +135,9 @@ class _TableRows:
             for item in self.items
         )
         self.patterns = {}
-        self.rows = tuple(dict.fromkeys(self._codes(allowed, binary, wildcards)))
+        self.rows = tuple(dict.fromkeys(self._codes(allowed, binary, wildcards, tuple(reversed(index_maps)))))
 
-    def _codes(self, allowed, binary, wildcards):
+    def _codes(self, allowed, binary, wildcards, index_maps):
         for raw in allowed:
             try:
                 row = tuple(raw)
@@ -152,14 +150,15 @@ class _TableRows:
                 continue
             code = 0
             partial = False
-            for item, column, value in zip(self.items, self.columns, row):
+            for item, column, indices, value in zip(self.items, self.columns, index_maps, row):
                 if wildcards and value is STAR:
                     partial = True
                     continue
                 value = _normalize_value(item, value)
                 if value is _TABLE_IMPOSSIBLE:
                     break
-                code |= column.encode(value) << column.shift
+                digit = int(value) - column.lower if indices is None else indices[value]
+                code |= digit << column.shift
             else:
                 if partial:
                     pattern = tuple(STAR if value is STAR else self.digit(code, i)
@@ -210,20 +209,20 @@ class _DirectTable:
         self.model = table.model
         self.atoms = atoms
         self.anchor = anchor
-        self._prepared = False
-        self._dims: list[dict[int, int]] = []
+        # None means unprepared; even an empty prepared table is a result.
+        self._dims: list[dict[int, int]] | None = None
 
     def _prepare(self):
-        if self._prepared:
+        if self._dims is not None:
             return
-        self._dims = [{} for _ in self.table.items]
+        dims = [{} for _ in self.table.items]
         # Preserve the old row-major value-predicate allocation order.
         for code in self.table.rows:
             for i, spec in enumerate(self.table.columns):
                 digit = (code >> spec.shift) & spec.mask
-                if digit not in self._dims[i]:
-                    self._dims[i][digit] = self.atoms.dimacs(i, digit)
-        self._prepared = True
+                if digit not in dims[i]:
+                    dims[i][digit] = self.atoms.dimacs(i, digit)
+        self._dims = dims
 
     def _row(self, code):
         return tuple(dims[(code >> spec.shift) & spec.mask]

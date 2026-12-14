@@ -250,3 +250,33 @@ def test_constant_lookup_hard_enforcement_with_reverse_supports(threshold):
     for a, b, value in itertools.product(range(-1, 3), repeat=3):
         expected = 0 <= a < 2 and 0 <= b < 2 and entries[a][b] == value
         assert m.solve(assumptions=[i == a, j == b, result == value]).ok == expected
+
+
+def test_direct_table_retries_after_partial_value_preparation(monkeypatch):
+    model = Model()
+    x = model.int("x", 0, 2)
+    color = model.enum("color", ["red", "blue"])
+    rows = _table._TableRows(model, [x, color], [(0, "red"), (2, "blue")])
+    atoms = _table._ValueAtoms(rows)
+    direct = _table._DirectTable(rows, atoms, None)
+    dimacs = atoms.dimacs
+
+    def fail_at_second_column(column, digit):
+        if column == 1:
+            raise RuntimeError("injected value preparation failure")
+        return dimacs(column, digit)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(atoms, "dimacs", fail_at_second_column)
+        with pytest.raises(RuntimeError, match="injected value preparation failure"):
+            direct._prepare()
+
+    assert direct._dims is None
+    direct._prepare()
+    dims = direct._dims
+    direct._prepare()
+    assert direct._dims is dims
+    assert [direct._row(row) for row in rows.rows] == [
+        tuple(map(model._lit_to_dimacs, (x == 0, color == "red"))),
+        tuple(map(model._lit_to_dimacs, (x == 2, color == "blue"))),
+    ]
