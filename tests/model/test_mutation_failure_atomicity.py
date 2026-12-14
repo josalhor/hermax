@@ -7,9 +7,9 @@ from hermax.model import Model
 def _objective_bookkeeping(model: Model):
     return (
         len(model._hard),
-        len(model._soft),
         model._next_soft_group_id,
-        dict(model._soft_group_to_ids),
+        tuple(model._soft),
+        model._soft_raw_weight_by_id,
     )
 
 
@@ -18,7 +18,7 @@ def _expression_objective_state(model: Model):
     return (
         _objective_bookkeeping(model),
         dict(proxy._lit_to_sid),
-        dict(proxy._lit_weights),
+        proxy._has_numeric_weights,
         int(proxy._offset),
         int(model._objective_constant),
     )

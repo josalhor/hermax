@@ -446,10 +446,15 @@ class DeferredClauseGroup(ClauseGroup):
             group = self._builder()
             if not isinstance(group, ClauseGroup):
                 raise TypeError("DeferredClauseGroup builder must return ClauseGroup.")
-            self._compiled = group
+            # Prepare metadata before publishing the successful result.
+            # Keep the builder on failure so a subsequent realization can retry.
+            amo = self._copy_groups(group._amo_groups)
+            eo = self._copy_groups(group._eo_groups)
             self._clauses = group._clauses
-            self._amo_groups = self._copy_groups(group._amo_groups)
-            self._eo_groups = self._copy_groups(group._eo_groups)
+            self._amo_groups = amo
+            self._eo_groups = eo
+            self._compiled = group
+            self._builder = None
         return self._compiled
 
     def _enforcement_rows(self):

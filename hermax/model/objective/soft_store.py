@@ -23,13 +23,12 @@ class _IDIndex(Mapping):
 
 
 class SoftConstraintStore:
-    __slots__ = ('rows', 'group_to_ids', 'raw_by_id',
+    __slots__ = ('rows', 'raw_weights',
                  'next_group_id', '_first_by_signature')
 
     def __init__(self):
         self.rows = []
-        self.group_to_ids = {}
-        self.raw_by_id = {}
+        self.raw_weights = []
         self.next_group_id = 1
         self._first_by_signature = None
 
@@ -65,19 +64,15 @@ class SoftConstraintStore:
     def new_group(self):
         gid = self.next_group_id
         self.next_group_id += 1
-        self.group_to_ids[gid] = []
         return gid
 
-    def append(self, weight, clause_dims, *, group_id=None, raw_weight=None):
+    def append(self, weight, clause_dims, *, raw_weight=None):
         # Match V1 insertion order, including disabled rows and first-match index.
         clause_dims = tuple(clause_dims)
-        gid = int(group_id) if group_id is not None else None
         signature = self.signature(clause_dims) if self._first_by_signature is not None else None
         sid = len(self.rows) + 1
         self.rows.append((weight, clause_dims))
-        self.raw_by_id[sid] = weight if raw_weight is None else raw_weight
-        if gid is not None:
-            self.group_to_ids.setdefault(gid, []).append(sid)
+        self.raw_weights.append(weight if raw_weight is None else raw_weight)
         if signature is not None:
             self._first_by_signature.setdefault(signature, sid)
         return sid
@@ -91,20 +86,12 @@ class SoftConstraintStore:
             self._first_by_signature = index
         return index.get(self.signature(clause))
 
-    def attach_existing(self, gid, sid):
-        if gid is not None:
-            ids = self.group_to_ids.setdefault(int(gid), [])
-            if sid not in ids:
-                ids.append(sid)
-
     def set_weight(self, sid, weight):
         idx = self.index_of(sid)
         self.rows[idx] = (weight, self.rows[idx][1])
 
     def check_invariants(self):
-        assert set(self.raw_by_id) == set(self.ids)
-        for gid, ids in self.group_to_ids.items():
-            assert all(self.contains(sid) for sid in ids)
+        assert len(self.raw_weights) == len(self.rows)
         if self._first_by_signature is not None:
             expected = {}
             for sid, (_, clause) in enumerate(self.rows, 1):

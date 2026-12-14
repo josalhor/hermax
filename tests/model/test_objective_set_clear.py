@@ -324,3 +324,15 @@ def test_obj_set_tracks_constant_delta_on_replace():
     assert c1 == c2 == 0
     assert w1 != w2
     assert w2 == 2
+
+
+def test_objective_precision_stays_locked_after_zeroing_a_term():
+    model = Model()
+    term = model.obj.add(model.bool(), weight=3)
+    model.obj.update(term, weight=0)
+
+    with pytest.raises(ValueError, match="precision"):
+        model.set_objective_precision(decimals=2)
+
+    model.obj.clear()
+    model.set_objective_precision(decimals=2)

@@ -494,8 +494,9 @@ def test_incremental_routes_preexisting_soft_when_binding_maxsat():
         ref2 = m.obj.add_soft(a | b, 4)
     s = FakeIPSolver()
     m.solve(incremental=True, backend="maxsat", solver=s)
-    assert ref1.group_id in m._soft_group_to_ids
-    assert ref2.group_id in m._soft_group_to_ids
+    assert 0 < ref1.group_id < ref2.group_id < m._next_soft_group_id
+    assert ref1.soft_ids and ref2.soft_ids
+    assert all(m._soft_store.contains(sid) for ref in (ref1, ref2) for sid in ref.soft_ids)
     assert len(s.soft_updates) >= 2
     assert len(s.soft_relaxed) >= 1
 

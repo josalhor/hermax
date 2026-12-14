@@ -53,3 +53,29 @@ def test_fact_rows_are_shared_without_aliasing_input_or_group_lists():
     assert copied._amo_groups == [(1, -2, 1)]
     assert copied._amo_groups[0] is group._amo_groups[0]
     assert group.only_if(model.bool())._amo_groups == []
+
+
+def test_deferred_snapshots_release_built_closures_independently():
+    from copy import copy
+    from weakref import ref
+
+    class Payload:
+        pass
+
+    model = Model()
+
+    def deferred():
+        payload = Payload()
+
+        def build():
+            return ClauseGroup(model, [(payload.literal_id,)])
+
+        payload.literal_id = model.bool().id
+        return expressions.DeferredClauseGroup(model, build), ref(payload), payload.literal_id
+
+    group, payload, literal_id = deferred()
+    snapshot = copy(group)
+    assert list(group.iter_enforcement_dimacs()) == [(literal_id,)]
+    assert payload() is not None
+    assert list(snapshot.iter_enforcement_dimacs()) == [(literal_id,)]
+    assert payload() is None

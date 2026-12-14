@@ -242,12 +242,13 @@ class SoftRef:
 
 
 class _ObjectiveProxy:
-    __slots__ = ("_model", "_lit_to_sid", "_lit_weights", "_offset", "_generation")
+    __slots__ = ("_model", "_lit_to_sid", "_has_numeric_weights", "_offset", "_generation")
 
     def __init__(self, model: "Model"):
         self._model = model
         self._lit_to_sid: dict[int, int] = {}
-        self._lit_weights: dict[int, int | float] = {}
+        # Preserve the precision-lock semantics, including zeroed targets.
+        self._has_numeric_weights = False
         self._offset: int | float = 0
         self._generation = 0
 
@@ -286,8 +287,8 @@ class _ObjectiveProxy:
         updates.update(selected)
         created = apply_soft_weights(m, updates, additions)
         self._lit_to_sid.update(created)
-        self._lit_weights = {dim: weight for dim, weight in lit_weights.items() if weight > 0}
-        m._objective_constant = self._offset = offset
+        self._has_numeric_weights = any(weight > 0 for weight in lit_weights.values())
+        self._offset = offset
         self._generation += 1
         return self
 
@@ -308,9 +309,9 @@ class _ObjectiveProxy:
         updates, additions = self._plan_lit_weights(targets)
         created = apply_soft_weights(m, updates, additions)
         self._lit_to_sid.update(created)
-        self._lit_weights.update(targets)
+        self._has_numeric_weights |= bool(targets)
         if old_offset != offset:
-            m._objective_constant = self._offset = (self._offset - old_offset) + offset
+            self._offset = (self._offset - old_offset) + offset
 
     def set(self, constraint, *, weight: int | float = 1):
         """Replace the entire objective with a numeric cost expression."""
@@ -399,10 +400,11 @@ class _ObjectiveProxy:
             target._weight, target._scaled_weight = fresh._weight, fresh._scaled_weight
             return
         for sid in target.soft_ids:
-            current = m._soft_store.rows[m._soft_store.index_of(sid)][0]
+            idx = m._soft_store.index_of(sid)
+            current = m._soft_store.rows[idx][0]
             m._set_soft_weight_internal(sid, current - target._scaled_weight + scaled,
                                        allow_zero=True, allow_when_sat=target._scaled_weight == 0)
-            m._soft_store.raw_by_id[sid] += raw - target._weight
+            m._soft_store.raw_weights[idx] += raw - target._weight
         target._weight = raw if m._objective_precision_decimals is not None else scaled
         target._scaled_weight = scaled
 
@@ -413,8 +415,8 @@ class _ObjectiveProxy:
             sid: 0 for sid in m._soft_store.ids
             if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
         })
-        self._lit_weights.clear()
-        m._objective_constant = self._offset = 0
+        self._has_numeric_weights = False
+        self._offset = 0
         self._generation += 1
         return self
 

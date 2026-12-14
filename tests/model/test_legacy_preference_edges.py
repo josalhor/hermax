@@ -136,11 +136,11 @@ def test_registered_compound_preference_keeps_its_original_meaning(api, initiall
     condition = ClauseGroup(m, [] if initially_true else [Clause(m, [flag])])
     objective, term = _add(m, api, condition, initial_weight)
     condition.extend(~flag, inplace=True)
-    groups_before = len(m._soft_group_to_ids)
+    groups_before = m._next_soft_group_id
     for weight in (0, 5):
         objective.update(term, weight=weight)
         assert m.solve().cost == 1
-    assert len(m._soft_group_to_ids) == groups_before
+    assert m._next_soft_group_id == groups_before
 
 
 @pytest.mark.parametrize("api", APIS)

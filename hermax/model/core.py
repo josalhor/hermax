@@ -102,7 +102,6 @@ class Model:
         "_count_encoder",
         "_hard",
         "_soft_store",
-        "_objective_constant",
         "_inc_state",
         "_rebuild_on_interrupt",
         "_obj_proxy",
@@ -144,7 +143,6 @@ class Model:
         self._count_encoder: ExactTotalizerPool | None = None
         self._hard = _ClauseStorage()
         self._soft_store = SoftConstraintStore()
-        self._objective_constant: int | float = 0
         self._inc_state = _IncrementalCoordinator(self)
         self._rebuild_on_interrupt = False
         self._obj_proxy = _ObjectiveProxy(self)
@@ -165,6 +163,15 @@ class Model:
         self._debug_level = 0
         self._debug_stream = None
         self._encoding_profile: EncodingProfile | None = None
+
+    @property
+    def _objective_constant(self):
+        return self._obj_proxy._offset
+
+    @_objective_constant.setter
+    def _objective_constant(self, value):
+        # Private compatibility: the objective owns the only stored offset.
+        self._obj_proxy._offset = value
 
     @property
     def _next_id(self):
@@ -215,12 +222,8 @@ class Model:
         return self._soft_store.id_to_index
 
     @property
-    def _soft_group_to_ids(self):
-        return self._soft_store.group_to_ids
-
-    @property
     def _soft_raw_weight_by_id(self):
-        return self._soft_store.raw_by_id
+        return dict(enumerate(self._soft_store.raw_weights, 1))
 
     @property
     def _next_soft_id(self):
@@ -384,7 +387,7 @@ class Model:
             raise ValueError("decimals must be a non-negative integer.")
         if decimals == self._objective_precision_decimals:
             return
-        if self._obj_proxy._lit_weights or self._obj_proxy._offset or self._tier_obj_proxy._tiers:
+        if self._obj_proxy._has_numeric_weights or self._obj_proxy._offset or self._tier_obj_proxy._tiers:
             raise ValueError(
                 "Configure objective precision before adding numeric costs; "
                 "clear the objective before changing precision."
@@ -394,7 +397,7 @@ class Model:
         for sid in self._soft_store.ids:
             if self._soft_store.rows[self._soft_store.index_of(sid)][0] <= 0:
                 continue
-            raw = self._soft_store.raw_by_id.get(sid, 0.0)
+            raw = self._soft_store.raw_weights[sid - 1]
             if raw <= 0:
                 continue
             scaled = int(round(raw * scale))
@@ -1753,7 +1756,6 @@ class Model:
         self,
         weight: int | float,
         clause: Clause | Sequence[int],
-        group_id: Optional[int] = None,
         *,
         raw_weight: Optional[int | float] = None,
     ) -> int:
@@ -1762,7 +1764,7 @@ class Model:
         else:
             clause_dims = tuple(int(x) for x in clause if int(x) != 0)
         return self._soft_store.append(
-            weight, clause_dims, group_id=group_id, raw_weight=raw_weight,
+            weight, clause_dims, raw_weight=raw_weight,
         )
 
     def _set_soft_weight_internal(
@@ -1897,20 +1899,19 @@ class Model:
         def _append_or_merge_soft(
             weight_i: int | float,
             clause_i: Sequence[int],
-            group_id_i: Optional[int],
             raw_weight_i: Optional[int | float] = None,
         ) -> int:
             if not clause_i:
                 clause_i = (self._lit_to_dimacs(self._get_bool_constant_literal(False)),)
             if not dedup:
-                return self._append_soft_entry(weight_i, clause_i, group_id=group_id_i, raw_weight=raw_weight_i)
+                return self._append_soft_entry(weight_i, clause_i, raw_weight=raw_weight_i)
             sid_existing = _find_soft_sid_for_clause(clause_i)
             if sid_existing is None:
-                return self._append_soft_entry(weight_i, clause_i, group_id=group_id_i, raw_weight=raw_weight_i)
+                return self._append_soft_entry(weight_i, clause_i, raw_weight=raw_weight_i)
             # Accumulate onto existing soft clause.
             idx_existing = self._soft_store.index_of(sid_existing)
             old_w, _old_clause = self._soft_store.rows[idx_existing]
-            old_raw = self._soft_store.raw_by_id.get(int(sid_existing), old_w) if old_w > 0 else 0
+            old_raw = self._soft_store.raw_weights[idx_existing] if old_w > 0 else 0
             if weight_i:
                 self._set_soft_weight_internal(
                     sid_existing,
@@ -1918,9 +1919,7 @@ class Model:
                     allow_zero=False,
                     allow_when_sat=True,
                 )
-            self._soft_store.raw_by_id[int(sid_existing)] = old_raw + (weight_i if raw_weight_i is None else raw_weight_i)
-            # Keep per-group membership for SoftRef handles.
-            self._soft_store.attach_existing(group_id_i, sid_existing)
+            self._soft_store.raw_weights[idx_existing] = old_raw + (weight_i if raw_weight_i is None else raw_weight_i)
             return sid_existing
 
         def _add_soft_group_targeted(group: ClauseGroup) -> None:
@@ -1929,12 +1928,12 @@ class Model:
             c0 = group.single_clause_or_none()
             if c0 is not None:
                 self._ensure_deferred_defs_in_group(group)
-                sid = _append_or_merge_soft(weight, c0, group_id, raw_weight)
+                sid = _append_or_merge_soft(weight, c0, raw_weight)
                 sids.append(sid)
                 return
             # One weighted penalty + gated hard network (targeted relaxation).
             r = self.bool()  # hidden relaxation literal (anonymous)
-            sid = _append_or_merge_soft(weight, (self._lit_to_dimacs(~r),), group_id, raw_weight)
+            sid = _append_or_merge_soft(weight, (self._lit_to_dimacs(~r),), raw_weight)
             sids.append(sid)
             gated = group.only_if(~r)
             self._ensure_deferred_defs_in_group(gated)
@@ -1948,7 +1947,7 @@ class Model:
                 _add_soft_group_targeted(prepared)
                 return group_id, _done()
             r = self.bool()  # hidden relaxation literal (anonymous)
-            sid = _append_or_merge_soft(weight, (self._lit_to_dimacs(~r),), group_id, raw_weight)
+            sid = _append_or_merge_soft(weight, (self._lit_to_dimacs(~r),), raw_weight)
             sids.append(sid)
             self._defer_pb_constraint(prepared.only_if(~r))
             if self._auto_commit_pb:
@@ -1963,7 +1962,7 @@ class Model:
         group = self._as_clausegroup(constraint)
         self._ensure_deferred_defs_in_group(group)
         for c in group._enforcement_rows():
-            sid = _append_or_merge_soft(weight, c, group_id, raw_weight)
+            sid = _append_or_merge_soft(weight, c, raw_weight)
             sids.append(sid)
         return group_id, _done()
 
