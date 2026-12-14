@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from collections import deque
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -170,7 +171,6 @@ def _supported_intervals(items, excluded=()):
     # All values in a block have identical owners. An exception in
     # that block gives it unlimited capacity for this matching.
     if excluded:
-        from bisect import bisect_right
         for v in excluded:
             if edges[0] <= v < edges[-1]:
                 capacities[bisect_right(edges, v) - 1] = len(items)

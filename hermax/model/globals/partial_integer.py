@@ -235,24 +235,21 @@ def nd_element(model, array, indices):
     if not indices:
         raise ValueError("Element needs at least one index.")
 
-    fixed = True
-
     def normalize(level, depth):
-        nonlocal fixed
         if depth == len(indices):
             (value,) = _integer_items(model, (level,))
-            fixed &= value.lb == value.ub
-            return (), value
+            return (), value, value.lb == value.ub
         members = tuple(level)
         if not members:
             raise ValueError("Element array dimensions must be nonempty.")
         children = [normalize(item, depth + 1) for item in members]
         shape = children[0][0]
-        if any(other_shape != shape for other_shape, _ in children):
+        if any(other_shape != shape for other_shape, _, _ in children):
             raise ValueError("Element array must be rectangular.")
-        return (len(members), *shape), tuple(item for _, item in children)
+        items = tuple(item for _, item, _ in children)
+        return (len(members), *shape), items, all(fixed for _, _, fixed in children)
 
-    shape, array = normalize(array, 0)
+    shape, array, fixed = normalize(array, 0)
     # Repeated coordinates must agree, even on axes of different lengths.
     axes = {}
     unique = []

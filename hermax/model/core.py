@@ -10,6 +10,7 @@ import warnings
 from numbers import Integral
 from contextlib import contextmanager
 from functools import reduce
+from heapq import heapify, heappop, heappush
 from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Optional, Sequence, cast
 from hermax.formula import CNF, WCNF
 from hermax.utils import batcher_odd_even_unary_add_network
@@ -596,6 +597,10 @@ class Model:
 
     def _reserve_literal_ids_up_to(self, var_id: int) -> None:
         return self._variable_state.reserve_through(var_id)
+
+    def _reserve_bound_backend_ids(self) -> None:
+        if self._inc_state.bound:
+            self._reserve_literal_ids_up_to(int(self._inc_state.ip_next_vid))
 
     def _get_bool_constant_literal(self, value: bool) -> Literal:
         cached = self._variable_state.const_lits.get(bool(value))
@@ -1453,7 +1458,6 @@ class Model:
                 self &= out == expression
             return out
 
-        from heapq import heapify, heappop, heappush
 
         def _ladder_width(v: IntVar) -> int:
             return v.ub - v.lb
@@ -2851,7 +2855,7 @@ class Model:
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
         try:
-            if any(isinstance(w, float) for w in formula.wght) and not bool(getattr(ip_solver, "supports_float_weights", False)):
+            if any(isinstance(w, float) for w in formula.wght) and not ip_solver.supports_float_weights:
                 raise ValueError(
                     f"{ip_solver.signature()} does not support native floating-point weights; "
                     "call set_objective_precision() or choose a compatible solver."

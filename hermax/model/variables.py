@@ -6,6 +6,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
+from numbers import Integral
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 from hermax.formula import CNF, WCNF
 from hermax.internal._clause_storage import ClauseStorage
@@ -20,8 +21,23 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 if TYPE_CHECKING:
     from .core import Model
 
-from .expressions import *
 from .expressions import (
+    AbsExpr,
+    Clause,
+    ClauseGroup,
+    DeferredClauseGroup,
+    DivExpr,
+    IntRelation,
+    Literal,
+    MaxExpr,
+    ModExpr,
+    NValueExpr,
+    PBConstraint,
+    PBExpr,
+    PowerExpr,
+    ScaleExpr,
+    Term,
+    sum_expr,
     _detection_error,
     _nonlinear_error,
     _ensure_same_model,
@@ -29,7 +45,6 @@ from .expressions import (
     _compare_pb_operands,
     _unsupported_comparison_error,
     _LazyIntExpr,
-    DeferredClauseGroup,
     _ReifiableClauseGroup,
     _BooleanComposition,
     _PredicateLiteral,
@@ -1232,7 +1247,6 @@ class IntVar:
         Values outside this variable's domain are ignored. The returned
         constraint supports conditional enforcement and reification.
         """
-        from numbers import Integral
         if isinstance(values, range) and abs(values.step) == 1:
             if values.step > 0:
                 lo, hi = values.start, values.stop - 1
@@ -1638,7 +1652,7 @@ class _BaseVector:
         for item in self._items:
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects items of type {expected.__name__}")
-            if getattr(item, "_model") is not model:
+            if item._model is not model:
                 raise ValueError("Vector items must belong to the same model.")
 
     def __len__(self):
@@ -1793,7 +1807,7 @@ class _BaseDict:
         for item in self._map.values():
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects values of type {expected.__name__}")
-            if getattr(item, "_model") is not model:
+            if item._model is not model:
                 raise ValueError("Dictionary values must belong to the same model.")
 
     def __getitem__(self, key):

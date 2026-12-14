@@ -165,6 +165,12 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
     return lit_weights, offset
 
 
+def _prepare_weighted_term(model: "Model", expression, weight):
+    snapshot = prepare_objective(model, expression)
+    weights, offset = normalize_prepared_objective(model, snapshot, weight=weight) if weight else ({}, 0)
+    return snapshot, weights, offset
+
+
 class ObjectiveTerm:
     """One numeric objective contribution with an updateable weight."""
 
@@ -321,8 +327,7 @@ class _ObjectiveProxy:
         validate_numeric_objective(self._model, expression)
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
+        snapshot, weights, offset = _prepare_weighted_term(self._model, expression, value)
         self._change_lit_weights(weights, offset)
         return ObjectiveTerm(self, snapshot, value, weights, offset)
 
@@ -344,8 +349,7 @@ class _ObjectiveProxy:
         m = self._model
         scaled, raw = m._coerce_soft_weight(weight, allow_zero=True)
         value = raw if m._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
+        snapshot, weights, offset = _prepare_weighted_term(self._model, term._expression, value)
         self._change_lit_weights(weights, offset, old_weights=term._weights, old_offset=term._offset)
         term._expression = snapshot
         term._weight, term._weights, term._offset = value, weights, offset
@@ -462,8 +466,7 @@ class _TierObjectiveProxy:
         value = raw if self._model._objective_precision_decimals is not None else scaled
         if self._model._objective_precision_decimals is None and isinstance(value, float) and not value.is_integer():
             raise ValueError("Fractional tier weights require objective precision.")
-        snapshot = prepare_objective(self._model, expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
+        snapshot, weights, offset = _prepare_weighted_term(self._model, expression, value)
         if not value:
             return ObjectiveTerm(self, snapshot, value, weights, offset, tier=tier)
         entry = self._ensure_tier(tier)
@@ -487,8 +490,7 @@ class _TierObjectiveProxy:
             raise ValueError("Fractional updates require objective precision; call set_objective_precision().")
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
-        snapshot = prepare_objective(self._model, term._expression)
-        weights, offset = normalize_prepared_objective(self._model, snapshot, weight=value) if value else ({}, 0)
+        snapshot, weights, offset = _prepare_weighted_term(self._model, term._expression, value)
         entry = self._ensure_tier(term._tier)
         for dim in term._weights.keys() | weights.keys():
             entry["lit_weights"][dim] = (entry["lit_weights"].get(dim, 0)

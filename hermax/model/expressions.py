@@ -4,6 +4,7 @@ import math
 import warnings
 from copy import copy
 from dataclasses import dataclass
+from operator import eq, ge, gt, le, lt, ne
 from typing import Iterable, Optional, Sequence
 from hermax.utils import batcher_odd_even_unary_add_network
 from hermax.internal._clause_storage import ClauseStorage as _ClauseStorage
@@ -1460,7 +1461,6 @@ class NValueExpr(_LazyIntExpr):
 
     def _compare_constant(self, op, rhs):
         from .globals.common import _excluded, _group
-        from operator import eq, ge, gt, le, lt, ne
 
         model, items, excluded = self._model, self._items, self._excluded
         if self.lb == self.ub or rhs < self.lb or rhs > self.ub:
@@ -1641,7 +1641,6 @@ class MaxExpr(_LazyIntExpr):
         return self._ranks[k]
 
     def _complete_ladder(self, name):
-        from .variables import IntVar
         bits = []
         for k in range(self.lb + 1, self.ub + 1):
             signal = self._ranks[k] if k in self._ranks else self._make_rank(k)
@@ -2086,7 +2085,7 @@ def _compare_pb_operands(lhs, op: str, rhs):
     rhs_expr = _coerce_pb_comparison_operand(rhs)
     if rhs_expr is None:
         from .globals.partial_integer import PartialInt
-        from .variables import IntVar, _IndexedInt, _INTEGER_COMPARISONS
+        from .variables import _IndexedInt, _INTEGER_COMPARISONS
         if isinstance(rhs, PartialInt) or (isinstance(lhs, IntVar) and isinstance(rhs, _IndexedInt)):
             reverse = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
             return _INTEGER_COMPARISONS[reverse[op]](rhs, lhs)

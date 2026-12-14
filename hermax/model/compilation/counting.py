@@ -1,6 +1,7 @@
 """Requested thresholds of Boolean counts and order-encoded sums."""
 
 from functools import lru_cache
+from itertools import count
 
 from hermax.utils import batcher_odd_even_unary_add_network, _unary_merge_comparator_count
 from ..expressions import Clause
@@ -185,10 +186,9 @@ def _build_thresholds(model, chains, thresholds, circuit):
         if _prefer_triples(model, inputs, circuit.shared):
             return _triple_thresholds(circuit, inputs, thresholds)
     nodes = {}
-    next_id = max(abs(model._lit_to_dimacs(lit)) for row in chains for lit in row) + 1
+    node_ids = count(max(abs(model._lit_to_dimacs(lit)) for row in chains for lit in row) + 1)
 
     def gate(operation, left, right):
-        nonlocal next_id
         if isinstance(left, bool):
             return (right if left else False) if operation == 'and' else (True if left else right)
         if isinstance(right, bool):
@@ -197,8 +197,7 @@ def _build_thresholds(model, chains, thresholds, circuit):
             return left
         if left == -right:
             return operation == 'or'
-        result = next_id
-        next_id += 1
+        result = next(node_ids)
         nodes[result] = operation, left, right
         return result
 
@@ -213,8 +212,7 @@ def _build_thresholds(model, chains, thresholds, circuit):
             if limit == 2:
                 a, b = (left + [False])[:2]
                 c, d = (right + [False])[:2]
-                second = next_id
-                next_id += 1
+                second = next(node_ids)
                 nodes[second] = 'second', a, b, c, d
                 merged.append([gate('or', a, c), second])
                 continue

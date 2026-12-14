@@ -36,8 +36,7 @@ def rank_domains(vertices, arcs, bounds, entries, exits, *, max_work=None):
     # periodic frontiers once encountered (including saturation).
     budget = max_work if max_work is not None else max(1024, 8 * (k + len(arcs)))
 
-    def layers(front, graph):
-        nonlocal budget
+    def layers(front, graph, remaining):
         seen = {}
         output = []
         while len(output) < k:
@@ -50,18 +49,20 @@ def rank_domains(vertices, arcs, bounds, entries, exits, *, max_work=None):
             output.append(front)
             nxt = 0
             rest = front
-            budget -= rest.bit_count()
-            if budget < 0:
-                return None
+            remaining -= rest.bit_count()
+            if remaining < 0:
+                return None, remaining
             while rest:
                 bit = rest & -rest
                 rest ^= bit
                 nxt |= graph[bit.bit_length() - 1]
             front = nxt
-        return output
+        return output, remaining
 
-    f = layers(mask(entries), adj)
-    b = layers(mask(exits), rev) if f is not None else None
+    f, remaining = layers(mask(entries), adj, budget)
+    b = None
+    if f is not None:
+        b, _ = layers(mask(exits), rev, remaining)
     if f is None or b is None:
         return {u: range(bounds[u][0], bounds[u][1] + 1) for u in vertices}
     # Compress identical adjacent frontiers: random SCCs saturate after

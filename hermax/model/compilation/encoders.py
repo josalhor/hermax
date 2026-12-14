@@ -24,10 +24,12 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..core import Model
 
-from ..expressions import *
-from ..expressions import _detection_error, _nonlinear_error, _ensure_same_model, _ensure_same_model_pair_fast, _LazyIntExpr
-from ..variables import *
-from ..variables import _BaseVector, _BaseDict, _BaseMatrixView, _MultiplexerInt, _VectorElementInt
+from ..expressions import (
+    Clause, ClauseGroup, Literal, PBExpr,
+    _detection_error, _nonlinear_error, _ensure_same_model,
+    _ensure_same_model_pair_fast, _LazyIntExpr,
+)
+from ..variables import IntVar, _BaseVector, _BaseDict, _BaseMatrixView, _MultiplexerInt, _VectorElementInt
 
 _CountOutputs = list[bool | Literal] | dict[int, bool | Literal]
 

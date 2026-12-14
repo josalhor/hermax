@@ -65,8 +65,7 @@ def addition_encoding(left: int, right: int, result: int, delta: int, *, equalit
 def compile_binary_sum(
     model: "Model", items: list[tuple["IntVar", int]], bound: int, comparator: str
 ) -> ClauseGroup:
-    if model._inc_state.bound:
-        model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
+    model._reserve_bound_backend_ids()
     views = [owner._get_binary_view() for owner, _ in items]
     cnf = binary_pb(
         views, [c for _, c in items], bound, comparator, model._top_id(),
@@ -107,16 +106,15 @@ def _plan_order_sum(widths, orientations, order_bound, cached):
     if kind == BINARY:
         clauses, variables = _binary_sum_cost(widths, cached)
     else:
-        clauses = getattr(costs, kind).clauses
-        variables = getattr(costs, kind).variables
+        selected = costs.leaf if kind == LEAF else costs.whole
+        clauses, variables = selected.clauses, selected.variables
     return _OrderPlan(kind, order_bound, orientations, costs.modulus, clauses, variables)
 
 
 def _encode_order_plan(model, items, bound, comparator, plan):
     if plan.kind == BINARY:
         return compile_binary_sum(model, items, bound, comparator)
-    if model._inc_state.bound:
-        model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
+    model._reserve_bound_backend_ids()
     chains = []
     for (owner, _), sign in zip(items, plan.orientations):
         row = owner._threshold_ids()

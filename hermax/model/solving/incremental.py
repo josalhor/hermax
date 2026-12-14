@@ -203,11 +203,10 @@ class _IncrementalCoordinator:
             ip_solver = solver(formula=None, **(solver_kwargs or {}))
             created = True
             if not isinstance(ip_solver, IPAMIRSolver):
-                if hasattr(ip_solver, "close"):
-                    self._safe_call(ip_solver.close)
+                m._safe_close_backend(ip_solver)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
-        if any(isinstance(w, float) for w, _ in m._soft_store.rows) and not bool(getattr(ip_solver, "supports_float_weights", False)):
+        if any(isinstance(w, float) for w, _ in m._soft_store.rows) and not ip_solver.supports_float_weights:
             if created:
                 m._safe_close_backend(ip_solver)
             raise ValueError("Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver.")

@@ -247,8 +247,7 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     comparator, reduced = normalized.comparator, normalized.reduced
     if reduced.truth is not None:
         return ClauseGroup._from_dimacs_trusted(model, [] if reduced.truth else [[]])
-    if model._inc_state.bound:
-        model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
+    model._reserve_bound_backend_ids()
     cnf = PBEnc.encode_prepared(
         [model._lit_to_dimacs(lit) for lit in normalized.literals],
         reduced.weights, reduced.bound, {"<=": "<", ">=": ">", "==": "="}[comparator],
