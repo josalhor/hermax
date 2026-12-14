@@ -56,6 +56,31 @@ class PBItem:
             return self.weights
         return [1] * len(self.lits)
 
+def _overlap_components(items, candidates):
+    """Enumerate nontrivial components in the historical BFS order.
+
+    Candidate indices are ascending. Only unseen neighbours can extend
+    the traversal; do not build a graph of every pairwise intersection.
+    """
+    remaining = list(candidates)
+    while remaining:
+        component = [remaining[0]]
+        remaining = remaining[1:]
+        for index in component:
+            if not remaining:
+                break
+            support = set(items[index].lits)
+            unseen = []
+            for other in remaining:
+                if support.isdisjoint(items[other].lits):
+                    unseen.append(other)
+                else:
+                    component.append(other)
+            remaining = unseen
+        if len(component) > 1:
+            yield component
+
+
 class PBCompiler:
     """
     The central entry point for compiling batches of Pseudo-Boolean (PB) constraints.
@@ -133,6 +158,15 @@ class PBCompiler:
         kmerge_config: KMergeConfig | None = None,
     ):
         items = [cls._normalize_item(item) for item in items]
+        return cls._compile_normalized_batch(
+            items, amo_groups, eo_groups, top_id,
+            merge_pb_optimization=merge_pb_optimization, kmerge_config=kmerge_config,
+        )
+
+    @classmethod
+    def _compile_normalized_batch(cls, items, amo_groups, eo_groups, top_id, *,
+                                  merge_pb_optimization, kmerge_config=None):
+        """Shared batch pipeline for already normalized PB items."""
         results = []
         kmerge_indices = set()
         current_top = int(top_id)
@@ -166,130 +200,108 @@ class PBCompiler:
             if not item.is_cardinality and str(item.cmp_op) == "<=" and len(item.lits) > 2
         ]
         if bool(merge_pb_optimization) and len(merge_candidates) >= 2:
-            adj = [[] for _ in range(len(items))]
-            for pos_i, i in enumerate(merge_candidates):
-                for j in merge_candidates[pos_i + 1 :]:
-                    # Check for overlap
-                    if set(items[i].lits) & set(items[j].lits):
-                        adj[i].append(j)
-                        adj[j].append(i)
-            
-            visited = [False] * len(items)
-            for i in merge_candidates:
-                if not visited[i] and adj[i]:
-                    comp = []
-                    q = [i]
-                    visited[i] = True
-                    while q:
-                        u = q.pop(0)
-                        comp.append(u)
-                        for v in adj[u]:
-                            if not visited[v]:
-                                visited[v] = True
-                                q.append(v)
-                    
-                    if len(comp) >= 2:
-                        comp_items = [items[idx] for idx in comp]
-                        mean_term_len = (
-                            sum(len(item.lits) for item in comp_items) / float(len(comp_items))
-                            if comp_items
-                            else 0.0
-                        )
-                        if mean_term_len < float(effective_kmerge_config.min_mean_term_len_for_merge):
+            for comp in _overlap_components(items, merge_candidates):
+                comp_items = [items[idx] for idx in comp]
+                mean_term_len = (
+                    sum(len(item.lits) for item in comp_items) / float(len(comp_items))
+                    if comp_items
+                    else 0.0
+                )
+                if mean_term_len < float(effective_kmerge_config.min_mean_term_len_for_merge):
+                    continue
+                union_set = sorted(set().union(*(c.lits for c in comp_items)))
+                core = tuple(union_set)
+
+                stubs = []
+                for c in comp_items:
+                    lit_to_w = {lit: w for lit, w in zip(c.lits, c.get_weights())}
+                    ordered_w = tuple(lit_to_w.get(l, 0) for l in core)
+                    stubs.append(PBConstraintStub(lits=core, weights=ordered_w,
+                                                bound=c.bound, op=c.cmp_op))
+
+                component_config = resolve_cluster_config(stubs, effective_kmerge_config)
+                partitions = partition_constraints(stubs, config=component_config)
+                for part in partitions:
+                    if len(part) < 2:
+                        continue
+
+                    # Conservative default: only attempt k-merge when
+                    # overlap structure indicates a likely net win.
+                    safe_min_cluster_size = int(effective_kmerge_config.safe_min_cluster_size_for_merge)
+                    safe_min_shared_support = float(effective_kmerge_config.safe_min_shared_support_ratio)
+                    safe_max_union_ratio = float(effective_kmerge_config.safe_max_union_ratio)
+                    safe_max_amo_easy_fraction = float(effective_kmerge_config.safe_max_amo_easy_fraction)
+                    safe_min_mean_term_len_floor = float(effective_kmerge_config.safe_min_mean_term_len_floor)
+
+                    cluster_items = [comp_items[p_idx] for p_idx in part]
+                    cluster_size = len(cluster_items)
+                    if cluster_size < safe_min_cluster_size:
+                        continue
+                    cluster_mean_term_len = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
+                    if cluster_mean_term_len < max(
+                        float(effective_kmerge_config.min_mean_term_len_for_merge),
+                        safe_min_mean_term_len_floor,
+                    ):
+                        continue
+                    cluster_mean_size = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
+                    union_ratio = float(len(core)) / max(cluster_mean_size, 1.0)
+                    if union_ratio > safe_max_union_ratio:
+                        continue
+
+                    cluster_stubs = [stubs[p_idx] for p_idx in part]
+                    shared_support_ratio = get_shared_support_ratio(
+                        cluster_stubs,
+                        config=effective_kmerge_config,
+                    )
+                    if shared_support_ratio < safe_min_shared_support:
+                        continue
+
+                    amo_easy_count = 0
+                    for item in cluster_items:
+                        pb_amo, pb_eo = facts.project(item.lits)
+                        pb_groups = pb_amo + pb_eo
+                        if not pb_groups:
                             continue
-                        union_set = sorted(set().union(*(c.lits for c in comp_items)))
-                        core = tuple(union_set)
-                        
-                        stubs = []
-                        for c in comp_items:
-                            lit_to_w = {lit: w for lit, w in zip(c.lits, c.get_weights())}
-                            ordered_w = tuple(lit_to_w.get(l, 0) for l in core)
-                            stubs.append(PBConstraintStub(lits=core, weights=ordered_w, 
-                                                        bound=c.bound, op=c.cmp_op))
-                        
-                        component_config = resolve_cluster_config(stubs, effective_kmerge_config)
-                        partitions = partition_constraints(stubs, config=component_config)
-                        for part in partitions:
-                            if len(part) < 2:
-                                continue
+                        weights = item.get_weights()
+                        cap = _amo_cap(weights, item.lits, pb_groups)
+                        if cap <= int(item.bound):
+                            amo_easy_count += 1
+                    if (amo_easy_count / float(cluster_size)) > safe_max_amo_easy_fraction:
+                        continue
 
-                            # Conservative default: only attempt k-merge when
-                            # overlap structure indicates a likely net win.
-                            safe_min_cluster_size = int(effective_kmerge_config.safe_min_cluster_size_for_merge)
-                            safe_min_shared_support = float(effective_kmerge_config.safe_min_shared_support_ratio)
-                            safe_max_union_ratio = float(effective_kmerge_config.safe_max_union_ratio)
-                            safe_max_amo_easy_fraction = float(effective_kmerge_config.safe_max_amo_easy_fraction)
-                            safe_min_mean_term_len_floor = float(effective_kmerge_config.safe_min_mean_term_len_floor)
+                    cluster_config = resolve_cluster_config(cluster_stubs, effective_kmerge_config)
+                    cluster_cnf = cls._encoder.multi_leq(
+                        lits=core,
+                        stubs=cluster_stubs,
+                        top_id=current_top,
+                        kmerge_config=cluster_config,
+                    )
 
-                            cluster_items = [comp_items[p_idx] for p_idx in part]
-                            cluster_size = len(cluster_items)
-                            if cluster_size < safe_min_cluster_size:
-                                continue
-                            cluster_mean_term_len = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
-                            if cluster_mean_term_len < max(
-                                float(effective_kmerge_config.min_mean_term_len_for_merge),
-                                safe_min_mean_term_len_floor,
-                            ):
-                                continue
-                            cluster_mean_size = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
-                            union_ratio = float(len(core)) / max(cluster_mean_size, 1.0)
-                            if union_ratio > safe_max_union_ratio:
-                                continue
+                    # Safety acceptance: keep merged cluster only if it
+                    # is at least as compact as baseline per-item route.
+                    baseline_cnfs = []
+                    baseline_top = int(current_top)
+                    for item in cluster_items:
+                        sub = _compile_item_with_overlap(item, baseline_top)
+                        baseline_cnfs.append(sub)
+                        baseline_top = max(baseline_top, int(sub.nv))
+                    baseline_clauses = sum(len(cnf.clauses) for cnf in baseline_cnfs)
+                    merged_clauses = len(cluster_cnf.clauses)
+                    baseline_max_nv = max([int(current_top)] + [int(cnf.nv) for cnf in baseline_cnfs])
+                    merged_max_nv = int(cluster_cnf.nv)
 
-                            cluster_stubs = [stubs[p_idx] for p_idx in part]
-                            shared_support_ratio = get_shared_support_ratio(
-                                cluster_stubs,
-                                config=effective_kmerge_config,
-                            )
-                            if shared_support_ratio < safe_min_shared_support:
-                                continue
+                    use_merged = (merged_clauses < baseline_clauses) or (
+                        merged_clauses == baseline_clauses and merged_max_nv <= baseline_max_nv
+                    )
 
-                            amo_easy_count = 0
-                            for item in cluster_items:
-                                pb_amo, pb_eo = facts.project(item.lits)
-                                pb_groups = pb_amo + pb_eo
-                                if not pb_groups:
-                                    continue
-                                weights = item.get_weights()
-                                cap = _amo_cap(weights, item.lits, pb_groups)
-                                if cap <= int(item.bound):
-                                    amo_easy_count += 1
-                            if (amo_easy_count / float(cluster_size)) > safe_max_amo_easy_fraction:
-                                continue
-
-                            cluster_config = resolve_cluster_config(cluster_stubs, effective_kmerge_config)
-                            cluster_cnf = cls._encoder.multi_leq(
-                                lits=core,
-                                stubs=cluster_stubs,
-                                top_id=current_top,
-                                kmerge_config=cluster_config,
-                            )
-
-                            # Safety acceptance: keep merged cluster only if it
-                            # is at least as compact as baseline per-item route.
-                            baseline_cnfs = []
-                            baseline_top = int(current_top)
-                            for item in cluster_items:
-                                sub = _compile_item_with_overlap(item, baseline_top)
-                                baseline_cnfs.append(sub)
-                                baseline_top = max(baseline_top, int(sub.nv))
-                            baseline_clauses = sum(len(cnf.clauses) for cnf in baseline_cnfs)
-                            merged_clauses = len(cluster_cnf.clauses)
-                            baseline_max_nv = max([int(current_top)] + [int(cnf.nv) for cnf in baseline_cnfs])
-                            merged_max_nv = int(cluster_cnf.nv)
-
-                            use_merged = (merged_clauses < baseline_clauses) or (
-                                merged_clauses == baseline_clauses and merged_max_nv <= baseline_max_nv
-                            )
-
-                            for p_idx in part:
-                                kmerge_indices.add(comp[p_idx])
-                            if use_merged:
-                                results.append(cluster_cnf)
-                                current_top = max(current_top, int(cluster_cnf.nv))
-                            else:
-                                results.extend(baseline_cnfs)
-                                current_top = max(current_top, baseline_max_nv)
+                    for p_idx in part:
+                        kmerge_indices.add(comp[p_idx])
+                    if use_merged:
+                        results.append(cluster_cnf)
+                        current_top = max(current_top, int(cluster_cnf.nv))
+                    else:
+                        results.extend(baseline_cnfs)
+                        current_top = max(current_top, baseline_max_nv)
 
         # 2. Sorting for remaining constraints
         remaining = [(idx, item) for idx, item in enumerate(items) if idx not in kmerge_indices]

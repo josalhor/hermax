@@ -170,6 +170,22 @@ class _ModelPBCompiler(PBCompiler):
     _encoder = _ModelPBAMOEnc
 
     @classmethod
+    def _compile_model_batch(cls, *, items, amo_groups, eo_groups, top_id,
+                             merge_pb_optimization, kmerge_config=None):
+        """Accept freshly constructed, validated positive-weight model items.
+
+        Weighted duplicate signed IDs retain the public normalizer's exact
+        coalescing behavior. Implicit unit weights retain multiplicities.
+        This is not a public unchecked entry point for mutable PBItem input.
+        """
+        items = [item if item.weights is None or len(set(item.lits)) == len(item.lits)
+                 else cls._normalize_item(item) for item in items]
+        return cls._compile_normalized_batch(
+            items, amo_groups, eo_groups, top_id,
+            merge_pb_optimization=merge_pb_optimization, kmerge_config=kmerge_config,
+        )
+
+    @classmethod
     def _compile_projected(cls, lits, weights, bound, cmp_op, amo, eo, top_id, *,
                            conditions=(), track_enforcement=False):
         # The model owns validated arithmetic and signed structural facts.

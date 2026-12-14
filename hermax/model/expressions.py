@@ -2132,6 +2132,21 @@ class PBConstraint:
         self._conditions = tuple(conditions or ())
         self._compiled: ClauseGroup | None = None
 
+    def _derive(self, op: str, conditions=()) -> "PBConstraint":
+        """Share private operand snapshots; each relation owns its compilation cache.
+
+        Public construction snapshots mutable PBExpr inputs. These private
+        operands are read-only to compiler consumers; deriving a guard or
+        opposite comparison does not snapshot them again.
+        """
+        result = PBConstraint.__new__(PBConstraint)
+        result._model = self._model
+        result._lhs, result._rhs = self._lhs, self._rhs
+        result._op = op
+        result._conditions = tuple(conditions)
+        result._compiled = None
+        return result
+
     def only_if(self, condition: Literal) -> "PBConstraint":
         """Return a new PB constraint gated by a literal.
 
@@ -2140,7 +2155,7 @@ class PBConstraint:
         if not isinstance(condition, Literal):
             raise _detection_error()
         _ensure_same_model_pair_fast(self, condition)
-        return PBConstraint(self._model, self._lhs, self._op, self._rhs, [*self._conditions, condition])
+        return self._derive(self._op, (*self._conditions, condition))
 
     def __or__(self, other):
         if not isinstance(other, Literal):
@@ -2153,20 +2168,20 @@ class PBConstraint:
     def _negated(self) -> "PBConstraint | tuple[PBConstraint, PBConstraint]":
         # Logical negation of the PB comparator. Equality negation is a disjunction.
         if self._op == "<=":
-            return PBConstraint(self._model, self._lhs, ">", self._rhs)
+            return self._derive(">")
         if self._op == "<":
-            return PBConstraint(self._model, self._lhs, ">=", self._rhs)
+            return self._derive(">=")
         if self._op == ">=":
-            return PBConstraint(self._model, self._lhs, "<", self._rhs)
+            return self._derive("<")
         if self._op == ">":
-            return PBConstraint(self._model, self._lhs, "<=", self._rhs)
+            return self._derive("<=")
         if self._op == "==":
             return (
-                PBConstraint(self._model, self._lhs, "<", self._rhs),
-                PBConstraint(self._model, self._lhs, ">", self._rhs),
+                self._derive("<"),
+                self._derive(">"),
             )
         if self._op == "!=":
-            return PBConstraint(self._model, self._lhs, "==", self._rhs)
+            return self._derive("==")
         raise ValueError(f"Unsupported comparator {self._op!r}")
 
     def implies(self, target):
@@ -2209,7 +2224,7 @@ class PBConstraint:
             raise _detection_error()
         _ensure_same_model_pair_fast(self, indicator)
         positive = self.only_if(indicator)
-        comparison = PBConstraint(self._model, self._lhs, self._op, self._rhs)
+        comparison = self._derive(self._op)
         negative = comparison.implies(indicator)
 
         def build() -> ClauseGroup:

@@ -179,7 +179,7 @@ class _PendingPB:
         return _PendingPB(self.comparison, (*self.conditions, condition))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _DeferredPBEntry:
     constraint: _PendingPB
     origin_event_id: int | None = None

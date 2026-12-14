@@ -2093,10 +2093,13 @@ class Model:
     def _register_amo_group(self, lits: Sequence[int], *, exactly_one: bool = False) -> None:
         self._structure_facts.register(lits, exactly_one=exactly_one)
 
-    def _register_small_int_eq_family_from_lits(self, lits: Sequence[Literal], *, max_span: int = 8) -> list[list[int]]:
+    def _register_small_int_eq_family_from_dims(self, dims: Sequence[int], *, max_span: int = 8) -> None:
+        owners = self._variable_state.equality_owners
+        if not owners:
+            return
         present: dict[int, tuple[IntVar, set[int]]] = {}
-        for lit in lits:
-            owner = self._variable_state.equality_owners.get(int(self._lit_to_dimacs(lit)))
+        for dim in dims:
+            owner = owners.get(int(dim))
             if owner is None:
                 continue
             iv, value = owner
@@ -2105,15 +2108,12 @@ class Model:
                 present[key] = (iv, set())
             present[key][1].add(int(value))
 
-        added_groups: list[list[int]] = []
         for iv, seen_values in present.values():
             span = int(iv._span())
             if span <= 1 or span > int(max_span) or len(seen_values) < 2:
                 continue
             group = [int(self._lit_to_dimacs(iv == value)) for value in range(int(iv.lb), int(iv.ub) + 1)]
             self._register_amo_group(group, exactly_one=True)
-            added_groups.append(group)
-        return added_groups
 
     def _infer_amo_fact(self, lits, comparator, reduced, *, has_integer_terms=False):
         if comparator not in {"<=", "=="} or reduced.truth is False or reduced.bound != 1:

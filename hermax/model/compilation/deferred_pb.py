@@ -77,7 +77,7 @@ class DeferredPB:
                 for idx, entry in enumerate(pending):
                     literals, weights, comparator, bound = entry.constraint.comparison.for_batch()
                     lits = [model._lit_to_dimacs(lit) for lit in literals]
-                    model._register_small_int_eq_family_from_lits(literals)
+                    model._register_small_int_eq_family_from_dims(lits)
                     pb_item = PBItem(
                         lits=lits, weights=list(weights) if not all(w == 1 for w in weights) else None,
                         bound=bound, cmp_op=comparator,
@@ -136,7 +136,7 @@ class DeferredPB:
                         _register_post_compile(pb_item, allow=True)
 
                 if batch_entries:
-                    cnfs = PBCompiler.compile_batch_with_options(
+                    cnfs = PBCompiler._compile_model_batch(
                         items=[item for _entry, item in batch_entries],
                         amo_groups=model._structure_facts.amo,
                         eo_groups=model._structure_facts.eo,

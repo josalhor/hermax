@@ -127,3 +127,18 @@ def test_clause_literal_accessor_cannot_modify_implication():
     clause.literals.clear()
     m &= clause.implies(c)
     assert m.solve(assumptions=[a, ~b, ~c]).status == "unsat"
+
+
+def test_guarded_pb_reuses_original_snapshot_with_independent_compilation():
+    model = Model()
+    a, b, guard = (model.bool(name) for name in ("a", "b", "guard"))
+    expression = 2 * a + b
+    base = expression <= 1
+    guarded = base.only_if(guard)
+    expression.add(-2, inplace=True)
+
+    base.clauses()
+    assert guarded._compiled is None
+    model &= guarded
+    assert model.solve(assumptions=[a, guard]).status == "unsat"
+    assert model.solve(assumptions=[a, ~guard]).ok

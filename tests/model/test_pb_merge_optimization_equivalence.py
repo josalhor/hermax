@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 
-from hermax.encoder import PBCompiler
+from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
 from hermax.model import Model
 
 
@@ -42,7 +42,7 @@ def test_merge_enabled_matches_disabled_results_randomized():
 
 def test_merge_batch_path_is_reached_when_enabled(monkeypatch):
     calls: list[tuple[int, bool]] = []
-    original = PBCompiler.compile_batch_with_options
+    original = PBCompiler._compile_model_batch
 
     def _wrapped(*, items, amo_groups, eo_groups, top_id, merge_pb_optimization, kmerge_config):
         calls.append((len(items), bool(merge_pb_optimization)))
@@ -55,7 +55,7 @@ def test_merge_batch_path_is_reached_when_enabled(monkeypatch):
             kmerge_config=kmerge_config,
         )
 
-    monkeypatch.setattr(PBCompiler, "compile_batch_with_options", _wrapped)
+    monkeypatch.setattr(PBCompiler, "_compile_model_batch", _wrapped)
 
     constraints = [
         ([7, 3, 5, 2, 6], 11),
@@ -66,3 +66,21 @@ def test_merge_batch_path_is_reached_when_enabled(monkeypatch):
     m.solve()
 
     assert any(n > 1 and flag for n, flag in calls), calls
+
+
+def test_prepared_batch_preserves_signed_aliases_and_unit_multiplicity():
+    from hermax.encoder import PBItem
+
+    def compile_rows(method):
+        items = [
+            PBItem(lits=[1, -2, 1, 3], weights=[2, 3, 5, 1], bound=5),
+            PBItem(lits=[1, -2, -2, 3], weights=None, bound=2),
+            PBItem(lits=[1, -2, 3], weights=[7, 2, 5], bound=6),
+        ]
+        return [
+            (cnf.nv, cnf.clauses.to_lists())
+            for cnf in method(items=items, amo_groups=[], eo_groups=[], top_id=3,
+                              merge_pb_optimization=True)
+        ]
+
+    assert compile_rows(PBCompiler._compile_model_batch) == compile_rows(PBCompiler.compile_batch_with_options)
