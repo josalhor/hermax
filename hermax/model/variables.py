@@ -462,9 +462,9 @@ class EnumVar:
         cnf = _encode_amo(dimacs, self._model._top_id(), equality=not self.nullable)
         group = self._model._cnfplus_to_clausegroup(cnf)
         if self.nullable:
-            group._amo_groups = [dimacs]
+            group._amo_groups = [tuple(dimacs)]
         else:
-            group._eo_groups = [dimacs]
+            group._eo_groups = [tuple(dimacs)]
         self._model._register_clausegroup_structure(group)
         for lit in lits:
             self._model._register_literal_definition(lit, group)

@@ -5,6 +5,9 @@ Some registered groups constrain domains or witness choices; only callers
 with an exact output contract may use them as reusable arithmetic signals.
 """
 from typing import Iterable, Sequence
+
+from hermax.internal._clause_storage import ClauseStorage
+
 from ..expressions import ClauseGroup, Literal, _ensure_model
 
 
@@ -151,9 +154,13 @@ class LiteralDefinitions:
             return
         realized_defs = self.realized
         ensure_realized = self.realize_id
+        rows = group._enforcement_rows() if isinstance(group, ClauseGroup) else group
+        if type(rows) is ClauseStorage and type(pending_defs) is dict and type(realized_defs) is set:
+            if rows:
+                rows.realize_pending(pending_defs, realized_defs, ensure_realized, model)
+            return
         pending_contains = pending_defs.__contains__
         realized_contains = realized_defs.__contains__
-        rows = group._enforcement_rows() if isinstance(group, ClauseGroup) else group
         for clause in rows:
             for dim in clause:
                 lit_id = dim if dim > 0 else -dim

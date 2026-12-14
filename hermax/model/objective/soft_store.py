@@ -23,13 +23,12 @@ class _IDIndex(Mapping):
 
 
 class SoftConstraintStore:
-    __slots__ = ('rows', 'group_to_ids', 'id_to_group', 'raw_by_id',
+    __slots__ = ('rows', 'group_to_ids', 'raw_by_id',
                  'next_group_id', '_first_by_signature')
 
     def __init__(self):
         self.rows = []
         self.group_to_ids = {}
-        self.id_to_group = {}
         self.raw_by_id = {}
         self.next_group_id = 1
         self._first_by_signature = None
@@ -79,7 +78,6 @@ class SoftConstraintStore:
         self.raw_by_id[sid] = weight if raw_weight is None else raw_weight
         if gid is not None:
             self.group_to_ids.setdefault(gid, []).append(sid)
-            self.id_to_group[sid] = gid
         if signature is not None:
             self._first_by_signature.setdefault(signature, sid)
         return sid
@@ -107,8 +105,6 @@ class SoftConstraintStore:
         assert set(self.raw_by_id) == set(self.ids)
         for gid, ids in self.group_to_ids.items():
             assert all(self.contains(sid) for sid in ids)
-        for sid, gid in self.id_to_group.items():
-            assert sid in self.group_to_ids[gid]
         if self._first_by_signature is not None:
             expected = {}
             for sid, (_, clause) in enumerate(self.rows, 1):

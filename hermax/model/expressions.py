@@ -179,8 +179,8 @@ class ClauseGroup:
 
     __slots__ = ("_model", "_clauses", "_amo_groups", "_eo_groups")
 
-    _amo_groups: list[Sequence[int]]
-    _eo_groups: list[Sequence[int]]
+    _amo_groups: list[tuple[int, ...]]
+    _eo_groups: list[tuple[int, ...]]
 
     def __init__(
         self,
@@ -210,8 +210,8 @@ class ClauseGroup:
                         yield dims
 
             self._clauses = _ClauseStorage(normalized())
-        self._amo_groups = [list(group) for group in (amo_groups or [])]
-        self._eo_groups = [list(group) for group in (eo_groups or [])]
+        self._amo_groups = self._freeze_groups(amo_groups)
+        self._eo_groups = self._freeze_groups(eo_groups)
 
     @classmethod
     def _from_dimacs_trusted(
@@ -230,21 +230,26 @@ class ClauseGroup:
         group = cls.__new__(cls)
         group._model = model
         group._clauses = _ClauseStorage(clauses)
-        group._amo_groups = amo_groups if isinstance(amo_groups, list) else list(amo_groups or ())
-        group._eo_groups = eo_groups if isinstance(eo_groups, list) else list(eo_groups or ())
+        group._amo_groups = cls._freeze_groups(amo_groups)
+        group._eo_groups = cls._freeze_groups(eo_groups)
         return group
 
     @staticmethod
-    def _copy_groups(groups: Sequence[Sequence[int]]) -> list[Sequence[int]]:
-        return [list(group) for group in groups]
+    def _freeze_groups(groups: Sequence[Sequence[int]] | None) -> list[tuple[int, ...]]:
+        # Private outer lists; immutable rows can be shared across snapshots.
+        return list(map(tuple, groups)) if groups else []
+
+    @staticmethod
+    def _copy_groups(groups: Sequence[tuple[int, ...]]) -> list[tuple[int, ...]]:
+        return list(groups)
 
     def _copy(self) -> "ClauseGroup":
-        # The native clause buffer is shared until either wrapper is mutated.
+        # Clause buffers and immutable fact rows are shared; wrappers are independent.
         return ClauseGroup._from_dimacs_trusted(
             self._model,
             self._clauses,
-            amo_groups=self._copy_groups(self._amo_groups),
-            eo_groups=self._copy_groups(self._eo_groups),
+            amo_groups=self._amo_groups,
+            eo_groups=self._eo_groups,
         )
 
     def _enforcement_rows(self):

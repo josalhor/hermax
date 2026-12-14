@@ -218,10 +218,6 @@ class Model:
         return self._soft_store.group_to_ids
 
     @property
-    def _soft_id_to_group(self):
-        return self._soft_store.id_to_group
-
-    @property
     def _soft_raw_weight_by_id(self):
         return self._soft_store.raw_by_id
 

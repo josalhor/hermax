@@ -39,3 +39,17 @@ def test_raw_rows_reserve_ids_and_snapshot_input(reserve):
     rows[0][0]=100
     assert list(group.iter_enforcement_dimacs())==[(17,-19),()]
     assert m.bool('after').id==(20 if reserve else 1)
+
+
+def test_fact_rows_are_shared_without_aliasing_input_or_group_lists():
+    model = Model()
+    supplied = [[1, -2, 1]]
+    group = ClauseGroup(model, [(1,)], amo_groups=supplied)
+    copied = group._copy()
+    supplied[0][0] = 9
+    group.extend(ClauseGroup(model, [(2,)], amo_groups=[[-2, 3]]), inplace=True)
+
+    assert group._amo_groups == [(1, -2, 1), (-2, 3)]
+    assert copied._amo_groups == [(1, -2, 1)]
+    assert copied._amo_groups[0] is group._amo_groups[0]
+    assert group.only_if(model.bool())._amo_groups == []

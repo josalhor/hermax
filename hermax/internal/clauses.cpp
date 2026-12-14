@@ -88,7 +88,8 @@ struct Data : PackedClauses {
     explicit Data(PackedClauses &&buffer) : PackedClauses(std::move(buffer)) {
         if (ends.empty()) ends.push_back(0);
     }
-    Data(const Data &other) : PackedClauses(other), wide(other.wide) {
+    Data(const Data &other) : PackedClauses(other), wide(other.wide),
+        max_scanned(other.max_scanned), max_cached(other.max_cached) {
         for (const auto &entry : wide) Py_INCREF(entry.second);
     }
     ~Data() { for (const auto &entry : wide) Py_DECREF(entry.second); }
@@ -97,6 +98,7 @@ struct Data : PackedClauses {
         auto first = wide.lower_bound(count);
         for (auto it = first; it != wide.end(); ++it) Py_DECREF(it->second);
         wide.erase(first, wide.end());
+        invalidate_maximum_after_truncate(ends[count]);
         literals.resize(ends[count]);
         ends.resize(count + 1);
     }
@@ -176,10 +178,27 @@ struct Data : PackedClauses {
         return result.release();
     }
 
+    // Shared patch body, valid only for a buffer whose modifications append or
+    // truncate. The prefix cache follows each COW Data snapshot, never Storage.
+    mutable size_t max_scanned = 0;
+    mutable int32_t max_cached = 0;
+
+    void invalidate_maximum_after_truncate(size_t remaining) noexcept {
+        if (remaining < max_scanned) {
+            max_scanned = 0;
+            max_cached = 0;
+        }
+    }
+
     int32_t maximum() const {
-        int32_t result = 0;
-        for (auto value : literals) result = std::max(result, value < 0 ? -value : value);
-        return result;
+        int32_t result = max_cached;
+        for (size_t i = max_scanned; i < literals.size(); ++i) {
+            auto value = literals[i];
+            result = std::max(result, value < 0 ? -value : value);
+        }
+        max_cached = result;
+        max_scanned = literals.size();
+        return max_cached;
     }
 
     PyObject *max_var(int32_t maximum) const {
@@ -475,7 +494,64 @@ PyObject *storage_max_var(Storage *self, void *) {
     return source->max_var(source->maximum());
 }
 
+PyObject *storage_realize_pending(Storage *self, PyObject *args) {
+    PyObject *pending, *realized, *callback, *model;
+    if (!PyArg_ParseTuple(args, "OOOO:realize_pending", &pending, &realized,
+                          &callback, &model)) return nullptr;
+    if (!PyDict_CheckExact(pending) || !PySet_CheckExact(realized)) {
+        PyErr_SetString(PyExc_TypeError, "Expected internal definition dict and set.");
+        return nullptr;
+    }
+    // Keep the original rows alive if realization mutates storage through an alias.
+    SharedData source = self->data;
+    size_t steps = 0;
+    auto visit = [&](PyObject *id) -> int {
+        int present = PySet_Contains(realized, id);
+        if (present < 0) return -1;
+        if (present) return 0;
+        present = PyDict_Contains(pending, id);
+        if (present < 0) return -1;
+        if (!present) return 0;
+        PyObject *argv[] = {model, id};
+        Ref result(PyObject_Vectorcall(callback, argv, 2, nullptr));
+        return result ? 0 : -1;
+    };
+    auto poll = [&]() -> int {
+        return (++steps & 16383) == 0 ? PyErr_CheckSignals() : 0;
+    };
+    auto packed = [&](int32_t dim) -> int {
+        if (poll() < 0) return -1;
+        // PackedClauses excludes 0 and INT32_MIN by contract.
+        Ref id(PyLong_FromLong(dim < 0 ? -dim : dim));
+        return id ? visit(id.get()) : -1;
+    };
+    if (source->wide.empty()) {
+        for (auto dim : source->literals) {
+            if (packed(dim) < 0) return nullptr;
+        }
+    } else {
+        auto wide = source->wide.begin();
+        for (size_t i = 0; i < source->size(); ++i) {
+            if (wide != source->wide.end() && wide->first == i) {
+                PyObject *row = wide->second;
+                for (Py_ssize_t j = 0; j < PyTuple_GET_SIZE(row); ++j) {
+                    if (poll() < 0) return nullptr;
+                    Ref id(PyNumber_Absolute(PyTuple_GET_ITEM(row, j)));
+                    if (!id || visit(id.get()) < 0) return nullptr;
+                }
+                ++wide;
+            } else {
+                for (size_t j = source->ends[i]; j < source->ends[i + 1]; ++j) {
+                    if (packed(source->literals[j]) < 0) return nullptr;
+                }
+            }
+        }
+    }
+    Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
+    {"realize_pending", reinterpret_cast<PyCFunction>(storage_realize_pending), METH_VARARGS, nullptr},
     {"append", reinterpret_cast<PyCFunction>(storage_append), METH_O, nullptr},
     {"extend", reinterpret_cast<PyCFunction>(storage_extend), METH_O, nullptr},
     {"with_literal", reinterpret_cast<PyCFunction>(storage_with_literal), METH_VARARGS, nullptr},
