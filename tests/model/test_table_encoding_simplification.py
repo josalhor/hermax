@@ -6,14 +6,17 @@ from pysat.solvers import Solver
 from hermax.model import Model
 
 
-@pytest.mark.parametrize("mode,variables,clauses", [("post", 20, 241),
-                                                 ("implies", 0, 20), ("iff", 20, 261)])
+@pytest.mark.parametrize(
+    "mode,variables,clauses", [("post", 20, 241), ("implies", 0, 20), ("iff", 20, 261)]
+)
 def test_set_tables_encode_membership_patterns_directly(mode, variables, clauses):
     m = Model()
     sets = m.int_set_vector("sets", 3, values=[1, 2, 3, 4])
     flag = m.bool("flag")
-    rows = [tuple({v + 1 for v in range(4) if mask & (1 << (4 * i + v))}
-                  for i in range(3)) for mask in range(20)]
+    rows = [
+        tuple({v + 1 for v in range(4) if mask & (1 << (4 * i + v))} for i in range(3))
+        for mask in range(20)
+    ]
     before = m._top_id(), len(m._hard)
     condition = sets.is_in(rows)
     assert (m._top_id(), len(m._hard)) == before
@@ -56,14 +59,19 @@ def test_set_table_simplifications_preserve_truth_tables(mode, shape, rows_kind)
     condition = vector.is_in(rows)
     if mode == "gated_iff":
         condition = condition.only_if(gate)
-    m &= condition if mode == "post" else getattr(condition, "iff" if mode == "gated_iff" else mode)(flag)
+    m &= (
+        condition
+        if mode == "post"
+        else getattr(condition, "iff" if mode == "gated_iff" else mode)(flag)
+    )
     literals = {lit.id: lit for obj in objects for lit in obj._member_lits.values()}
     literals = list(literals.values()) + [flag, gate]
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for states in itertools.product([False, True], repeat=len(literals)):
             values = dict(zip((lit.id for lit in literals), states))
-            actual_row = tuple({v for v, lit in obj._member_lits.items() if values[lit.id]}
-                               for obj in objects)
+            actual_row = tuple(
+                {v for v, lit in obj._member_lits.items() if values[lit.id]} for obj in objects
+            )
             expected = actual_row in rows
             f, g = states[-2:]
             if mode == "only_if":
@@ -97,7 +105,7 @@ def test_binary_tables_omit_support_clauses_subsumed_by_allowed_values():
     baseline = m.to_cnf()
     top = m._top_id()
     m &= m.table([a, b], allowed=itertools.product(range(100), repeat=2))
-    clauses = m.to_cnf().clauses[len(baseline.clauses):]
+    clauses = m.to_cnf().clauses[len(baseline.clauses) :]
     assert m._top_id() == top
     assert len(clauses) == 2
     assert sum(map(len, clauses)) == 200
@@ -112,8 +120,11 @@ def test_binary_tables_only_remove_supports_that_cover_every_partner():
     m &= condition
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for left, right in itertools.product(range(3), repeat=2):
-            fixed = [m._lit_to_dimacs(lit) for var, val in [(a, left), (b, right)]
-                     for lit in var._exact_value_atoms(val)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for var, val in [(a, left), (b, right)]
+                for lit in var._exact_value_atoms(val)
+            ]
             assert solver.solve(assumptions=fixed) is ((left, right) in rows)
 
 
@@ -122,8 +133,10 @@ def test_table_reuses_unique_column_without_row_selectors(anchor):
     m = Model()
     items = [m.enum(f"x{i}", list(range(4))) for i in range(3)]
     rows = [(0, 0, 0), (0, 1, 1), (1, 0, 2), (1, 1, 3)]
-    rows = [row[2:] + row[:2] if anchor == 0 else
-            (row[0], row[2], row[1]) if anchor == 1 else row for row in rows]
+    rows = [
+        row[2:] + row[:2] if anchor == 0 else (row[0], row[2], row[1]) if anchor == 1 else row
+        for row in rows
+    ]
     baseline = m.to_cnf()
     top = m._top_id()
     m &= m.table(items, allowed=rows)
@@ -169,6 +182,15 @@ def test_unique_column_table_preserves_truth_tables(mode, shape):
                     atoms.extend(item._exact_value_atoms(value))
             fixed = [m._lit_to_dimacs(atom) for atom in atoms]
             for enabled in (False, True):
-                expected = (truth if mode == "post" else truth == enabled if mode == "iff"
-                            else not enabled or truth if mode == "only_if" else not truth or enabled)
-                assert solver.solve(assumptions=fixed + [flag.id if enabled else -flag.id]) == expected
+                expected = (
+                    truth
+                    if mode == "post"
+                    else truth == enabled
+                    if mode == "iff"
+                    else not enabled or truth
+                    if mode == "only_if"
+                    else not truth or enabled
+                )
+                assert (
+                    solver.solve(assumptions=fixed + [flag.id if enabled else -flag.id]) == expected
+                )

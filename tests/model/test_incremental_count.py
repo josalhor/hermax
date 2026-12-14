@@ -44,14 +44,14 @@ def test_exact_predicates_and_persistent_branches():
     cases = [
         (a, lambda x, y, z: x + (not y), 2),
         (b, lambda x, y, z: x + (not y) + z, 3),
-        (c, lambda x, y, z: 2*x + (not y), 3),
-        (d, lambda x, y, z: 3*x + 2*(not y) + z, 6),
+        (c, lambda x, y, z: 2 * x + (not y), 3),
+        (d, lambda x, y, z: 3 * x + 2 * (not y) + z, 6),
         (m.count([]), lambda x, y, z: 0, 0),
         (m.count([x, ~x]), lambda x, y, z: 1, 2),
     ]
     predicates = []
     for count, value, n in cases:
-        for k in range(-1, n+2):
+        for k in range(-1, n + 2):
             for predicate, op in [
                 (count >= k, lambda s, k: s >= k),
                 (count <= k, lambda s, k: s <= k),
@@ -65,7 +65,7 @@ def test_exact_predicates_and_persistent_branches():
     assert (a >= 2) is old
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product([False, True], repeat=3):
-            fixed = [v.id if truth else -v.id for v, truth in zip([x,y,z], values)]
+            fixed = [v.id if truth else -v.id for v, truth in zip([x, y, z], values)]
             for predicate, value, k, op in predicates:
                 dim = m._lit_to_dimacs(predicate)
                 truth = op(value(*values), k)
@@ -113,7 +113,7 @@ def test_validation_and_no_reencoding():
     cnf1 = m.to_cnf()
     q = c >= 4
     cnf2 = m.to_cnf()
-    assert cnf2.clauses[:len(cnf1.clauses)] == cnf1.clauses
+    assert cnf2.clauses[: len(cnf1.clauses)] == cnf1.clauses
     assert len(cnf2.clauses) > len(cnf1.clauses)
     assert (c >= 2) is p
     assert (c >= 4) is q

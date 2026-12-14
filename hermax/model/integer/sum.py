@@ -45,8 +45,13 @@ def direct_addition_clause_count(left: int, right: int, result: int, bound: int)
     def below(total):
         def triangle(k):
             return max(0, k + 1) * max(0, k + 2) // 2
-        return (triangle(total) - triangle(total - left - 1)
-                - triangle(total - right - 1) + triangle(total - left - right - 2))
+
+        return (
+            triangle(total)
+            - triangle(total - left - 1)
+            - triangle(total - right - 1)
+            + triangle(total - left - right - 2)
+        )
 
     return below(bound + 1) - below(bound - result)
 
@@ -55,11 +60,11 @@ def addition_encoding(left: int, right: int, result: int, delta: int, *, equalit
     last = min(left + right, max(0, delta + result + 1))
     merge = _merge_clause_upper(min(left, last), min(right, last), equality=equality)
     if equality:
-        return 'general' if policy.exceeds_limits(clauses=merge) else 'merge'
+        return "general" if policy.exceeds_limits(clauses=merge) else "merge"
     direct = direct_addition_clause_count(left, right, result, delta + result)
     if policy.exceeds_limits(clauses=min(direct, merge)):
-        return 'general'
-    return 'direct' if direct <= merge else 'merge'
+        return "general"
+    return "direct" if direct <= merge else "merge"
 
 
 def compile_binary_sum(
@@ -68,7 +73,11 @@ def compile_binary_sum(
     model._reserve_bound_backend_ids()
     views = [owner._get_binary_view() for owner, _ in items]
     cnf = binary_pb(
-        views, [c for _, c in items], bound, comparator, model._top_id(),
+        views,
+        [c for _, c in items],
+        bound,
+        comparator,
+        model._top_id(),
         encoding=PBEncType.bounded,
     )
     model._debug(
@@ -120,8 +129,12 @@ def _encode_order_plan(model, items, bound, comparator, plan):
         row = owner._threshold_ids()
         chains.append(row if sign > 0 else [-lit for lit in reversed(row)])
     cnf = encode_order(
-        chains, plan.bound, model._top_id(), plan.kind,
-        plan.modulus if plan.kind != LEAF else 0, _packed=True,
+        chains,
+        plan.bound,
+        model._top_id(),
+        plan.kind,
+        plan.modulus if plan.kind != LEAF else 0,
+        _packed=True,
     )
     model._debug(
         model.DEBUG_COMPILE,
@@ -153,21 +166,24 @@ def compile_sum(
     cached = [binary_view_ready(owner) for owner, _ in items]
     comparisons = ("<=", ">=") if comparator == "==" else (comparator,)
     plans = [_plan_order_sum(widths, *reduced.oriented(op), cached) for op in comparisons]
-    binary_fallback = (
-        all(plan.kind == BINARY for plan in plans)
-        or policy.exceeds_limits(clauses=sum(plan.clauses for plan in plans))
+    binary_fallback = all(plan.kind == BINARY for plan in plans) or policy.exceeds_limits(
+        clauses=sum(plan.clauses for plan in plans)
     )
     if len(items) >= 3 and max(widths, default=0) > 1:
         direct_orientations, direct_bound = reduced.oriented(comparator)
         orientations = list(direct_orientations)
         normalized_op = "<=" if comparator == ">=" else comparator
         baseline_clauses, baseline_variables = (
-            _binary_sum_cost(widths, cached) if binary_fallback else
-            (sum(plan.clauses for plan in plans), sum(plan.variables for plan in plans))
+            _binary_sum_cost(widths, cached)
+            if binary_fallback
+            else (sum(plan.clauses for plan in plans), sum(plan.variables for plan in plans))
         )
         kind, tree = choose_sum_encoding(
-            widths, direct_bound, normalized_op,
-            baseline_clauses, baseline_variables,
+            widths,
+            direct_bound,
+            normalized_op,
+            baseline_clauses,
+            baseline_variables,
         )
         if kind != "current":
             model._debug(model.DEBUG_COMPILE, f"encode path=integer_sum_{kind} op={comparator}")
@@ -176,6 +192,7 @@ def compile_sum(
             return encode_tree(model, items, orientations, direct_bound, normalized_op, tree)
     if binary_fallback:
         return compile_binary_sum(model, items, bound, comparator)
-    groups = [_encode_order_plan(model, items, bound, op, plan)
-              for op, plan in zip(comparisons, plans)]
+    groups = [
+        _encode_order_plan(model, items, bound, op, plan) for op, plan in zip(comparisons, plans)
+    ]
     return groups[0] if len(groups) == 1 else groups[0] & groups[1]

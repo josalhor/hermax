@@ -9,8 +9,8 @@ wcnf = WCNF()
 vpool = IDPool(start_from=1)
 a = vpool.id("A")
 b = vpool.id("B")
-wcnf.append([a, b])          # A OR B: at least one variable must be true
-wcnf.append([-a, -b])        # (NOT A) OR (NOT B): A and B cannot both be true
+wcnf.append([a, b])  # A OR B: at least one variable must be true
+wcnf.append([-a, -b])  # (NOT A) OR (NOT B): A and B cannot both be true
 wcnf.append([-a], weight=5)  # soft literal -A: pay 5 if A=True
 wcnf.append([-b], weight=2)  # soft literal -B: pay 2 if B=True
 

@@ -3,6 +3,7 @@
 Inputs are SCC vertices, internal arc selectors (signed DIMACS or bool),
 rank bounds and boundary selectors. All generated clauses are local.
 """
+
 from dataclasses import dataclass
 from heapq import heappop, heappush
 
@@ -62,7 +63,10 @@ class _CircuitArcClauseBuilder:
         self.budget = budget
 
     def _check(self):
-        if self.budget is not None and self.literal_count + 2*(self.top-self.base) > self.budget:
+        if (
+            self.budget is not None
+            and self.literal_count + 2 * (self.top - self.base) > self.budget
+        ):
             raise BudgetExceeded
 
     def fresh(self):
@@ -148,8 +152,7 @@ def _binary_bits(cnf, vertices, bounds, width):
             raise ValueError("Invalid rank interval")
         # Constant common high-order prefix, not merely equal endpoint bits.
         variable_width = (lo ^ hi).bit_length()
-        bits = [cnf.fresh() if i < variable_width else bool(lo & (1 << i))
-                for i in range(width)]
+        bits = [cnf.fresh() if i < variable_width else bool(lo & (1 << i)) for i in range(width)]
         ranks[u] = bits
         _bound(cnf, bits, lo, False)
         _bound(cnf, bits, hi, True)
@@ -166,12 +169,12 @@ def _binary_distance(cnf, vertices, arcs, bounds, entries, exits):
 
     Correct for the circuit's degree + SCC constraints (not arbitrary DAGs).
     """
-    width = max(1, (len(vertices)-1).bit_length())
+    width = max(1, (len(vertices) - 1).bit_length())
     bits = _binary_bits(cnf, vertices, bounds, width)
     for u, gate in entries:
         _pin(cnf, bits[u], gate, 0)
     for u, gate in exits:
-        _pin(cnf, bits[u], gate, len(vertices)-1)
+        _pin(cnf, bits[u], gate, len(vertices) - 1)
     increments = {}
     for (u, v), gate in arcs.items():
         if u not in increments:
@@ -192,9 +195,9 @@ def _unary(cnf, vertices, arcs, bounds):
     ranks = {}
     for u in vertices:
         lo, hi = bounds[u]
-        bits = {t: cnf.fresh() for t in range(lo+1, hi+1)}
-        for t in range(lo+2, hi+1):
-            cnf.add(-bits[t], bits[t-1])
+        bits = {t: cnf.fresh() for t in range(lo + 1, hi + 1)}
+        for t in range(lo + 2, hi + 1):
+            cnf.add(-bits[t], bits[t - 1])
         ranks[u] = bits
 
     def ge(u, t):
@@ -203,8 +206,8 @@ def _unary(cnf, vertices, arcs, bounds):
 
     for (u, v), gate in arcs.items():
         lo, hi = bounds[u]
-        for t in range(lo, hi+1):
-            cnf.add(neg(gate), neg(ge(u, t)), ge(v, t+1))
+        for t in range(lo, hi + 1):
+            cnf.add(neg(gate), neg(ge(u, t)), ge(v, t + 1))
 
 
 def _compact_order(cnf, vertices, arcs, domains, entries=(), exits=()):
@@ -266,7 +269,7 @@ def _binary_order(cnf, vertices, arcs):
     """Strict ordering, valid on arbitrary DAGs and VEE shortcut arcs."""
     if not arcs:
         return
-    width = max(1, (len(vertices)-1).bit_length())
+    width = max(1, (len(vertices) - 1).bit_length())
     bits = {u: [cnf.fresh() for _ in range(width)] for u in vertices}
     for (u, v), gate in arcs.items():
         # A witness says all higher bits equal. Only one-way implications
@@ -322,7 +325,7 @@ def _vee(cnf, vertices, arcs, hybrid=False, schedule=None, unary_residual=False)
                 continue
         # Engineering heuristic: stop when this step is more expensive
         # than a rough binary-order residual cost per eliminated vertex.
-        if hybrid and cost > 4 * max(1, (len(live)-1).bit_length()):
+        if hybrid and cost > 4 * max(1, (len(live) - 1).bit_length()):
             break
         ins = sorted(incoming[v])
         outs = sorted(outgoing[v])
@@ -409,7 +412,7 @@ def _cycles(cnf, vertices, arcs, work_limit=100_000):
     Bounded by DFS work, not only number of emitted clauses.
     """
     adj = {u: [] for u in vertices}
-    for (u,v), gate in arcs.items():
+    for (u, v), gate in arcs.items():
         if gate is not False:
             adj[u].append((v, gate))
     work = 0
@@ -440,8 +443,9 @@ def _cycles(cnf, vertices, arcs, work_limit=100_000):
                 stack.append((v, iter(adj[v])))
 
 
-def plan_component(vertices, arcs, bounds, entries=(), exits=(), *, strategy="auto",
-                   cycle_work_limit=100_000):
+def plan_component(
+    vertices, arcs, bounds, entries=(), exits=(), *, strategy="auto", cycle_work_limit=100_000
+):
     """Plan an encoding without allocating ANY real model variables.
 
     arcs maps (u,v) to signed DIMACS or bool. entries/exits contain
@@ -454,7 +458,7 @@ def plan_component(vertices, arcs, bounds, entries=(), exits=(), *, strategy="au
     vertices = tuple(sorted(vertices))
     arcs = {edge: x for edge, x in arcs.items() if x is not False}
     entries, exits = tuple(entries), tuple(exits)
-    all_lits = list(arcs.values()) + [x for _,x in (*entries,*exits)]
+    all_lits = list(arcs.values()) + [x for _, x in (*entries, *exits)]
     base = max((abs(x) for x in all_lits if not isinstance(x, bool)), default=0)
 
     domains = None
@@ -584,35 +588,61 @@ def plan_component(vertices, arcs, bounds, entries=(), exits=(), *, strategy="au
     return best
 
 
-def append_component_rows(model, rows, component, available, component_of, index,
-                          lower, remaining, *, strategy="auto", stats=None,
-                          cycle_work_limit=100_000):
+def append_component_rows(
+    model,
+    rows,
+    component,
+    available,
+    component_of,
+    index,
+    lower,
+    remaining,
+    *,
+    strategy="auto",
+    stats=None,
+    cycle_work_limit=100_000,
+):
     """Bridge to the supplied Hermax _encode() implementation.
 
     Call only after the degree constraints and component pruning. Every row
     is appended locally, so the existing only_if() gates the entire fragment.
     No model-owned definitions are published by this helper.
     """
+
     def dim(x):
         return x if isinstance(x, bool) else model._lit_to_dimacs(x)
 
     # The caller indexes internal and boundary arcs by component.
     arcs, entries, exits = {}, [], []
-    for (u,v), x in available.items():
+    for (u, v), x in available.items():
         a, b = component_of[u] == index, component_of[v] == index
         if a and b:
-            arcs[u,v] = dim(x)
+            arcs[u, v] = dim(x)
         elif b:
-            entries.append((v,dim(x)))
+            entries.append((v, dim(x)))
         elif a:
-            exits.append((u,dim(x)))
-    last = len(component)-1
-    bounds = {u:(lower[u],last-remaining[u]) for u in component}
-    plan = plan_component(component,arcs,bounds,entries,exits,strategy=strategy,
-                          cycle_work_limit=cycle_work_limit)
+            exits.append((u, dim(x)))
+    last = len(component) - 1
+    bounds = {u: (lower[u], last - remaining[u]) for u in component}
+    plan = plan_component(
+        component,
+        arcs,
+        bounds,
+        entries,
+        exits,
+        strategy=strategy,
+        cycle_work_limit=cycle_work_limit,
+    )
     rows.extend(plan.materialize(lambda: model._lit_to_dimacs(model.fresh_internal_bool())))
     if stats is not None:
-        stats.append(dict(strategy=plan.strategy, vertices=len(component),
-                          arcs=len(arcs), auxiliaries=plan.auxiliary_count,
-                          clauses=len(plan.rows), literals=plan.literal_count))
+        stats.append(
+            dict(
+                strategy=plan.strategy,
+                vertices=len(component),
+                arcs=len(arcs),
+                auxiliaries=plan.auxiliary_count,
+                clauses=len(plan.rows),
+                literals=plan.literal_count,
+            )
+        )
     return plan.strategy

@@ -1,4 +1,3 @@
-
 import random
 
 import pytest
@@ -12,7 +11,9 @@ from hermax.model.expressions import PBExpr
 def _signature(comparison):
     return (
         tuple((lit.id, lit.polarity) for lit in comparison.literals),
-        comparison.weights, comparison.comparator, comparison.bound,
+        comparison.weights,
+        comparison.comparator,
+        comparison.bound,
         comparison.reduced,
     )
 
@@ -38,7 +39,7 @@ def test_model_prepares_weighted_sum_once(monkeypatch, reified):
     m = Model()
     xs = [m.bool() for _ in range(5)]
     f = m.bool()
-    c = sum(w*x for w,x in zip((8, 2, 2, 5, 1), xs)) <= 2
+    c = sum(w * x for w, x in zip((8, 2, 2, 5, 1), xs)) <= 2
     original = _EncoderDispatch._normalize_pb
     calls = 0
 

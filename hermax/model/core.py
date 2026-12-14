@@ -25,20 +25,56 @@ if TYPE_CHECKING:
     from hermax.encoder import ExactTotalizerPool
 
 from .expressions import (
-    AbsExpr, Clause, ClauseGroup, DeferredClauseGroup, DivExpr, IntRelation,
-    Literal, MaxExpr, ModExpr, NValueExpr, PBConstraint, PBExpr, PowerExpr,
-    ScaleExpr, Term, sum_expr, _LazyIntExpr, _ReifiableClauseGroup,
-    _ensure_model, _ensure_same_model,
+    AbsExpr,
+    Clause,
+    ClauseGroup,
+    DeferredClauseGroup,
+    DivExpr,
+    IntRelation,
+    Literal,
+    MaxExpr,
+    ModExpr,
+    NValueExpr,
+    PBConstraint,
+    PBExpr,
+    PowerExpr,
+    ScaleExpr,
+    Term,
+    sum_expr,
+    _LazyIntExpr,
+    _ReifiableClauseGroup,
+    _ensure_model,
+    _ensure_same_model,
 )
 from .variables import (
-    AssignmentView, BoolDict, BoolMatrix, BoolMatrixView, BoolVector, EnumDict,
-    EnumMatrix, EnumMatrixView, EnumVar, EnumVector, IntDict, IntMatrix,
-    IntMatrixView, IntSetDict, IntSetVar, IntSetVector, IntVar, IntVector,
-    IntervalVar, _validate_enum_choices,
+    AssignmentView,
+    BoolDict,
+    BoolMatrix,
+    BoolMatrixView,
+    BoolVector,
+    EnumDict,
+    EnumMatrix,
+    EnumMatrixView,
+    EnumVar,
+    EnumVector,
+    IntDict,
+    IntMatrix,
+    IntMatrixView,
+    IntSetDict,
+    IntSetVar,
+    IntSetVector,
+    IntVar,
+    IntVector,
+    IntervalVar,
+    _validate_enum_choices,
 )
 from .compilation.encoders import EncodingEvent, EncodingProfile, _EncoderDispatch, _PendingPB
 from .integer.sum import compile_binary_sum, sum_tree_exceeds_limit
-from .compilation.encoders import _canonical_pb_cache_key, _affine_pb_cache_key, _affine_pb_normalization
+from .compilation.encoders import (
+    _canonical_pb_cache_key,
+    _affine_pb_cache_key,
+    _affine_pb_normalization,
+)
 from .objective.soft_store import SoftConstraintStore
 from .compilation.facts import ModelFacts
 from hermax.internal.pb_normalize import reduce_positive_bound
@@ -96,9 +132,11 @@ class Model:
     ``Model`` stores hard constraints and weighted soft constraints. Other
     modeling objects stay immutable when operators create new values.
     """
+
     __slots__ = (
         "_variable_state",
-        "_definitions", "_pending_products",
+        "_definitions",
+        "_pending_products",
         "_count_encoder",
         "_hard",
         "_soft_store",
@@ -111,6 +149,7 @@ class Model:
         "_lazy_extrema",
         "_structure_facts",
         "_deferred_pb",
+        "_semantic",
         "_auto_commit_pb",
         "_merge_pb_optimization_enabled",
         "_kmerge_config",
@@ -152,6 +191,7 @@ class Model:
         self._lazy_extrema = {}
         self._structure_facts = ModelFacts()
         self._deferred_pb = DeferredPB()
+        self._semantic = None
         self._auto_commit_pb = False
         self._merge_pb_optimization_enabled = bool(self.MERGE_PB_OPTIMIZATION_ENABLED)
         self._kmerge_config = DEFAULT_KMERGE_CONFIG
@@ -370,6 +410,8 @@ class Model:
         export or solve. Enabling this toggle compiles those clauses as soon as
         they are added.
         """
+        if enabled and not self._auto_commit_pb and self._semantic is not None:
+            self._semantic.flush(self)
         self._auto_commit_pb = bool(enabled)
 
     def set_objective_precision(self, *, decimals: int) -> None:
@@ -387,7 +429,11 @@ class Model:
             raise ValueError("decimals must be a non-negative integer.")
         if decimals == self._objective_precision_decimals:
             return
-        if self._obj_proxy._has_numeric_weights or self._obj_proxy._offset or self._tier_obj_proxy._tiers:
+        if (
+            self._obj_proxy._has_numeric_weights
+            or self._obj_proxy._offset
+            or self._tier_obj_proxy._tiers
+        ):
             raise ValueError(
                 "Configure objective precision before adding numeric costs; "
                 "clear the objective before changing precision."
@@ -402,13 +448,17 @@ class Model:
                 continue
             scaled = int(round(raw * scale))
             if scaled <= 0:
-                raise ValueError("Configured precision rounds an existing positive soft weight to zero.")
+                raise ValueError(
+                    "Configured precision rounds an existing positive soft weight to zero."
+                )
             updates.append((sid, scaled))
         apply_soft_weights(self, dict(updates))
         self._objective_precision_decimals = int(decimals)
         self._objective_precision_scale = scale
 
-    def _coerce_soft_weight(self, weight, *, allow_zero: bool = False) -> tuple[int | float, int | float]:
+    def _coerce_soft_weight(
+        self, weight, *, allow_zero: bool = False
+    ) -> tuple[int | float, int | float]:
         if isinstance(weight, bool):
             raise ValueError("Objective weight must be a number, not bool.")
         if self._objective_precision_decimals is None:
@@ -453,7 +503,10 @@ class Model:
             return scaled_cost if isinstance(scaled_cost, float) else int(scaled_cost)
         if self._objective_precision_decimals == 0:
             return int(scaled_cost)
-        return round(float(scaled_cost) / float(self._objective_precision_scale), self._objective_precision_decimals)
+        return round(
+            float(scaled_cost) / float(self._objective_precision_scale),
+            self._objective_precision_decimals,
+        )
 
     @staticmethod
     def _is_integral_number(x) -> bool:
@@ -468,12 +521,18 @@ class Model:
     def _validate_integral_pbexpr(self, expr: PBExpr) -> None:
         for t in expr.terms:
             if not self._is_integral_number(t.coefficient):
-                raise ValueError("PB/Card constraints require integer coefficients. Use objective precision for fractional objective weights.")
+                raise ValueError(
+                    "PB/Card constraints require integer coefficients. Use objective precision for fractional objective weights."
+                )
         if not self._is_integral_number(expr.constant):
-            raise ValueError("PB/Card constraints require integer constants. Use objective precision for fractional objective weights.")
+            raise ValueError(
+                "PB/Card constraints require integer constants. Use objective precision for fractional objective weights."
+            )
         for c, _v in expr.int_terms:
             if not self._is_integral_number(c):
-                raise ValueError("PB/Card constraints require integer coefficients. Use objective precision for fractional objective weights.")
+                raise ValueError(
+                    "PB/Card constraints require integer coefficients. Use objective precision for fractional objective weights."
+                )
 
     def _lower_hard_pb(self, expression: PBExpr) -> PBExpr:
         """Lower an arithmetic expression exactly for hard-constraint compilation.
@@ -520,11 +579,15 @@ class Model:
 
     def _ensure_no_flat_objective_active(self) -> None:
         if self._has_active_flat_objective():
-            raise ValueError("model.obj/add_soft and model.tier_obj are mutually exclusive. Clear model.obj first.")
+            raise ValueError(
+                "model.obj/add_soft and model.tier_obj are mutually exclusive. Clear model.obj first."
+            )
 
     def _ensure_no_tier_objective_active(self) -> None:
         if self._tier_obj_proxy.is_active():
-            raise ValueError("model.obj/add_soft and model.tier_obj are mutually exclusive. Clear model.tier_obj first.")
+            raise ValueError(
+                "model.obj/add_soft and model.tier_obj are mutually exclusive. Clear model.tier_obj first."
+            )
 
     def _reserve_name(self, name: Optional[str]) -> str:
         return self._variable_state.reserve_name(name)
@@ -540,7 +603,10 @@ class Model:
         return self._new_literal_pair(name)
 
     def canonical_internal_bool(
-        self, key: object, debug_name: Optional[str] = None, *,
+        self,
+        key: object,
+        debug_name: Optional[str] = None,
+        *,
         definition: Callable[[Literal], ClauseGroup] | None = None,
     ) -> Literal:
         """Return a canonical reusable internal helper literal for ``key``.
@@ -567,7 +633,12 @@ class Model:
 
     @staticmethod
     def _validate_int_domain(lb: int, ub: int) -> None:
-        if isinstance(lb, bool) or isinstance(ub, bool) or not isinstance(lb, int) or not isinstance(ub, int):
+        if (
+            isinstance(lb, bool)
+            or isinstance(ub, bool)
+            or not isinstance(lb, int)
+            or not isinstance(ub, int)
+        ):
             raise TypeError("lb and ub must be ints")
         if lb > ub:
             raise ValueError("Integer domain requires lb <= ub.")
@@ -583,14 +654,21 @@ class Model:
         range_spec = lb is not None or ub is not None
         values_spec = values is not None
         if range_spec == values_spec:
-            raise ValueError("int_set() expects exactly one domain specification: (lb, ub) or values.")
+            raise ValueError(
+                "int_set() expects exactly one domain specification: (lb, ub) or values."
+            )
         if values_spec:
             if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
                 raise TypeError("int_set(values=...) expects a sequence of integers.")
             if any(isinstance(v, bool) or not isinstance(v, int) for v in values):
                 raise TypeError("int_set(values=...) expects integers.")
             return
-        if isinstance(lb, bool) or not isinstance(lb, int) or isinstance(ub, bool) or not isinstance(ub, int):
+        if (
+            isinstance(lb, bool)
+            or not isinstance(lb, int)
+            or isinstance(ub, bool)
+            or not isinstance(ub, int)
+        ):
             raise TypeError("int_set(lb=..., ub=...) expects integer bounds.")
         if lb > ub:
             raise ValueError("int_set() requires lb <= ub.")
@@ -821,6 +899,7 @@ class Model:
     def power(self, base, exponent):
         """Return a lazy integer power with a nonnegative constant exponent."""
         from .expressions import PowerExpr
+
         if isinstance(exponent, bool) or not isinstance(exponent, Integral) or exponent < 0:
             raise ValueError("Power requires a nonnegative integer exponent.")
         if isinstance(base, _LazyIntExpr):
@@ -850,7 +929,9 @@ class Model:
         return nonlinear.absolute(self, expr, name=name)
 
     @cached_operation(normalize={"x": _realize_integer_source})
-    def floor_div(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str] = None) -> IntVar:
+    def floor_div(
+        self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str] = None
+    ) -> IntVar:
         """Materialize a quotient integer ``x // divisor`` using ladder threshold ties."""
         if isinstance(x, _LazyIntExpr):
             x = x._realize()
@@ -866,6 +947,7 @@ class Model:
             return x if name is None else IntVar._from_offset(x, 0, name)
 
         from .integer.binary import aligned_power_of_two_slice
+
         sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name)
         if sliced is not None:
             return sliced
@@ -894,7 +976,9 @@ class Model:
             self._register_literal_definition(out._threshold_lits[0], ClauseGroup(self, clauses))
         return out
 
-    def _trunc_div_operand(self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str]) -> IntVar:
+    def _trunc_div_operand(
+        self, x: IntVar | _LazyIntExpr, divisor: int, name: Optional[str]
+    ) -> IntVar:
         if not isinstance(divisor, int):
             raise TypeError("Divisor must be an integer.")
         if isinstance(divisor, bool) or divisor == 0:
@@ -926,18 +1010,25 @@ class Model:
         return partial_integer.supports_divisor_domain(lower, upper)
 
     @cached_operation()
-    def trunc_div(self, x: IntVar | _LazyIntExpr, divisor: int | IntVar, name: Optional[str] = None):
+    def trunc_div(
+        self, x: IntVar | _LazyIntExpr, divisor: int | IntVar, name: Optional[str] = None
+    ):
         """Return the quotient rounded toward zero, partial for a variable divisor."""
         if isinstance(divisor, IntVar):
             if name is not None:
                 raise ValueError("A variable-divisor expression cannot be named.")
-            return partial_integer.variable_trunc(self, _realize_integer_source(x), divisor, remainder=False)
+            return partial_integer.variable_trunc(
+                self, _realize_integer_source(x), divisor, remainder=False
+            )
         x = self._trunc_div_operand(x, divisor, name)
         if divisor == -1:
             return self.scale(x, -1, name=name)
         if divisor > 1 and x.lb == 0:
             from .integer.binary import aligned_power_of_two_slice
-            sliced = aligned_power_of_two_slice(x, divisor, remainder=False, name=name, force_binary=True)
+
+            sliced = aligned_power_of_two_slice(
+                x, divisor, remainder=False, name=name, force_binary=True
+            )
             if sliced is not None:
                 return sliced
         if divisor == 1 or (divisor > 0 and x.lb >= 0):
@@ -959,10 +1050,13 @@ class Model:
             )
             if x.lb < 0 < x.ub:
                 nonnegative = x >= 0
-                definition = definition & ClauseGroup(self, [
-                    Clause(self, [~nonnegative, remainder >= 0]),
-                    Clause(self, [nonnegative, remainder <= 0]),
-                ])
+                definition = definition & ClauseGroup(
+                    self,
+                    [
+                        Clause(self, [~nonnegative, remainder >= 0]),
+                        Clause(self, [nonnegative, remainder <= 0]),
+                    ],
+                )
         else:
             rows = []
             for cut in range(lb + 1, ub + 1):
@@ -978,22 +1072,30 @@ class Model:
         if divisor > 0 and (x._binary_primary or out._binary_primary):
             remainder._register_value_definition(definition)
             self._operation_cache.get_or_create(
-                (Model._new_trunc_remainder, _Identity(x), magnitude), lambda: remainder,
+                (Model._new_trunc_remainder, _Identity(x), magnitude),
+                lambda: remainder,
             )
         return out
 
     @cached_operation()
-    def trunc_mod(self, x: IntVar | _LazyIntExpr, divisor: int | IntVar, name: Optional[str] = None):
+    def trunc_mod(
+        self, x: IntVar | _LazyIntExpr, divisor: int | IntVar, name: Optional[str] = None
+    ):
         """Return the remainder from truncating division, with the sign of the dividend."""
         if isinstance(divisor, IntVar):
             if name is not None:
                 raise ValueError("A variable-divisor expression cannot be named.")
-            return partial_integer.variable_trunc(self, _realize_integer_source(x), divisor, remainder=True)
+            return partial_integer.variable_trunc(
+                self, _realize_integer_source(x), divisor, remainder=True
+            )
         x = self._trunc_div_operand(x, divisor, name)
         magnitude = abs(divisor)
         if magnitude > 1 and x.lb == 0:
             from .integer.binary import aligned_power_of_two_slice
-            sliced = aligned_power_of_two_slice(x, magnitude, remainder=True, name=name, force_binary=True)
+
+            sliced = aligned_power_of_two_slice(
+                x, magnitude, remainder=True, name=name, force_binary=True
+            )
             if sliced is not None:
                 return sliced
         if x.lb >= 0 or magnitude == 1:
@@ -1050,9 +1152,11 @@ class Model:
 
         if x._binary_primary or out._binary_primary:
             if out_lb != out_ub:
-                out._register_value_definition(self._compile_pb_compare(
-                    PBExpr.from_item(out), "==", PBExpr.from_item(factor * x)
-                ))
+                out._register_value_definition(
+                    self._compile_pb_compare(
+                        PBExpr.from_item(out), "==", PBExpr.from_item(factor * x)
+                    )
+                )
             return out
 
         clauses = []
@@ -1097,6 +1201,7 @@ class Model:
             out_name = self._reserve_name(None) if name is None else name
             return IntVar._from_offset(x, offset, out_name)
         from .integer.binary import aligned_power_of_two_slice
+
         sliced = aligned_power_of_two_slice(x, divisor, remainder=True, name=name)
         if sliced is not None:
             return sliced
@@ -1106,9 +1211,11 @@ class Model:
             return out
         if x._binary_primary or out._binary_primary:
             division_var = self.int(self._reserve_name(None), x.lb // divisor, x.ub // divisor)
-            out._register_value_definition(self._compile_pb_compare(
-                PBExpr.from_item(x), "==", PBExpr.from_item(divisor * division_var + out)
-            ))
+            out._register_value_definition(
+                self._compile_pb_compare(
+                    PBExpr.from_item(x), "==", PBExpr.from_item(divisor * division_var + out)
+                )
+            )
             return out
         clauses = []
         # Within each quotient block the remainder increases with x.
@@ -1144,7 +1251,9 @@ class Model:
         return self._lazy_extrema[key]
 
     @cached_operation(normalize={"items": tuple}, unordered=("items",))
-    def _build_int_aggregate_extreme(self, items: Sequence[IntVar], kind: str, name: Optional[str] = None) -> IntVar:
+    def _build_int_aggregate_extreme(
+        self, items: Sequence[IntVar], kind: str, name: Optional[str] = None
+    ) -> IntVar:
         if not items:
             raise ValueError(f"Cannot compute {kind} of an empty IntVector.")
         if len(items) == 1:
@@ -1173,11 +1282,18 @@ class Model:
         is_max = kind == "max"
         if z._binary_primary or any(x._binary_primary for x in items):
             from .integer.binary import extreme_witness
+
             witnesses = []
             for item in items:
-                if (z._binary_primary and item._binary_primary and item.lb == z.lb
-                        and len(item._binary_view) == len(z._binary_view)):
-                    witnesses.append(extreme_witness(item, z) if is_max else extreme_witness(z, item))
+                if (
+                    z._binary_primary
+                    and item._binary_primary
+                    and item.lb == z.lb
+                    and len(item._binary_view) == len(z._binary_view)
+                ):
+                    witnesses.append(
+                        extreme_witness(item, z) if is_max else extreme_witness(z, item)
+                    )
                     continue
                 self &= (item <= z) if is_max else (z <= item)
                 witness = self.bool()
@@ -1194,7 +1310,9 @@ class Model:
             self._hard.append(Clause(self, reverse))
         return z
 
-    def _build_int_aggregate_bound(self, items: Sequence[IntVar], kind: str, name: Optional[str] = None) -> IntVar:
+    def _build_int_aggregate_bound(
+        self, items: Sequence[IntVar], kind: str, name: Optional[str] = None
+    ) -> IntVar:
         if not items:
             raise ValueError(f"Cannot compute {kind} of an empty IntVector.")
         if any(not isinstance(item, IntVar) for item in items):
@@ -1216,9 +1334,15 @@ class Model:
         return z
 
     def _extreme(self, kind, vec_or_items, name: Optional[str] = None) -> IntVar:
-        items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
+        items = (
+            tuple(vec_or_items._items)
+            if isinstance(vec_or_items, IntVector)
+            else tuple(vec_or_items)
+        )
         if any(not isinstance(item, (IntVar, Literal, int, _LazyIntExpr)) for item in items):
-            raise TypeError(f"{kind} requires integer variables, Boolean literals, constants, or lazy integer operations.")
+            raise TypeError(
+                f"{kind} requires integer variables, Boolean literals, constants, or lazy integer operations."
+            )
         if any(getattr(item, "_model", self) is not self for item in items):
             raise ValueError("Variables belong to different models.")
         if len(items) > 1 and name is not None:
@@ -1236,12 +1360,20 @@ class Model:
 
     def upper_bound(self, vec_or_items, name: Optional[str] = None) -> IntVar:
         """Materialize one-sided aggregate constrained to be >= all vector items."""
-        items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
+        items = (
+            tuple(vec_or_items._items)
+            if isinstance(vec_or_items, IntVector)
+            else tuple(vec_or_items)
+        )
         return self._build_int_aggregate_bound(items, "upper_bound", name=name)
 
     def lower_bound(self, vec_or_items, name: Optional[str] = None) -> IntVar:
         """Materialize one-sided aggregate constrained to be <= all vector items."""
-        items = tuple(vec_or_items._items) if isinstance(vec_or_items, IntVector) else tuple(vec_or_items)
+        items = (
+            tuple(vec_or_items._items)
+            if isinstance(vec_or_items, IntVector)
+            else tuple(vec_or_items)
+        )
         return self._build_int_aggregate_bound(items, "lower_bound", name=name)
 
     def bool_vector(self, name: str, length: int) -> BoolVector:
@@ -1279,15 +1411,23 @@ class Model:
         self._validate_int_domain(lb, ub)
         self._assert_names_available(name, *(f"{name}[{i}]" for i in range(length)))
         self._reserve_container_name(name)
-        return IntVector(self, name, [self.int(f"{name}[{i}]", lb=lb, ub=ub) for i in range(length)])
+        return IntVector(
+            self, name, [self.int(f"{name}[{i}]", lb=lb, ub=ub) for i in range(length)]
+        )
 
-    def enum_vector(self, name: str, length: int, choices: Sequence[str | int], nullable: bool = False) -> EnumVector:
+    def enum_vector(
+        self, name: str, length: int, choices: Sequence[str | int], nullable: bool = False
+    ) -> EnumVector:
         """Create a vector of enum variables."""
         self._validate_size(length, "length")
         self._validate_enum_domain(choices, nullable)
         self._assert_names_available(name, *(f"{name}[{i}]" for i in range(length)))
         self._reserve_container_name(name)
-        return EnumVector(self, name, [self.enum(f"{name}[{i}]", choices=choices, nullable=nullable) for i in range(length)])
+        return EnumVector(
+            self,
+            name,
+            [self.enum(f"{name}[{i}]", choices=choices, nullable=nullable) for i in range(length)],
+        )
 
     def int_set_vector(
         self,
@@ -1306,10 +1446,7 @@ class Model:
         return IntSetVector(
             self,
             name,
-            [
-                self.int_set(f"{name}[{i}]", lb=lb, ub=ub, values=values)
-                for i in range(length)
-            ],
+            [self.int_set(f"{name}[{i}]", lb=lb, ub=ub, values=values) for i in range(length)],
         )
 
     def bool_dict(self, name: str, keys: Sequence) -> BoolDict:
@@ -1331,7 +1468,9 @@ class Model:
         self._reserve_container_name(name)
         return IntDict(self, name, {k: self.int(f"{name}[{k!r}]", lb=lb, ub=ub) for k in keys})
 
-    def enum_dict(self, name: str, keys: Sequence, choices: Sequence[str | int], nullable: bool = False) -> EnumDict:
+    def enum_dict(
+        self, name: str, keys: Sequence, choices: Sequence[str | int], nullable: bool = False
+    ) -> EnumDict:
         """Create a keyed dictionary of enum variables."""
         self._validate_enum_domain(choices, nullable)
         if not isinstance(keys, Sequence):
@@ -1364,10 +1503,7 @@ class Model:
         return IntSetDict(
             self,
             name,
-            {
-                k: self.int_set(f"{name}[{k!r}]", lb=lb, ub=ub, values=values)
-                for k in keys
-            },
+            {k: self.int_set(f"{name}[{k!r}]", lb=lb, ub=ub, values=values) for k in keys},
         )
 
     def int_matrix(self, name: str, rows: int, cols: int, lb: int, ub: int) -> IntMatrix:
@@ -1375,7 +1511,9 @@ class Model:
         self._validate_size(rows, "rows")
         self._validate_size(cols, "cols")
         self._validate_int_domain(lb, ub)
-        self._assert_names_available(name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols)))
+        self._assert_names_available(
+            name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols))
+        )
         self._reserve_container_name(name)
         return IntMatrix(self, name, rows=rows, cols=cols, lb=lb, ub=ub)
 
@@ -1389,8 +1527,12 @@ class Model:
             end: Latest end time (inclusive).
         """
         if (
-            isinstance(start, bool) or isinstance(duration, bool) or isinstance(end, bool)
-            or not isinstance(start, int) or not isinstance(duration, int) or not isinstance(end, int)
+            isinstance(start, bool)
+            or isinstance(duration, bool)
+            or isinstance(end, bool)
+            or not isinstance(start, int)
+            or not isinstance(duration, int)
+            or not isinstance(end, int)
         ):
             raise TypeError("Interval bounds and duration must be ints")
         if duration <= 0:
@@ -1428,13 +1570,19 @@ class Model:
         out_lb = sum(item.lb for item in items_list)
         out_ub = sum(item.ub for item in items_list)
         fixed_sum = sum(item.lb != item.ub for item in items_list) <= 1
-        binary = not fixed_sum and (any(item._binary_primary for item in items_list) or (
-            self._binary_min_domain is not None and out_ub - out_lb + 1 >= self._binary_min_domain
-        ))
+        binary = not fixed_sum and (
+            any(item._binary_primary for item in items_list)
+            or (
+                self._binary_min_domain is not None
+                and out_ub - out_lb + 1 >= self._binary_min_domain
+            )
+        )
         if binary:
             out_name = f"{name}_step{len(items_list) - 2}" if name is not None else None
             out = self.int(self._reserve_name(out_name), out_lb, out_ub)
-            self &= compile_binary_sum(self, [(item, 1) for item in items_list] + [(out, -1)], 0, "==")
+            self &= compile_binary_sum(
+                self, [(item, 1) for item in items_list] + [(out, -1)], 0, "=="
+            )
             return out
 
         countable = all(item.ub - item.lb == 1 for item in items_list)
@@ -1444,8 +1592,10 @@ class Model:
                 self, expression._realize_int_terms(self)
             )
             countable = count is not None and len(count[0]) == len(items_list)
-        compact = not fixed_sum and not countable and sum_tree_exceeds_limit(
-            item.ub - item.lb for item in items_list
+        compact = (
+            not fixed_sum
+            and not countable
+            and sum_tree_exceeds_limit(item.ub - item.lb for item in items_list)
         )
         if countable or compact:
             out_name = f"{name}_step{len(items_list) - 2}" if name is not None else None
@@ -1461,7 +1611,6 @@ class Model:
                 self &= out == expression
             return out
 
-
         def _ladder_width(v: IntVar) -> int:
             return v.ub - v.lb
 
@@ -1476,12 +1625,14 @@ class Model:
             _wb, _ib, b = heappop(heap)
             step_name = f"{name}_step{step}" if name is not None else None
             if a.lb == a.ub:
-                merged = (b if a.lb == 0 and step_name is None else
-                          IntVar._from_offset(b, a.lb, self._reserve_name(step_name)))
+                merged = (
+                    b
+                    if a.lb == 0 and step_name is None
+                    else IntVar._from_offset(b, a.lb, self._reserve_name(step_name))
+                )
             else:
-                merged = self.int(self._reserve_name(step_name),
-                                  lb=a.lb + b.lb, ub=a.ub + b.ub)
-                self &= (merged == (a + b))
+                merged = self.int(self._reserve_name(step_name), lb=a.lb + b.lb, ub=a.ub + b.ub)
+                self &= merged == (a + b)
             heappush(heap, (_ladder_width(merged), next_idx, merged))
             next_idx += 1
             step += 1
@@ -1508,9 +1659,12 @@ class Model:
     def nvalue(self, items, *, excluded=()):
         """Return the number of distinct values, excluding the given values."""
         from .expressions import NValueExpr
+
         return NValueExpr(self, _integer_items(self, items), tuple(_values(excluded)))
 
-    def reservoir(self, times, demands, min_capacity, max_capacity, *, presence=None) -> ClauseGroup:
+    def reservoir(
+        self, times, demands, min_capacity, max_capacity, *, presence=None
+    ) -> ClauseGroup:
         """Bound the level produced by simultaneous signed resource events.
 
         The level starts at zero. An absent event contributes nothing.
@@ -1546,14 +1700,20 @@ class Model:
         """Require consecutive rows to be in lexicographic order."""
         vectors = [IntVector(self, None, _integer_items(self, row)) for row in rows]
         from .globals.ordering import feasible_chain
+
         if any(len(row) != len(vectors[0]) for row in vectors):
             raise ValueError("Vector lengths differ")
         if len(vectors) > 2 and not feasible_chain(vectors, strict):
             return _group(self, [False])
-        return _group(self, (
-            left.lexicographic_less_than(right) if strict else left.lexicographic_less_or_equal(right)
-            for left, right in zip(vectors, vectors[1:])
-        ))
+        return _group(
+            self,
+            (
+                left.lexicographic_less_than(right)
+                if strict
+                else left.lexicographic_less_or_equal(right)
+                for left, right in zip(vectors, vectors[1:])
+            ),
+        )
 
     def all_equal_except(self, items, excluded=(0,)):
         """Return equality of all items whose values are not excluded.
@@ -1580,7 +1740,9 @@ class Model:
         """
         return automata.precedence(self, items, values)
 
-    def circuit_arcs(self, arcs: Iterable[tuple[int | str, int | str, Literal | bool]]) -> ClauseGroup:
+    def circuit_arcs(
+        self, arcs: Iterable[tuple[int | str, int | str, Literal | bool]]
+    ) -> ClauseGroup:
         """Require one directed tour visiting every node in the arc list.
 
         An arc is a triple ``(tail, head, selector)``. Self-loops must be false.
@@ -1641,8 +1803,17 @@ class Model:
         the load-based backends of :meth:`cumulative`.
         """
         starts = tuple(starts)
-        return cumulative_constraint(self, starts, durations, [1] * len(starts), 1,
-                                     backend=backend, presence=presence, ends=ends, no_overlap=True)
+        return cumulative_constraint(
+            self,
+            starts,
+            durations,
+            [1] * len(starts),
+            1,
+            backend=backend,
+            presence=presence,
+            ends=ends,
+            no_overlap=True,
+        )
 
     def cumulative(
         self,
@@ -1672,23 +1843,37 @@ class Model:
         arguments or binary-backed starts it checks actual task starts.
         ``auto`` selects a strategy using the domains and encodings.
         """
-        return cumulative_constraint(self, starts, durations, demands, capacity, backend=backend,
-                                     presence=presence, ends=ends)
+        return cumulative_constraint(
+            self,
+            starts,
+            durations,
+            demands,
+            capacity,
+            backend=backend,
+            presence=presence,
+            ends=ends,
+        )
 
     def bool_matrix(self, name: str, rows: int, cols: int) -> BoolMatrix:
         """Create a Boolean matrix."""
         self._validate_size(rows, "rows")
         self._validate_size(cols, "cols")
-        self._assert_names_available(name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols)))
+        self._assert_names_available(
+            name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols))
+        )
         self._reserve_container_name(name)
         return BoolMatrix(self, name, rows=rows, cols=cols)
 
-    def enum_matrix(self, name: str, rows: int, cols: int, choices: Sequence[str | int], nullable: bool = False) -> EnumMatrix:
+    def enum_matrix(
+        self, name: str, rows: int, cols: int, choices: Sequence[str | int], nullable: bool = False
+    ) -> EnumMatrix:
         """Create an enum matrix."""
         self._validate_size(rows, "rows")
         self._validate_size(cols, "cols")
         self._validate_enum_domain(choices, nullable)
-        self._assert_names_available(name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols)))
+        self._assert_names_available(
+            name, *(f"{name}[{r},{c}]" for r in range(rows) for c in range(cols))
+        )
         self._reserve_container_name(name)
         return EnumMatrix(self, name, rows=rows, cols=cols, choices=choices, nullable=nullable)
 
@@ -1713,7 +1898,9 @@ class Model:
             return EnumVector(self, name, items_list)
         if all(isinstance(x, IntSetVar) for x in items_list):
             return IntSetVector(self, name, items_list)
-        raise TypeError("Model.vector() requires homogeneous items of type Literal, IntVar, EnumVar, or IntSetVar.")
+        raise TypeError(
+            "Model.vector() requires homogeneous items of type Literal, IntVar, EnumVar, or IntSetVar."
+        )
 
     def table(self, items: Sequence, *, allowed: Iterable[Sequence]) -> ClauseGroup:
         """Return a constraint that allows only the given rows.
@@ -1764,7 +1951,9 @@ class Model:
         else:
             clause_dims = tuple(int(x) for x in clause if int(x) != 0)
         return self._soft_store.append(
-            weight, clause_dims, raw_weight=raw_weight,
+            weight,
+            clause_dims,
+            raw_weight=raw_weight,
         )
 
     def _set_soft_weight_internal(
@@ -1778,7 +1967,11 @@ class Model:
         sid = int(sid)
         if not self._soft_store.contains(sid):
             raise KeyError(f"Unknown soft id {sid!r}")
-        if isinstance(new_weight, bool) or not isinstance(new_weight, (int, float)) or not math.isfinite(new_weight):
+        if (
+            isinstance(new_weight, bool)
+            or not isinstance(new_weight, (int, float))
+            or not math.isfinite(new_weight)
+        ):
             raise ValueError("Soft weight must be finite numeric.")
         if allow_zero:
             if new_weight < 0:
@@ -1806,6 +1999,22 @@ class Model:
         self._inc_state.close()
 
     def __iand__(self, constraint):
+        semantic = self._semantic
+        if semantic is not None and not semantic.active:
+            semantic.check()
+            _ensure_model(self, constraint)
+            if semantic.capture(self, constraint):
+                if self._auto_commit_pb:
+                    self._commit_pb()
+                return self
+            result = self._post_hard_now(constraint)
+            semantic.observe_unit(self, constraint)
+            if hasattr(semantic, "observe_post"):
+                semantic.observe_post(self, constraint)
+            return result
+        return self._post_hard_now(constraint)
+
+    def _post_hard_now(self, constraint):
         _ensure_model(self, constraint)
         if isinstance(constraint, PBConstraint) and not constraint._conditions:
             bound = nonlinear.hard_abs_upper_bound(constraint)
@@ -1866,11 +2075,20 @@ class Model:
                 self._debug(self.DEBUG_DELTA, f"add_hard count={len(clauses)}")
                 if self._debug_level >= self.DEBUG_VERBOSE:
                     for i, c in enumerate(clauses):
-                        self._debug(self.DEBUG_VERBOSE, f"  hard[{i}]={self._clause_to_dimacs_list(c)}")
+                        self._debug(
+                            self.DEBUG_VERBOSE, f"  hard[{i}]={self._clause_to_dimacs_list(c)}"
+                        )
             self._inc_state.route_deltas(hard0, soft0)
             return self
 
-    def _add_soft(self, weight: int | float, constraint, *, dedup: bool = False, raw_weight: Optional[int | float] = None):
+    def _add_soft(
+        self,
+        weight: int | float,
+        constraint,
+        *,
+        dedup: bool = False,
+        raw_weight: Optional[int | float] = None,
+    ):
         validate_soft_constraint(self, constraint)
         hard0 = len(self._hard)
         soft0 = len(self._soft_store.rows)
@@ -1881,10 +2099,14 @@ class Model:
             if self._debug_level >= self.DEBUG_DELTA:
                 hard_delta = len(self._hard) - hard0
                 soft_delta = len(self._soft_store.rows) - soft0
-                self._debug(self.DEBUG_DELTA, f"add_soft hard_delta={hard_delta} soft_delta={soft_delta}")
+                self._debug(
+                    self.DEBUG_DELTA, f"add_soft hard_delta={hard_delta} soft_delta={soft_delta}"
+                )
                 if self._debug_level >= self.DEBUG_VERBOSE:
                     for i, c in enumerate(self._hard[hard0:]):
-                        self._debug(self.DEBUG_VERBOSE, f"  hard+[{i}]={self._clause_to_dimacs_list(c)}")
+                        self._debug(
+                            self.DEBUG_VERBOSE, f"  hard+[{i}]={self._clause_to_dimacs_list(c)}"
+                        )
                     for i, (w, c) in enumerate(self._soft_store.rows[soft0:]):
                         self._debug(
                             self.DEBUG_VERBOSE,
@@ -1919,7 +2141,9 @@ class Model:
                     allow_zero=False,
                     allow_when_sat=True,
                 )
-            self._soft_store.raw_weights[idx_existing] = old_raw + (weight_i if raw_weight_i is None else raw_weight_i)
+            self._soft_store.raw_weights[idx_existing] = old_raw + (
+                weight_i if raw_weight_i is None else raw_weight_i
+            )
             return sid_existing
 
         def _add_soft_group_targeted(group: ClauseGroup) -> None:
@@ -1968,14 +2192,21 @@ class Model:
 
     def add_soft(self, constraint, weight: int):
         """Deprecated: use a numeric penalty in ``model.obj`` instead."""
-        warnings.warn("add_soft() is deprecated; use obj.add(~literal, weight=w), "
-                      "or reify a compound condition first.", FutureWarning, stacklevel=2)
+        warnings.warn(
+            "add_soft() is deprecated; use obj.add(~literal, weight=w), "
+            "or reify a compound condition first.",
+            FutureWarning,
+            stacklevel=2,
+        )
         return self.obj._add_preference(constraint, weight)
 
     def update_soft_weight(self, target, new_weight: int | float) -> None:
         """Deprecated: use obj.update(ref, weight=new_weight)."""
-        warnings.warn("update_soft_weight() is deprecated; use obj.update(ref, weight=new_weight).",
-                      FutureWarning, stacklevel=2)
+        warnings.warn(
+            "update_soft_weight() is deprecated; use obj.update(ref, weight=new_weight).",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._coerce_soft_weight(new_weight, allow_zero=False)
         self.obj._reweight_soft(target, new_weight)
 
@@ -1992,12 +2223,18 @@ class Model:
             self._validate_integral_pbexpr(lhs)
             self._validate_integral_pbexpr(rhs)
             normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
-        shared = _EncoderDispatch._try_reify_cardinality(self, constraint, indicator, normalized=normalized)
+        shared = _EncoderDispatch._try_reify_cardinality(
+            self, constraint, indicator, normalized=normalized
+        )
         if shared is not None:
             return shared
-        return _EncoderDispatch._try_reify_weighted(self, constraint, indicator, normalized=normalized)
+        return _EncoderDispatch._try_reify_weighted(
+            self, constraint, indicator, normalized=normalized
+        )
 
-    def _compile_pb_compare(self, lhs: PBExpr, op: str, rhs: PBExpr, *, conditions=()) -> ClauseGroup:
+    def _compile_pb_compare(
+        self, lhs: PBExpr, op: str, rhs: PBExpr, *, conditions=()
+    ) -> ClauseGroup:
         with self.profile_scope("compile_pb_compare", metadata={"op": op}):
             _ensure_model(self, lhs, rhs)
             semantic = plan_comparison(self, lhs, op, rhs)
@@ -2007,10 +2244,15 @@ class Model:
             if direct is not None:
                 return direct
             return self._compile_lowered_pb(
-                self._lower_hard_pb(lhs), op, self._lower_hard_pb(rhs), conditions=conditions,
+                self._lower_hard_pb(lhs),
+                op,
+                self._lower_hard_pb(rhs),
+                conditions=conditions,
             )
 
-    def _compile_semantic_affine(self, lhs, op, rhs, *, posting=False, affine=None, shared=False, conditions=()):
+    def _compile_semantic_affine(
+        self, lhs, op, rhs, *, posting=False, affine=None, shared=False, conditions=()
+    ):
         if op == "!=" or self._debug_level >= self.DEBUG_COMPILE:
             # Preserve the detailed literal-level diagnostic output.
             return None
@@ -2048,9 +2290,14 @@ class Model:
             if lits is None:
                 lits = [self._lit_to_dimacs(lit) for lit in normalized.literals]
             terms = ", ".join(f"{w}*{l}" for w, l in zip(normalized.weights, lits))
-            self._debug(self.DEBUG_COMPILE, f"pb_normalize raw_op={op} -> op={normalized.comparator} bound={normalized.bound} terms=[{terms}]")
+            self._debug(
+                self.DEBUG_COMPILE,
+                f"pb_normalize raw_op={op} -> op={normalized.comparator} bound={normalized.bound} terms=[{terms}]",
+            )
 
-    def _compile_lowered_pb(self, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()):
+    def _compile_lowered_pb(
+        self, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()
+    ):
         if op == "!=":
             sel = self.bool()
             g_lt = self._compile_lowered_pb(lhs, "<", rhs).only_if(sel)
@@ -2060,14 +2307,17 @@ class Model:
             normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
         lits = [self._lit_to_dimacs(lit) for lit in normalized.literals]
         self._debug_normalized_comparison(op, normalized, lits)
-        key = _canonical_pb_cache_key(normalized.comparator, normalized.bound, lits, normalized.weights)
+        key = _canonical_pb_cache_key(
+            normalized.comparator, normalized.bound, lits, normalized.weights
+        )
         cached = self._pb_clause_cache.get(key)
         if cached is not None:
             self._debug(self.DEBUG_COMPILE, "pb_cache hit")
             return cached.materialize(conditions)
         self._debug(self.DEBUG_COMPILE, "pb_cache miss")
-        compiled = _EncoderDispatch.compile_template(self, lhs, op, rhs, normalized=normalized,
-                                                     specialized_checked=specialized_checked)
+        compiled = _EncoderDispatch.compile_template(
+            self, lhs, op, rhs, normalized=normalized, specialized_checked=specialized_checked
+        )
         self._pb_clause_cache[key] = compiled
         return compiled.materialize(conditions)
 
@@ -2093,7 +2343,9 @@ class Model:
     def _register_amo_group(self, lits: Sequence[int], *, exactly_one: bool = False) -> None:
         self._structure_facts.register(lits, exactly_one=exactly_one)
 
-    def _register_small_int_eq_family_from_dims(self, dims: Sequence[int], *, max_span: int = 8) -> None:
+    def _register_small_int_eq_family_from_dims(
+        self, dims: Sequence[int], *, max_span: int = 8
+    ) -> None:
         owners = self._variable_state.equality_owners
         if not owners:
             return
@@ -2112,7 +2364,9 @@ class Model:
             span = int(iv._span())
             if span <= 1 or span > int(max_span) or len(seen_values) < 2:
                 continue
-            group = [int(self._lit_to_dimacs(iv == value)) for value in range(int(iv.lb), int(iv.ub) + 1)]
+            group = [
+                int(self._lit_to_dimacs(iv == value)) for value in range(int(iv.lb), int(iv.ub) + 1)
+            ]
             self._register_amo_group(group, exactly_one=True)
 
     def _infer_amo_fact(self, lits, comparator, reduced, *, has_integer_terms=False):
@@ -2122,7 +2376,10 @@ class Model:
         all_groupable = not has_integer_terms
         for lit in lits:
             dim = self._lit_to_dimacs(lit)
-            if lit.id not in self._variable_state.threshold_owners and dim not in self._variable_state.equality_owners:
+            if (
+                lit.id not in self._variable_state.threshold_owners
+                and dim not in self._variable_state.equality_owners
+            ):
                 group.append(dim)
             else:
                 all_groupable = False
@@ -2142,11 +2399,16 @@ class Model:
             return None
         comparator, bound, ranges, booleans = _affine_pb_normalization(affine, constraint._op)
         reduced = reduce_positive_bound(
-            [w for _,_,w in ranges] + [w for w,_ in booleans], comparator, bound,
-            multiplicities=[last-first+1 for first,last,_ in ranges] + [1]*len(booleans),
+            [w for _, _, w in ranges] + [w for w, _ in booleans],
+            comparator,
+            bound,
+            multiplicities=[last - first + 1 for first, last, _ in ranges] + [1] * len(booleans),
         )
         return self._infer_amo_fact(
-            (lit for _,lit in booleans), comparator, reduced, has_integer_terms=True,
+            (lit for _, lit in booleans),
+            comparator,
+            reduced,
+            has_integer_terms=True,
         )
 
     def _prepare_pb_constraint(self, constraint: PBConstraint, infer_facts=False, *, shared=False):
@@ -2183,12 +2445,24 @@ class Model:
 
             affine = semantic_affine_pair(lhs, rhs) if lhs.int_terms or rhs.int_terms else None
             if affine is not None:
-                direct = self._compile_semantic_affine(lhs, op, rhs, posting=True, affine=affine, shared=shared, conditions=constraint._conditions)
+                direct = self._compile_semantic_affine(
+                    lhs,
+                    op,
+                    rhs,
+                    posting=True,
+                    affine=affine,
+                    shared=shared,
+                    conditions=constraint._conditions,
+                )
                 if direct is not None:
-                    inferred = self._infer_semantic_amo_fact(constraint, affine) if infer_facts else None
+                    inferred = (
+                        self._infer_semantic_amo_fact(constraint, affine) if infer_facts else None
+                    )
                     return direct, inferred
 
-            lazy = any(isinstance(item, _LazyIntExpr) for expr in (lhs, rhs) for _, item in expr.int_terms)
+            lazy = any(
+                isinstance(item, _LazyIntExpr) for expr in (lhs, rhs) for _, item in expr.int_terms
+            )
             lhs_r, rhs_r = self._lower_hard_pb(lhs), self._lower_hard_pb(rhs)
             normalized = None
             if infer_facts and not constraint._conditions and op in {"<=", "<", "=="}:
@@ -2201,15 +2475,23 @@ class Model:
 
             def compile_eager(checked=False):
                 with self.profile_scope("compile_pb_compare", metadata={"op": op}):
-                    group = self._compile_lowered_pb(lhs_r, op, rhs_r, normalized=normalized,
-                                                     specialized_checked=checked, conditions=constraint._conditions)
+                    group = self._compile_lowered_pb(
+                        lhs_r,
+                        op,
+                        rhs_r,
+                        normalized=normalized,
+                        specialized_checked=checked,
+                        conditions=constraint._conditions,
+                    )
                 if lazy:
                     constraint._compiled = group._copy()
                 return group, inferred
 
             if lazy or uses_binary_integer(self, lhs_r, rhs_r):
                 return compile_eager()
-            eager = _EncoderDispatch.try_specialized(self, lhs_r, op, rhs_r, normalized=normalized, shared=shared)
+            eager = _EncoderDispatch.try_specialized(
+                self, lhs_r, op, rhs_r, normalized=normalized, shared=shared
+            )
             if eager is not None:
                 return gated(eager), inferred
             if op == "!=":
@@ -2218,9 +2500,11 @@ class Model:
             def uses_ladder(expr):
                 return any(
                     term.literal.id in self._variable_state.threshold_owners
-                    and self._lit_to_dimacs(term.literal) not in self._variable_state.equality_owners
+                    and self._lit_to_dimacs(term.literal)
+                    not in self._variable_state.equality_owners
                     for term in expr.terms
                 )
+
             if uses_ladder(lhs_r) or uses_ladder(rhs_r):
                 return compile_eager(checked=True)
             if normalized is None:
@@ -2238,7 +2522,73 @@ class Model:
             return _PendingPB(normalized, constraint._conditions), inferred
 
     def _commit_pb(self, *, route: bool = True) -> None:
-        self._deferred_pb.commit(self, route=route)
+        semantic = self._semantic
+        if semantic is None:
+            self._deferred_pb.commit(self, route=route)
+        elif not semantic.active:
+            semantic.flush(self, route=route)
+
+    def set_static_arithmetic(
+        self,
+        enabled=True,
+        *,
+        eager=None,
+        semantic_graph=False,
+        algebra=False,
+        finite=False,
+        projection=False,
+        clip_orders=True,
+        extended=False,
+        rewrite_domains=False,
+        simplify_suffix=False,
+        prune_affine=False,
+    ):
+        """Enable bounded, opt-in semantic presolve for hard arithmetic.
+
+        Existing encodings and SAT IDs remain authoritative. This experimental
+        adapter only captures permanent hard integer/PB assertions.
+        """
+        from .compilation.presolve.native_bridge import NativeSemantic, Policy
+        from .compilation.presolve.extended import ExtendedSemantic
+
+        if (rewrite_domains or simplify_suffix or prune_affine) and not extended:
+            raise ValueError(
+                "rewrite_domains, simplify_suffix and prune_affine require extended arithmetic intake"
+            )
+        if (
+            self._semantic is not None
+            and enabled
+            and bool(extended) != isinstance(self._semantic, ExtendedSemantic)
+        ):
+            self._semantic.flush(self)
+            raise ValueError("Select extended mode at activation, or disable then re-enable")
+        if self._semantic is not None:
+            self._semantic.flush(self)
+        if not enabled:
+            self._semantic = None
+            self._structure_facts._arithmetic = None
+            return
+        if self._semantic is None:
+            from .compilation.presolve.planner import Facts
+
+            self._structure_facts._arithmetic = Facts()
+            cls = ExtendedSemantic if extended else NativeSemantic
+            self._semantic = cls(self._structure_facts._arithmetic, enabled=True)
+        self._semantic.session.policy = Policy(
+            semantic_graph=bool(semantic_graph),
+            algebra=bool(algebra or extended),
+            finite=bool(finite or extended),
+            projection=bool(projection or extended),
+            clip_orders=bool(clip_orders),
+            extended=bool(extended),
+            rewrite_domains=bool(rewrite_domains),
+            simplify_suffix=bool(simplify_suffix),
+            prune_affine=bool(prune_affine),
+            rounds=8 if extended else 4,
+            work=800000 if extended else 150000,
+        )
+        if eager is not None:
+            self.set_auto_pb_commit(eager)
 
     def _prepare_encoding(self, *, route: bool = True) -> None:
         self._commit_pb(route=route)
@@ -2262,8 +2612,12 @@ class Model:
         self._prepare_encoding(route=False)
 
     def prepare(
-        self, *, backend: str = "auto", sat_solver_name: Optional[str] = None,
-        maxsat_backend: Optional[str] = None, solver=None,
+        self,
+        *,
+        backend: str = "auto",
+        sat_solver_name: Optional[str] = None,
+        maxsat_backend: Optional[str] = None,
+        solver=None,
         solver_kwargs: Optional[dict] = None,
         assumptions: Optional[Sequence[object]] = None,
         sat_upgrade: str = "upgrade",
@@ -2287,9 +2641,13 @@ class Model:
                 raise ValueError("Specify solver or maxsat_backend, not both.")
             solver = _resolve_maxsat_backend(maxsat_backend) or DefaultMaxSATSolver
         self._inc_state.prepare(
-            sat_solver_name=sat_solver_name, backend=backend, solver=solver,
-            solver_kwargs=solver_kwargs, sat_upgrade=sat_upgrade,
-            explicit=True, assumptions=assumptions,
+            sat_solver_name=sat_solver_name,
+            backend=backend,
+            solver=solver,
+            solver_kwargs=solver_kwargs,
+            sat_upgrade=sat_upgrade,
+            explicit=True,
+            assumptions=assumptions,
         )
 
     def to_cnf(self) -> CNF:
@@ -2383,7 +2741,9 @@ class Model:
             clauses.append(Clause(self, [lit]))
         return ClauseGroup(self, clauses)
 
-    def _tier_hardening_group(self, lit_weights: dict[int, int | float], offset: int | float, bound_scaled: int | float) -> ClauseGroup:
+    def _tier_hardening_group(
+        self, lit_weights: dict[int, int | float], offset: int | float, bound_scaled: int | float
+    ) -> ClauseGroup:
         rhs = bound_scaled - offset
         active = {int(d): w for d, w in lit_weights.items() if w > 0}
         if not active:
@@ -2391,7 +2751,7 @@ class Model:
                 return ClauseGroup(self, [])
             return ClauseGroup(self, [Clause(self, [])])
         if len(active) == 1:
-            (dim, w), = active.items()
+            ((dim, w),) = active.items()
             if rhs < 0:
                 return ClauseGroup(self, [Clause(self, [])])
             if rhs >= w:
@@ -2399,7 +2759,9 @@ class Model:
             lit = self._dimacs_to_lit(int(dim))
             return ClauseGroup(self, [Clause(self, [lit])])
         if any(isinstance(w, float) for w in active.values()):
-            raise ValueError("Native float weights are not supported by lexicographic PB hardening.")
+            raise ValueError(
+                "Native float weights are not supported by lexicographic PB hardening."
+            )
         tier_expr = self._tier_entry_to_pbexpr(active, int(offset))
         return self._compile_pb_compare(tier_expr, "<=", PBExpr(self, [], int(bound_scaled)))
 
@@ -2409,7 +2771,9 @@ class Model:
 
     def _assert_lex_exclusive_usage(self) -> None:
         if self._tier_obj_proxy.is_active() and self._has_active_flat_objective():
-            raise ValueError("model.obj/add_soft and model.tier_obj cannot be active simultaneously.")
+            raise ValueError(
+                "model.obj/add_soft and model.tier_obj cannot be active simultaneously."
+            )
 
     def _solve_lex_incremental(
         self,
@@ -2520,8 +2884,12 @@ class Model:
         max_var: list[int] = []
         for _idx, lit_weights, offset in tiers:
             capacity = sum((w for w in lit_weights.values() if w > 0), 0)
-            if capacity > self._i64_max() or (isinstance(capacity, float) and not math.isfinite(capacity)):
-                raise OverflowError("Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'.")
+            if capacity > self._i64_max() or (
+                isinstance(capacity, float) and not math.isfinite(capacity)
+            ):
+                raise OverflowError(
+                    "Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'."
+                )
             max_var.append(int(math.ceil(capacity)))
 
         bases = [1] * len(tiers)
@@ -2531,28 +2899,40 @@ class Model:
             if factor <= 0:
                 factor = 1
             if bases[i + 1] > 0 and bases[i + 1] > i64 // factor:
-                raise OverflowError("Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'.")
+                raise OverflowError(
+                    "Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'."
+                )
             bases[i] = int(bases[i + 1]) * int(factor)
             if bases[i] > i64:
-                raise OverflowError("Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'.")
+                raise OverflowError(
+                    "Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'."
+                )
 
         flat_lit_weights: dict[int, int | float] = {}
         flat_offset = 0
         for i, (_idx, lit_weights, offset) in enumerate(tiers):
             b = int(bases[i])
             flat_offset += offset * b
-            if abs(flat_offset) > i64 or (isinstance(flat_offset, float) and not math.isfinite(flat_offset)):
-                raise OverflowError("Lexicographic stratification offset overflow risk detected. Use lex_strategy='incremental'.")
+            if abs(flat_offset) > i64 or (
+                isinstance(flat_offset, float) and not math.isfinite(flat_offset)
+            ):
+                raise OverflowError(
+                    "Lexicographic stratification offset overflow risk detected. Use lex_strategy='incremental'."
+                )
             for dim, w in lit_weights.items():
                 ww = w * b
                 if ww <= 0:
                     continue
                 if ww > i64 or (isinstance(ww, float) and not math.isfinite(ww)):
-                    raise OverflowError("Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'.")
+                    raise OverflowError(
+                        "Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'."
+                    )
                 flat_lit_weights[int(dim)] = flat_lit_weights.get(int(dim), 0) + ww
                 combined = flat_lit_weights[int(dim)]
                 if combined > i64 or (isinstance(combined, float) and not math.isfinite(combined)):
-                    raise OverflowError("Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'.")
+                    raise OverflowError(
+                        "Lexicographic stratification overflow risk detected. Use lex_strategy='incremental'."
+                    )
 
         self._ensure_deferred_defs_in_group(ClauseGroup._from_dimacs_trusted(self, self._hard))
         soft_group = self._tier_entry_to_clausegroup_units(flat_lit_weights)
@@ -2779,15 +3159,17 @@ class Model:
         else:
             formula = formula_override
             soft_gcd = 1
-            objective_constant = self._objective_constant if objective_constant_override is None else objective_constant_override
+            objective_constant = (
+                self._objective_constant
+                if objective_constant_override is None
+                else objective_constant_override
+            )
         assumptions_dimacs = self._coerce_assumptions(assumptions)
-        formula.nv = max(formula.nv, self._top_id(),
-                         max(map(abs, assumptions_dimacs), default=0))
+        formula.nv = max(formula.nv, self._top_id(), max(map(abs, assumptions_dimacs), default=0))
         if soft_gcd > 1 and self._debug_level >= self.DEBUG_COMPILE:
             self._debug(self.DEBUG_COMPILE, f"soft_gcd optimize factor={soft_gcd}")
 
         def _replay_into_existing_instance(ip_solver: IPAMIRSolver, formula_obj: WCNF) -> None:
-
             # Preallocation for wrappers that require explicit variable creation.
             next_vid = 0
             try:
@@ -2825,11 +3207,15 @@ class Model:
                     "one-shot execution."
                 )
             if solver_kwargs:
-                raise ValueError("solver_kwargs are only supported when passing a solver class/callable.")
+                raise ValueError(
+                    "solver_kwargs are only supported when passing a solver class/callable."
+                )
             ip_solver = solver
         else:
             if not callable(solver):
-                raise TypeError("solver must be an IPAMIRSolver instance, class, or callable factory.")
+                raise TypeError(
+                    "solver must be an IPAMIRSolver instance, class, or callable factory."
+                )
             if time_limit is not None:
                 if solver_kwargs:
                     raise ValueError(
@@ -2854,7 +3240,10 @@ class Model:
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
         try:
-            if any(isinstance(w, float) for w in formula.wght) and not ip_solver.supports_float_weights:
+            if (
+                any(isinstance(w, float) for w in formula.wght)
+                and not ip_solver.supports_float_weights
+            ):
                 raise ValueError(
                     f"{ip_solver.signature()} does not support native floating-point weights; "
                     "call set_objective_precision() or choose a compatible solver."

@@ -13,8 +13,15 @@ if TYPE_CHECKING:
 
 class VariableState:
     __slots__ = (
-        "next_id", "registry", "lits_by_id", "threshold_owners",
-        "equality_owners", "container_names", "const_lits", "binary_bits", "anon_counter",
+        "next_id",
+        "registry",
+        "lits_by_id",
+        "threshold_owners",
+        "equality_owners",
+        "container_names",
+        "const_lits",
+        "binary_bits",
+        "anon_counter",
     )
 
     def __init__(self):
@@ -64,7 +71,9 @@ class VariableState:
                 raise ValueError(f"Identifier '{name}' is already registered in this model.")
             seen.add(name)
 
-    def new_literal_pair(self, model: "Model", name: str, *, var_id: int | None = None, evaluate=None) -> Literal:
+    def new_literal_pair(
+        self, model: "Model", name: str, *, var_id: int | None = None, evaluate=None
+    ) -> Literal:
         if var_id is None:
             id_ = self.next_id
             # A live MaxSAT backend may own auxiliary IDs outside the model's
@@ -76,9 +85,7 @@ class VariableState:
             id_ = int(var_id)
         if id_ <= 0:
             raise ValueError("Variable id must be positive.")
-        if id_ in self.lits_by_id or (
-            var_id is not None and id_ in self.threshold_owners
-        ):
+        if id_ in self.lits_by_id or (var_id is not None and id_ in self.threshold_owners):
             raise ValueError(f"Variable id {id_} is already allocated.")
         self.reserve_through(id_)
         if evaluate is None:

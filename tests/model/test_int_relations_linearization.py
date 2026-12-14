@@ -8,9 +8,9 @@ OPS = ["==", "!=", "<=", "<", ">=", ">"]
 
 def _apply_rel(m: Model, x, y, op: str):
     if op == "==":
-        rel = (x == y)
+        rel = x == y
     elif op == "!=":
-        rel = (x != y)
+        rel = x != y
     elif op == "<=":
         rel = x._relop_intvar(y, "<=")
     elif op == "<":
@@ -43,8 +43,8 @@ def _truth(a: int, b: int, op: str) -> bool:
 
 
 def _pin(m: Model, x, xv: int, y, yv: int):
-    m &= (x == xv)
-    m &= (y == yv)
+    m &= x == xv
+    m &= y == yv
 
 
 def _solve_status(m: Model) -> str:
@@ -66,8 +66,8 @@ def test_intvar_relations_match_truth_table_same_domain_exhaustive_small():
 
 def test_intvar_relations_match_truth_table_different_domains_exhaustive_small():
     # Exhaustive semantic matrix across shifted/unequal domains.
-    x_domain = range(1, 5)   # {1,2,3,4}
-    y_domain = range(3, 7)   # {3,4,5,6}
+    x_domain = range(1, 5)  # {1,2,3,4}
+    y_domain = range(3, 7)  # {3,4,5,6}
     for op in OPS:
         for xv, yv in itertools.product(x_domain, y_domain):
             m = Model()
@@ -179,12 +179,12 @@ def test_intvar_relations_compose_correctly_in_vectors_after_linearization():
     m &= v.lexicographic_less_than(w)
 
     # Concrete satisfying assignment should still work after scalar relation rewrite.
-    m &= (v[0] == 0)
-    m &= (v[1] == 1)
-    m &= (v[2] == 2)
-    m &= (w[0] == 0)
-    m &= (w[1] == 1)
-    m &= (w[2] == 3)
+    m &= v[0] == 0
+    m &= v[1] == 1
+    m &= v[2] == 2
+    m &= w[0] == 0
+    m &= w[1] == 1
+    m &= w[2] == 3
 
     r = m.solve()
     assert r.ok is True

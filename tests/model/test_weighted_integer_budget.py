@@ -1,4 +1,5 @@
 from hermax.internal import _encoding_policy as policy
+
 """Weighted integer sums retain the original encoder until its budget is hit."""
 import itertools
 import operator
@@ -46,11 +47,7 @@ def test_small_weighted_constraint_retains_original_cnf():
     assert cnf.nv == expected.nv
     assert (
         cnf.clauses
-        == [
-            [-b.id, a.id]
-            for x in xs
-            for a, b in zip(x._threshold_lits, x._threshold_lits[1:])
-        ]
+        == [[-b.id, a.id] for x in xs for a, b in zip(x._threshold_lits, x._threshold_lits[1:])]
         + expected.clauses
     )
 
@@ -105,9 +102,7 @@ def budget_route(request, monkeypatch):
     from hermax.encoder._integer_sum import weighted
 
     monkeypatch.setattr(policy, "STATE_LIMIT", 1 if request.param == "states" else 0)
-    monkeypatch.setattr(
-        policy, "CLAUSE_LIMIT", 1 if request.param == "clauses" else 0
-    )
+    monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1 if request.param == "clauses" else 0)
     return request.param
 
 
@@ -180,7 +175,9 @@ def test_binary_view_is_shared_with_unit_sum_path_and_defined_once(monkeypatch):
     for view in views:
         for bit in view[:-1]:
             assert bit in model._realized_literal_defs
-            assert all(counts[c] == 1 for c in model._pending_literal_defs[bit].iter_enforcement_dimacs())
+            assert all(
+                counts[c] == 1 for c in model._pending_literal_defs[bit].iter_enforcement_dimacs()
+            )
 
 
 def test_budget_fallback_can_be_added_after_incremental_solver_binding(monkeypatch):
@@ -247,9 +244,9 @@ def test_explicit_amo_structure_uses_binary_without_threshold_attempt(monkeypatc
     assert all(x._binary_view is not None for x in xs)
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for vs in itertools.product(range(4), repeat=3):
-            expected = (int(vs[0] >= 1) + int(vs[1] >= 1) <= 1) and 2 * vs[0] + 3 * vs[
-                1
-            ] + 5 * vs[2] <= 10
+            expected = (int(vs[0] >= 1) + int(vs[1] >= 1) <= 1) and 2 * vs[0] + 3 * vs[1] + 5 * vs[
+                2
+            ] <= 10
             assert solver.solve(assumptions=assignment(xs, vs)) == expected
 
 

@@ -55,11 +55,25 @@ def test_direct_addition_shifted_truth_table(mode, offset):
     x, y, z = m.int("x", -2, 2), m.int("y", 1, 3), m.int("z", -1, 4)
     flag = m.bool()
     condition = x + y == z + offset
-    m &= condition if mode == "plain" else condition.only_if(flag) if mode == "only_if" else condition.iff(flag)
+    m &= (
+        condition
+        if mode == "plain"
+        else condition.only_if(flag)
+        if mode == "only_if"
+        else condition.iff(flag)
+    )
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, c, fv in itertools.product(range(-2, 3), range(1, 4), range(-1, 5), (False, True)):
+        for a, b, c, fv in itertools.product(
+            range(-2, 3), range(1, 4), range(-1, 5), (False, True)
+        ):
             truth = a + b == c + offset
-            expected = truth if mode == "plain" else (not fv or truth) if mode == "only_if" else fv == truth
+            expected = (
+                truth
+                if mode == "plain"
+                else (not fv or truth)
+                if mode == "only_if"
+                else fv == truth
+            )
             assumptions = [
                 lit.id if index < value - variable.lb else -lit.id
                 for variable, value in ((x, a), (y, b), (z, c))

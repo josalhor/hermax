@@ -158,7 +158,9 @@ def get_shared_support_ratio(
     basis_active = _active_count(basis)
     if basis_active == 0:
         return 0.0
-    mean_active = sum(_active_count(constraint.weights) for constraint in constraints) / len(constraints)
+    mean_active = sum(_active_count(constraint.weights) for constraint in constraints) / len(
+        constraints
+    )
     if mean_active <= 0.0:
         return 0.0
     return float(basis_active) / float(mean_active)
@@ -281,18 +283,15 @@ def analyze_group(
                 slack_abort = True
                 total_cost = math.inf
             elif (
-                conflict_depth is not None
-                and cfg.use_short_circuit_penalty
-                and conflict_depth > 0
+                conflict_depth is not None and cfg.use_short_circuit_penalty and conflict_depth > 0
             ):
                 short_circuit_clause_count = _short_circuit_clause_count(
                     basis,
                     min_bound,
                     conflict_depth,
                 )
-                total_cost += (
-                    float(cfg.short_circuit_clause_penalty)
-                    * float(short_circuit_clause_count)
+                total_cost += float(cfg.short_circuit_clause_penalty) * float(
+                    short_circuit_clause_count
                 )
 
     delta_variance = 0.0
@@ -343,7 +342,9 @@ def extract_cluster_features(
     conflict_depth = get_conflict_depth(analysis.basis, min_bound) if min_bound > 0 else None
     return KMergeClusterFeatures(
         max_weight=max_weight,
-        non_power_two_ratio=(float(non_power_two_count) / float(positive_count)) if positive_count else 0.0,
+        non_power_two_ratio=(float(non_power_two_count) / float(positive_count))
+        if positive_count
+        else 0.0,
         slack_ratio=slack_ratio,
         conflict_depth=conflict_depth,
         delta_variance=analysis.delta_variance,
@@ -369,10 +370,9 @@ def resolve_cluster_config(
         use_delta_variance_penalty=False,
         delta_variance_weight=cfg.delta_variance_weight,
     )
-    if (
-        features.max_weight >= int(cfg.selector_bitplane_min_weight)
-        and features.non_power_two_ratio >= float(cfg.selector_non_power_two_ratio_min)
-    ):
+    if features.max_weight >= int(
+        cfg.selector_bitplane_min_weight
+    ) and features.non_power_two_ratio >= float(cfg.selector_non_power_two_ratio_min):
         resolved = resolved.with_updates(basis_mode="bitplane")
     if cfg.selector_enable_delay:
         resolved = resolved.with_updates(
@@ -481,15 +481,24 @@ def partition_constraints(
                 analysis_merged.total_cost,
             )
         else:
-            baseline_sep = _analysis_for(base_cfg, key_1).total_cost + _analysis_for(base_cfg, key_2).total_cost
+            baseline_sep = (
+                _analysis_for(base_cfg, key_1).total_cost
+                + _analysis_for(base_cfg, key_2).total_cost
+            )
             baseline_merged = _analysis_for(base_cfg, merged_key).total_cost
             baseline_ratio = _safe_reduction_ratio(baseline_sep, baseline_merged)
 
-            delta_sep = _analysis_for(delta_cfg, key_1).total_cost + _analysis_for(delta_cfg, key_2).total_cost
+            delta_sep = (
+                _analysis_for(delta_cfg, key_1).total_cost
+                + _analysis_for(delta_cfg, key_2).total_cost
+            )
             delta_merged = _analysis_for(delta_cfg, merged_key).total_cost
             delta_ratio = _safe_reduction_ratio(delta_sep, delta_merged)
 
-            slack_sep = _analysis_for(slack_cfg, key_1).total_cost + _analysis_for(slack_cfg, key_2).total_cost
+            slack_sep = (
+                _analysis_for(slack_cfg, key_1).total_cost
+                + _analysis_for(slack_cfg, key_2).total_cost
+            )
             slack_merged = _analysis_for(slack_cfg, merged_key).total_cost
             slack_ratio = _safe_reduction_ratio(slack_sep, slack_merged)
 

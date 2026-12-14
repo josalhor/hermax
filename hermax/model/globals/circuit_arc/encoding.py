@@ -37,10 +37,25 @@ _MAX_ROUNDS = 4
 _SUBTOURS = "auto"
 
 
-def circuit_arcs(model, arcs, *, preprocess_strategy=_PREPROCESS, preprocess_max_rounds=_MAX_ROUNDS,
-                 subtour_strategy=_SUBTOURS, stats=None):
+def circuit_arcs(
+    model,
+    arcs,
+    *,
+    preprocess_strategy=_PREPROCESS,
+    preprocess_max_rounds=_MAX_ROUNDS,
+    subtour_strategy=_SUBTOURS,
+    stats=None,
+):
     """Build a circuit constraint with private controls for encoding experiments."""
-    if subtour_strategy not in ("unary", "binary", "binary_order", "vee", "hybrid", "cycles", "auto"):
+    if subtour_strategy not in (
+        "unary",
+        "binary",
+        "binary_order",
+        "vee",
+        "hybrid",
+        "cycles",
+        "auto",
+    ):
         raise ValueError(f"Unknown subtour strategy: {subtour_strategy}")
     nodes = {}
     edges = {}
@@ -75,9 +90,15 @@ def circuit_arcs(model, arcs, *, preprocess_strategy=_PREPROCESS, preprocess_max
 
     return _BooleanComposition(
         model,
-        lambda: _encode(model, len(nodes), edges, preprocess_strategy=preprocess_strategy,
-                        preprocess_max_rounds=preprocess_max_rounds, subtour_strategy=subtour_strategy,
-                        stats=stats),
+        lambda: _encode(
+            model,
+            len(nodes),
+            edges,
+            preprocess_strategy=preprocess_strategy,
+            preprocess_max_rounds=preprocess_max_rounds,
+            subtour_strategy=subtour_strategy,
+            stats=stats,
+        ),
         lambda: _invalid_circuit(model, len(nodes), edges),
     )
 
@@ -90,16 +111,21 @@ def circuit_successors(model, successors):
     edges = {
         (i, j): True if x.lb == x.ub else x == j
         for i, x in enumerate(successors)
-        for j in range(max(0, x.lb), min(size - 1, x.ub) + 1) if i != j
+        for j in range(max(0, x.lb), min(size - 1, x.ub) + 1)
+        if i != j
     }
 
     def positive():
         from ..common import _flatten
+
         tour = _encode(model, size, edges)
         # The projection omits loops. Exclude them directly on order bits
         # so propagation need not reconstruct the outgoing disjunction.
-        exclusions = [x.forbid_interval(i, i) for i, x in enumerate(successors)
-                      if not x._binary_primary and x.lb <= i <= x.ub]
+        exclusions = [
+            x.forbid_interval(i, i)
+            for i, x in enumerate(successors)
+            if not x._binary_primary and x.lb <= i <= x.ub
+        ]
         return _flatten(model, [tour, *exclusions]) if exclusions else tour
 
     return _BooleanComposition(
@@ -173,11 +199,25 @@ def _original_degree_facts(model, size, edges):
                 yield dims
 
 
-def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_max_rounds=_MAX_ROUNDS,
-            subtour_strategy=_SUBTOURS, stats=None):
+def _encode(
+    model,
+    size,
+    edges,
+    *,
+    preprocess_strategy=_PREPROCESS,
+    preprocess_max_rounds=_MAX_ROUNDS,
+    subtour_strategy=_SUBTOURS,
+    stats=None,
+):
     original_size, original_edges = size, edges
-    result = prepare_circuit(model, size, edges, filter_domains=filter_domains,
-                             strategy=preprocess_strategy, max_rounds=preprocess_max_rounds)
+    result = prepare_circuit(
+        model,
+        size,
+        edges,
+        filter_domains=filter_domains,
+        strategy=preprocess_strategy,
+        max_rounds=preprocess_max_rounds,
+    )
     if result is None:
         if stats is not None:
             stats.append(dict(stage="preprocessing", infeasible=True))
@@ -228,8 +268,15 @@ def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_m
 
     root, components = _choose_root(successors, predecessors, components)
     if stats is not None:
-        stats.append(dict(stage="root", root=root, rank_budget=rank_budget(components),
-                          vertices=size, arcs=sum(map(len, successors))))
+        stats.append(
+            dict(
+                stage="root",
+                root=root,
+                rank_budget=rank_budget(components),
+                vertices=size,
+                arcs=sum(map(len, successors)),
+            )
+        )
     component_of = [-1] * size
     for index, component in enumerate(components):
         for node in component:
@@ -245,9 +292,9 @@ def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_m
     units = {}
 
     def forbid_together(selectors):
-        clause = tuple(dict.fromkeys(
-            -model._lit_to_dimacs(lit) for lit in selectors if lit is not True
-        ))
+        clause = tuple(
+            dict.fromkeys(-model._lit_to_dimacs(lit) for lit in selectors if lit is not True)
+        )
         if len(clause) == 1:
             units[clause[0]] = None
         elif not any(-dim in clause for dim in clause):
@@ -260,7 +307,11 @@ def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_m
         head_component = len(components) if head == root else component_of[head]
         # A tour without the root is a path through every component in
         # topological order. Its arcs can only cross to the next component.
-        if tail == head or (tail, head) in discarded or head_component - tail_component not in (0, 1):
+        if (
+            tail == head
+            or (tail, head) in discarded
+            or head_component - tail_component not in (0, 1)
+        ):
             forbid_together((active,))
             continue
         available[tail, head] = active
@@ -317,8 +368,18 @@ def _encode(model, size, edges, *, preprocess_strategy=_PREPROCESS, preprocess_m
         last = len(component) - 1
         if any(lower[node] + remaining[node] > last for node in component):
             return ClauseGroup._from_dimacs_trusted(model, [()])
-        append_component_rows(model, rows, component, incident[index], component_of, index,
-                              lower, remaining, strategy=subtour_strategy, stats=stats)
+        append_component_rows(
+            model,
+            rows,
+            component,
+            incident[index],
+            component_of,
+            index,
+            lower,
+            remaining,
+            strategy=subtour_strategy,
+            stats=stats,
+        )
 
     rows.extend((dim,) for dim in units)
     return ClauseGroup._from_dimacs_trusted(model, rows, eo_groups=exactly_one)

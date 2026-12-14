@@ -1,4 +1,5 @@
 """Soundness and size regressions for native PB coefficient normalization."""
+
 from __future__ import annotations
 
 import itertools
@@ -11,17 +12,25 @@ from hermax.internal import _pblib
 
 
 ENCODERS = [
-    _pblib.PB_BEST, _pblib.PB_BDD, _pblib.PB_SWC,
-    _pblib.PB_SORTINGNETWORKS, _pblib.PB_ADDER,
-    _pblib.PB_BINARY_MERGE, _pblib.PB_LPW,
+    _pblib.PB_BEST,
+    _pblib.PB_BDD,
+    _pblib.PB_SWC,
+    _pblib.PB_SORTINGNETWORKS,
+    _pblib.PB_ADDER,
+    _pblib.PB_BINARY_MERGE,
+    _pblib.PB_LPW,
 ]
 COMPARATORS = [_pblib.LEQ, _pblib.GEQ, _pblib.BOTH]
 
 
 def encode(terms, comparator, bound, encoder, conditions=(), top_id=8):
     return _pblib.encode_pb(
-        wlits=list(terms), comparator=comparator, bound=bound,
-        top_id=top_id, pb_encoder=encoder, conditionals=list(conditions),
+        wlits=list(terms),
+        comparator=comparator,
+        bound=bound,
+        top_id=top_id,
+        pb_encoder=encoder,
+        conditionals=list(conditions),
     )
 
 
@@ -42,8 +51,10 @@ def assert_truth_table(terms, comparator, bound, encoder, conditions=(), n=5):
     assert all(abs(l) <= n or abs(l) > 12 for c in clauses for l in c)
     with Solver(name="g4", bootstrap_with=clauses) as solver:
         for bits in itertools.product((False, True), repeat=n):
+
             def value(lit):
                 return bits[abs(lit) - 1] == (lit > 0)
+
             total = sum(w for l, w in terms if value(l))
             expected = {
                 _pblib.LEQ: total <= bound,
@@ -53,7 +64,12 @@ def assert_truth_table(terms, comparator, bound, encoder, conditions=(), n=5):
             expected = not all(value(l) for l in conditions) or expected
             assumptions = [i if b else -i for i, b in enumerate(bits, 1)]
             assert solver.solve(assumptions=assumptions) == expected, (
-                terms, comparator, bound, conditions, assumptions, encoder,
+                terms,
+                comparator,
+                bound,
+                conditions,
+                assumptions,
+                encoder,
             )
 
 
@@ -61,7 +77,8 @@ def assert_truth_table(terms, comparator, bound, encoder, conditions=(), n=5):
 def test_normalization_matches_independent_exhaustive_arithmetic(encoder):
     rng = random.Random(0x6CD)
     cases = [
-        ([], -1), ([], 0),
+        ([], -1),
+        ([], 0),
         ([(1, 0), (-2, 0)], 0),
         ([(1, 6), (-1, 12), (2, -6), (2, 6)], 7),
         ([(1, 6), (-2, 12), (3, 18)], -1),
@@ -70,8 +87,10 @@ def test_normalization_matches_independent_exhaustive_arithmetic(encoder):
         ([(1, 6), (-2, 12), (3, 18)], 100),
     ]
     for _ in range(32):
-        terms = [(rng.choice((-1, 1)) * rng.randrange(1, 5), rng.randrange(-5, 6) * 6)
-                 for _ in range(rng.randrange(1, 9))]
+        terms = [
+            (rng.choice((-1, 1)) * rng.randrange(1, 5), rng.randrange(-5, 6) * 6)
+            for _ in range(rng.randrange(1, 9))
+        ]
         cases.append((terms, rng.randrange(-20, 21) * 6 + rng.randrange(2)))
     for terms, bound in cases:
         for comparator in COMPARATORS:
@@ -79,10 +98,16 @@ def test_normalization_matches_independent_exhaustive_arithmetic(encoder):
                 assert_truth_table(terms, comparator, bound, encoder, conditions)
 
 
-@pytest.mark.parametrize("encoder", [
-    _pblib.PB_BEST, _pblib.PB_BDD, _pblib.PB_ADDER,
-    _pblib.PB_BINARY_MERGE, _pblib.PB_LPW,
-])
+@pytest.mark.parametrize(
+    "encoder",
+    [
+        _pblib.PB_BEST,
+        _pblib.PB_BDD,
+        _pblib.PB_ADDER,
+        _pblib.PB_BINARY_MERGE,
+        _pblib.PB_LPW,
+    ],
+)
 @pytest.mark.parametrize("comparator", COMPARATORS)
 def test_large_common_factors_do_not_truncate_or_overflow(encoder, comparator):
     factor = 1 << 55

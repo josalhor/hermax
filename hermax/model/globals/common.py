@@ -3,7 +3,14 @@
 from numbers import Integral
 
 from ..compilation.circuit import ExactCircuit
-from ..expressions import Clause, ClauseGroup, DeferredClauseGroup, Literal, _BooleanComposition, _ensure_model
+from ..expressions import (
+    Clause,
+    ClauseGroup,
+    DeferredClauseGroup,
+    Literal,
+    _BooleanComposition,
+    _ensure_model,
+)
 
 
 def _flatten(model, parts):
@@ -25,17 +32,22 @@ def _defined(model, formula):
         return _or_indicator(model, formula.literals)
     flag = model.bool()
     model._register_literal_definition(
-        flag, formula.iff(flag) if hasattr(formula, "iff")
-        else model._as_clausegroup(formula).iff(flag))
+        flag,
+        formula.iff(flag) if hasattr(formula, "iff") else model._as_clausegroup(formula).iff(flag),
+    )
     return flag
 
 
 def _group(model, parts):
     parts = tuple(parts)
+
     def violation():
         return Clause(model, [~_defined(model, part) for part in parts])
+
     return _BooleanComposition(
-        model, lambda: _flatten(model, parts), lambda: model._as_clausegroup(violation()),
+        model,
+        lambda: _flatten(model, parts),
+        lambda: model._as_clausegroup(violation()),
         iff_builder=lambda flag: violation().iff(~flag),
     )
 

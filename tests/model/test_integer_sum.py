@@ -1,4 +1,5 @@
 """All internal sum strategies preserve the existing modeling semantics."""
+
 import itertools
 import operator
 from collections import Counter
@@ -23,7 +24,9 @@ KINDS = [LEAF, WHOLE, BINARY]
 @pytest.fixture(params=KINDS)
 def strategy(request, monkeypatch):
     # These tests exercise the existing native encoders, below the new selector.
-    monkeypatch.setattr("hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None))
+    monkeypatch.setattr(
+        "hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None)
+    )
     calls = []
 
     def choose(*args, **kwargs):
@@ -43,12 +46,8 @@ def assumptions(variables, values):
 
 
 @pytest.mark.parametrize("comparator", OPS)
-@pytest.mark.parametrize(
-    "coefficients", [(1, 1, 1, 1), (-1, 1, -1, 1), (-1, -1, -1, -1)]
-)
-def test_all_values_signed_offsets_strict_comparisons(
-    strategy, comparator, coefficients
-):
+@pytest.mark.parametrize("coefficients", [(1, 1, 1, 1), (-1, 1, -1, 1), (-1, -1, -1, -1)])
+def test_all_values_signed_offsets_strict_comparisons(strategy, comparator, coefficients):
     kind, calls = strategy
     for bound in [-7, -2, 0, 3, 8]:
         m = Model()
@@ -60,15 +59,17 @@ def test_all_values_signed_offsets_strict_comparisons(
         m &= OPS[comparator](expression, bound)
         cnf = m.to_cnf()
         with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
-            for values in itertools.product(
-                *(range(v.lb, v.ub + 1) for v in variables)
-            ):
+            for values in itertools.product(*(range(v.lb, v.ub + 1) for v in variables)):
                 expected = OPS[comparator](
                     sum(c * x for c, x in zip(coefficients, values)) + 2, bound
                 )
-                assert (
-                    solver.solve(assumptions=assumptions(variables, values)) == expected
-                ), (kind, comparator, coefficients, bound, values)
+                assert solver.solve(assumptions=assumptions(variables, values)) == expected, (
+                    kind,
+                    comparator,
+                    coefficients,
+                    bound,
+                    values,
+                )
     assert calls, "model did not use the integrated integer-sum strategy"
 
 
@@ -95,11 +96,7 @@ def test_conditional_and_full_reification(strategy, comparator, reification):
                 expected = (
                     (not gv or numeric)
                     if reification == "only_if"
-                    else (
-                        (bv == numeric)
-                        if reification == "iff"
-                        else (bv == (not gv or numeric))
-                    )
+                    else ((bv == numeric) if reification == "iff" else (bv == (not gv or numeric)))
                 )
                 ass = assumptions(xs, values) + [
                     g.id if gv else -g.id,
@@ -119,7 +116,9 @@ def test_conditional_and_full_reification(strategy, comparator, reification):
 def test_binary_views_are_cached_once_and_comparisons_keep_literal_identity(
     monkeypatch,
 ):
-    monkeypatch.setattr("hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None))
+    monkeypatch.setattr(
+        "hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None)
+    )
     monkeypatch.setattr(selection, "choose", lambda *a, **k: BINARY)
     m = Model()
     xs = [m.int(f"x{i}", 0, 5) for i in range(4)]
@@ -169,7 +168,9 @@ def test_model_solving_and_decoding(strategy, soft):
 
 
 def test_incremental_solving_can_add_a_binary_view_after_binding(monkeypatch):
-    monkeypatch.setattr("hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None))
+    monkeypatch.setattr(
+        "hermax.model.integer.sum.choose_sum_encoding", lambda *a: ("current", None)
+    )
     requested = [LEAF]
     monkeypatch.setattr(selection, "choose", lambda *a, **k: requested[0])
     m = Model()
@@ -199,9 +200,7 @@ def test_native_auxiliary_ids_avoid_bound_backend_owned_range(strategy):
     m.to_wcnf()
     assert calls
     assert all(
-        not old_top < abs(l) <= 500
-        for c in m._hard[hard:]
-        for l in m._clause_to_dimacs_list(c)
+        not old_top < abs(l) <= 500 for c in m._hard[hard:] for l in m._clause_to_dimacs_list(c)
     )
     m.close_incremental()
 
@@ -293,24 +292,19 @@ def test_automatic_signed_sums_with_large_offsets(comparator):
         widths = [rng.randint(1, 7) for _ in range(6)]
         offsets = [rng.choice([-(10**12), 10**12]) for _ in widths]
         signs = [rng.choice([-1, 1]) for _ in widths]
-        xs = [
-            model.int(f"x{i}", lb, lb + w)
-            for i, (lb, w) in enumerate(zip(offsets, widths))
-        ]
+        xs = [model.int(f"x{i}", lb, lb + w) for i, (lb, w) in enumerate(zip(offsets, widths))]
         scale = rng.choice([1, 2, 7])
         constant = rng.randrange(-10, 11)
         center = scale * sum(c * lb for c, lb in zip(signs, offsets)) + constant
         bound = center + rng.randrange(-sum(widths), sum(widths) + 1)
-        model &= OPS[comparator](
-            scale * sum(c * x for c, x in zip(signs, xs)) + constant, bound
-        )
+        model &= OPS[comparator](scale * sum(c * x for c, x in zip(signs, xs)) + constant, bound)
         with Solver(name="g4", bootstrap_with=model.to_cnf().clauses) as solver:
             for _ in range(70):
                 values = [lb + rng.randrange(w + 1) for lb, w in zip(offsets, widths)]
                 total = scale * sum(c * v for c, v in zip(signs, values)) + constant
-                assert solver.solve(assumptions=assumptions(xs, values)) == OPS[
-                    comparator
-                ](total, bound)
+                assert solver.solve(assumptions=assumptions(xs, values)) == OPS[comparator](
+                    total, bound
+                )
 
 
 def test_fixed_and_cancelled_terms_preserve_integer_sum_semantics(strategy):
@@ -322,7 +316,5 @@ def test_fixed_and_cancelled_terms_preserve_integer_sum_semantics(strategy):
     model &= expression == 126
     with Solver(name="g4", bootstrap_with=model.to_cnf().clauses) as solver:
         for values in itertools.product(range(-1, 3), repeat=4):
-            assert solver.solve(assumptions=assumptions(xs, values)) == (
-                sum(values) == 3
-            )
+            assert solver.solve(assumptions=assumptions(xs, values)) == (sum(values) == 3)
     assert calls

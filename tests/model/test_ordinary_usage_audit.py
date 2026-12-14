@@ -71,7 +71,7 @@ def test_prefix_cache_preserves_order_and_duplicate_items(operation):
     result = m.solve()
     function = {"running_sum": sum, "running_min": min, "running_max": max}[operation]
     for values, output in zip(([1, 3], [3, 1], [1, 1, 3]), outputs):
-        assert result[output] == [function(values[:i + 1]) for i in range(len(values))]
+        assert result[output] == [function(values[: i + 1]) for i in range(len(values))]
 
 
 @pytest.mark.parametrize("operation", ["running_sum", "running_min", "running_max"])
@@ -90,8 +90,9 @@ def test_prefix_caches_are_independent_between_live_models(operation):
     assert second.solve()[b] == [3, function([3, 4])]
 
 
-@pytest.mark.parametrize("comparison", [operator.le, operator.lt, operator.ge,
-                                        operator.gt, operator.eq, operator.ne])
+@pytest.mark.parametrize(
+    "comparison", [operator.le, operator.lt, operator.ge, operator.gt, operator.eq, operator.ne]
+)
 def test_integer_lookup_only_builds_requested_comparison(comparison):
     m = Model()
     values = m.int_vector("v", 3, 0, 4)
@@ -101,8 +102,11 @@ def test_integer_lookup_only_builds_requested_comparison(comparison):
         assert all(not value._eq_lits for value in values)
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for row, chosen in itertools.product(itertools.product(range(5), repeat=3), range(3)):
-            fixed = [m._lit_to_dimacs(lit) for var, val in zip([*values, index], [*row, chosen])
-                     for lit in var._exact_value_atoms(val)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for var, val in zip([*values, index], [*row, chosen])
+                for lit in var._exact_value_atoms(val)
+            ]
             assert solver.solve(assumptions=fixed) is comparison(row[chosen], 2)
 
 
@@ -113,6 +117,9 @@ def test_lexicographic_less_than_does_not_build_unused_final_equality():
     assert ("==intvar", id(b[0])) not in a[0]._cmp_cache
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for av, bv in itertools.product(range(11), repeat=2):
-            fixed = [m._lit_to_dimacs(lit) for var, val in [(a[0], av), (b[0], bv)]
-                     for lit in var._exact_value_atoms(val)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for var, val in [(a[0], av), (b[0], bv)]
+                for lit in var._exact_value_atoms(val)
+            ]
             assert solver.solve(assumptions=fixed) is (av < bv)

@@ -27,7 +27,9 @@ def initialize(integer):
     bits = integer._binary_view
     for i, bit in enumerate(bits):
         if not width & (1 << i):
-            model._hard.append((-bit, *(-bits[j] for j in range(i + 1, len(bits)) if width & (1 << j))))
+            model._hard.append(
+                (-bit, *(-bits[j] for j in range(i + 1, len(bits)) if width & (1 << j)))
+            )
 
 
 def aligned_power_of_two_slice(integer, divisor, *, remainder, name, force_binary=False):
@@ -63,8 +65,11 @@ def aligned_power_of_two_slice(integer, divisor, *, remainder, name, force_binar
 
 def as_pbexpr(integer):
     model = integer._model
-    return PBExpr(model, [Term(1 << i, model._dimacs_to_lit(bit))
-                          for i, bit in enumerate(integer._binary_view)], integer.lb)
+    return PBExpr(
+        model,
+        [Term(1 << i, model._dimacs_to_lit(bit)) for i, bit in enumerate(integer._binary_view)],
+        integer.lb,
+    )
 
 
 def uses_binary_integer(model, lhs, rhs):
@@ -128,8 +133,7 @@ def equal_relation(left, right, *, negate=False):
         elif negate:
             difference = model.fresh_internal_bool()
             d = difference.id
-            definition = [[-x, -y, -d], [x, y, -d],
-                          [x, -y, d], [-x, y, d]]
+            definition = [[-x, -y, -d], [x, y, -d], [x, -y, d], [-x, y, d]]
             model._register_literal_definition(
                 difference, ClauseGroup._from_dimacs_trusted(model, definition)
             )
@@ -157,9 +161,10 @@ def order_relation(left, right, shift=0, *, indicator=None, tie=None):
         return None
     model = left._model
     a, b = left._binary_view, right._binary_view
-    pairs = [(a[i] if i < len(a) else False,
-              b[i] if i < len(b) else False)
-             for i in range(max(len(a), len(b)))]
+    pairs = [
+        (a[i] if i < len(a) else False, b[i] if i < len(b) else False)
+        for i in range(max(len(a), len(b)))
+    ]
     pairs = [(x, y) for x, y in pairs if x != y]
     if not pairs:
         if tie is not None:
@@ -218,9 +223,7 @@ def order_relation(left, right, shift=0, *, indicator=None, tie=None):
 
 def compile_pb(model, lhs, op, rhs):
     """Lower direct arithmetic callers, then use the prepared compiler."""
-    return compile_lowered_pb(
-        model, model._lower_hard_pb(lhs), op, model._lower_hard_pb(rhs)
-    )
+    return compile_lowered_pb(model, model._lower_hard_pb(lhs), op, model._lower_hard_pb(rhs))
 
 
 def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
@@ -236,9 +239,15 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     if any(term.literal.id in owners for expr in (lhs, rhs) for term in expr.terms):
         affine = extract_integer_sum(model, lhs - rhs)
         if affine is not None:
-            lhs = PBExpr(model, [Term(coefficient * (1 << i), model._dimacs_to_lit(bit))
-                                 for owner, coefficient in affine.items
-                                 for i, bit in enumerate(owner._get_binary_view())], affine.constant)
+            lhs = PBExpr(
+                model,
+                [
+                    Term(coefficient * (1 << i), model._dimacs_to_lit(bit))
+                    for owner, coefficient in affine.items
+                    for i, bit in enumerate(owner._get_binary_view())
+                ],
+                affine.constant,
+            )
             rhs = PBExpr.from_item(0)
             normalized = None  # The Boolean terms have changed.
 
@@ -250,10 +259,15 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     model._reserve_bound_backend_ids()
     cnf = PBEnc.encode_prepared(
         [model._lit_to_dimacs(lit) for lit in normalized.literals],
-        reduced.weights, reduced.bound, {"<=": "<", ">=": ">", "==": "="}[comparator],
-        model._top_id(), EncType.bounded,
+        reduced.weights,
+        reduced.bound,
+        {"<=": "<", ">=": ">", "==": "="}[comparator],
+        model._top_id(),
+        EncType.bounded,
     )
-    model._debug(model.DEBUG_COMPILE, f"encode path=binary_int_bounded op={op} clauses={len(cnf.clauses)}")
+    model._debug(
+        model.DEBUG_COMPILE, f"encode path=binary_int_bounded op={op} clauses={len(cnf.clauses)}"
+    )
     return model._cnfplus_to_clausegroup(cnf)
 
 
@@ -275,15 +289,24 @@ def reify_order(left, right, offset, out):
         reduced = comparison.reduced
         if reduced.truth is not None:
             if not reduced.truth:
-                groups.append(ClauseGroup._from_dimacs_trusted(model, [(-model._lit_to_dimacs(flag),)]))
+                groups.append(
+                    ClauseGroup._from_dimacs_trusted(model, [(-model._lit_to_dimacs(flag),)])
+                )
             continue
         lits, weights, _, bound = comparison.for_batch()
         cnf = PBEnc.encode_prepared(
-            [model._lit_to_dimacs(lit) for lit in lits], weights, bound, "<",
-            model._top_id(), EncType.bounded, conditions=(model._lit_to_dimacs(flag),),
+            [model._lit_to_dimacs(lit) for lit in lits],
+            weights,
+            bound,
+            "<",
+            model._top_id(),
+            EncType.bounded,
+            conditions=(model._lit_to_dimacs(flag),),
         )
         groups.append(model._cnfplus_to_clausegroup(cnf))
-    return ClauseGroup._from_dimacs_trusted(model, [row for group in groups for row in group._enforcement_rows()])
+    return ClauseGroup._from_dimacs_trusted(
+        model, [row for group in groups for row in group._enforcement_rows()]
+    )
 
 
 def comparison(integer, tag, value):
@@ -305,7 +328,11 @@ def comparison(integer, tag, value):
         return model._get_bool_constant_literal(False)
     key = (tag, value)
     if key in integer._cmp_cache:
-        return integer._cmp_cache[key]
+        result = integer._cmp_cache[key]
+        semantic = getattr(model, "_semantic", None)
+        if hasattr(semantic, "register_predicate"):
+            semantic.register_predicate(integer, "ge", value, model._lit_to_dimacs(result))
+        return result
     predicate = model._predicate_bool(lambda result: result[integer] >= value)
     if integer._binary_comparisons is None:
         integer._binary_comparisons = ({}, [])
@@ -331,11 +358,17 @@ def comparison(integer, tag, value):
         # threshold. Define the public predicate directly as the final gate.
         out = predicate if i == len(integer._binary_view) - 1 else model.fresh_internal_bool()
         if is_and:
-            definition = (Clause(model, [~out, bit]), Clause(model, [~out, state]),
-                          Clause(model, [out, ~bit, ~state]))
+            definition = (
+                Clause(model, [~out, bit]),
+                Clause(model, [~out, state]),
+                Clause(model, [out, ~bit, ~state]),
+            )
         else:
-            definition = (Clause(model, [~bit, out]), Clause(model, [~state, out]),
-                          Clause(model, [~out, bit, state]))
+            definition = (
+                Clause(model, [~bit, out]),
+                Clause(model, [~state, out]),
+                Clause(model, [~out, bit, state]),
+            )
         model._register_literal_definition(out, ClauseGroup(model, definition))
         gates[gate_key] = out
         state = out
@@ -356,6 +389,9 @@ def comparison(integer, tag, value):
         model._register_literal_definition(predicate, ClauseGroup(model, clauses))
     integer._cmp_cache[key] = predicate
     thresholds.insert(position, value)
+    semantic = getattr(model, "_semantic", None)
+    if hasattr(semantic, "register_predicate"):
+        semantic.register_predicate(integer, "ge", value, model._lit_to_dimacs(predicate))
     return predicate
 
 
@@ -399,6 +435,10 @@ def _materialize_dyadic_ladder(owner, width):
     model._hard.extend((-high.id, low.id) for low, high in zip(cuts, cuts[1:]))
     owner._cmp_cache.update(((">=", value), cut) for value, cut in zip(thresholds, cuts))
     owner._binary_comparisons = ({}, thresholds)
+    semantic = getattr(model, "_semantic", None)
+    if hasattr(semantic, "register_predicate"):
+        for value, cut in zip(thresholds, cuts):
+            semantic.register_predicate(owner, "ge", value, model._lit_to_dimacs(cut))
 
 
 def ladder_cost(integer):
@@ -435,4 +475,8 @@ def equality(integer, value):
             clauses.append(Clause(model, [literal, *[~atom for atom in atoms]]))
             model._register_literal_definition(literal, ClauseGroup(model, clauses))
         integer._eq_lits[value] = literal
-    return integer._eq_lits[value]
+    result = integer._eq_lits[value]
+    semantic = getattr(integer._model, "_semantic", None)
+    if hasattr(semantic, "register_predicate") and not integer._is_view:
+        semantic.register_predicate(integer, "eq", value, integer._model._lit_to_dimacs(result))
+    return result

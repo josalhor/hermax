@@ -36,12 +36,14 @@ def test_positive_preference_weight_rounding_to_zero_is_rejected_before_encoding
     m = Model()
     m.set_objective_precision(decimals=2)
     flags = m.bool_vector("b", 20)
-    condition = flags[0] if kind == "literal" else sum(
-        (i + 1) * flag for i, flag in enumerate(flags)
-    ) <= 100
+    condition = (
+        flags[0]
+        if kind == "literal"
+        else sum((i + 1) * flag for i, flag in enumerate(flags)) <= 100
+    )
     before = _encoding_state(m)
     with pytest.raises(ValueError, match="rounds to zero"):
-        _add(m, api, condition, .001)
+        _add(m, api, condition, 0.001)
     assert _encoding_state(m) == before
 
 
@@ -54,7 +56,7 @@ def test_rounded_zero_weight_update_preserves_the_registered_preference(api):
     objective, term = _add(m, api, flag, 2.5)
     before = _encoding_state(m)
     with pytest.raises(ValueError, match="rounds to zero"):
-        objective.update(term, weight=.001)
+        objective.update(term, weight=0.001)
     assert term.weight == 2.5
     assert _encoding_state(m) == before
     assert m.solve().cost == 2.5
@@ -127,7 +129,9 @@ def test_zero_boolean_constant_preference_can_be_activated(api, value):
 @pytest.mark.parametrize("api", APIS)
 @pytest.mark.parametrize("initially_true", [False, True])
 @pytest.mark.parametrize("initial_weight", [0, 1])
-def test_registered_compound_preference_keeps_its_original_meaning(api, initially_true, initial_weight):
+def test_registered_compound_preference_keeps_its_original_meaning(
+    api, initially_true, initial_weight
+):
     m = Model()
     flag = m.bool("flag")
     m &= flag
@@ -190,8 +194,10 @@ def test_zero_compound_duplicate_does_not_change_an_existing_preference(api, ini
 def test_always_false_compound_preferences_have_updateable_costs(api, kind, initial_weight):
     m = Model()
     condition = (
-        Clause(m, []) if kind == "clause"
-        else ClauseGroup(m, [Clause(m, [])]) if kind == "group"
+        Clause(m, [])
+        if kind == "clause"
+        else ClauseGroup(m, [Clause(m, [])])
+        if kind == "group"
         else m.int("x", 0, 1) == 3
     )
     objective = m.tier_obj if api == "tier" else m.obj
@@ -271,9 +277,7 @@ def test_reused_soft_unit_precision_change_reaches_the_incremental_solver():
 @pytest.mark.parametrize("precision", [None, 2])
 @pytest.mark.parametrize("literal_value", [False, True])
 @pytest.mark.parametrize("condition_kind", ["literal", "true", "false"])
-def test_zero_preference_can_be_activated_after_sat_solve(
-    precision, literal_value, condition_kind
-):
+def test_zero_preference_can_be_activated_after_sat_solve(precision, literal_value, condition_kind):
     m = Model()
     if precision is not None:
         m.set_objective_precision(decimals=precision)

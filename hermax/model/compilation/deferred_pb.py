@@ -1,7 +1,8 @@
 """Pending PB constraints and their model-local compilation cache."""
 
 from hermax.encoder._packed import (
-    _ModelPBCompiler as PBCompiler, encode_amo,
+    _ModelPBCompiler as PBCompiler,
+    encode_amo,
 )
 from hermax.encoder.pb import PBItem
 
@@ -17,7 +18,9 @@ class DeferredPB:
 
     def defer(self, model, constraint: _PendingPB) -> None:
         """Queue an already normalized comparison; facts and policy remain live."""
-        current = model._encoding_profile.current_event() if model._encoding_profile is not None else None
+        current = (
+            model._encoding_profile.current_event() if model._encoding_profile is not None else None
+        )
         self.pending.append(
             _DeferredPBEntry(
                 constraint=constraint,
@@ -56,7 +59,9 @@ class DeferredPB:
                 model._hard.extend(group._enforcement_rows())
                 staged_groups.append(group)
 
-            def _compile_single(item: PBItem, *, checkpoints: bool = False, guards=()) -> CompiledConstraint:
+            def _compile_single(
+                item: PBItem, *, checkpoints: bool = False, guards=()
+            ) -> CompiledConstraint:
                 if model._debug_level >= model.DEBUG_COMPILE:
                     if item.is_cardinality:
                         model._debug(
@@ -69,31 +74,58 @@ class DeferredPB:
                             f"encode path=structured_pb_auto op={item.cmp_op} bound={int(item.bound)} n={len(item.lits)} weights_sum={sum(item.get_weights())}",
                         )
                 if checkpoints:
-                    return model._compiled_pb_from_encoding(encode_amo(
-                        item.lits, model._top_id(), equality=item.cmp_op == "==", _checkpoints=True, _guards=guards,
-                    ))
+                    return model._compiled_pb_from_encoding(
+                        encode_amo(
+                            item.lits,
+                            model._top_id(),
+                            equality=item.cmp_op == "==",
+                            _checkpoints=True,
+                            _guards=guards,
+                        )
+                    )
                 cnf = PBCompiler._compile_prepared(
-                    item.lits, item.get_weights(), item.bound, item.cmp_op,
-                    model._structure_facts, model._top_id(), track_enforcement=True,
+                    item.lits,
+                    item.get_weights(),
+                    item.bound,
+                    item.cmp_op,
+                    model._structure_facts,
+                    model._top_id(),
+                    track_enforcement=True,
                 )
                 return model._compiled_pb_from_encoding(cnf)
 
             try:
-                prepared_entries: list[tuple[int, _DeferredPBEntry, PBItem, tuple[str, int, tuple[tuple[int, int], ...]], bool]] = []
+                prepared_entries: list[
+                    tuple[
+                        int,
+                        _DeferredPBEntry,
+                        PBItem,
+                        tuple[str, int, tuple[tuple[int, int], ...]],
+                        bool,
+                    ]
+                ] = []
                 for idx, entry in enumerate(pending):
                     literals, weights, comparator, bound = entry.constraint.comparison.for_batch()
                     lits = [model._lit_to_dimacs(lit) for lit in literals]
                     model._register_small_int_eq_family_from_dims(lits)
                     pb_item = PBItem(
-                        lits=lits, weights=list(weights) if not all(w == 1 for w in weights) else None,
-                        bound=bound, cmp_op=comparator,
+                        lits=lits,
+                        weights=list(weights) if not all(w == 1 for w in weights) else None,
+                        bound=bound,
+                        cmp_op=comparator,
                     )
-                    cache_key = _canonical_pb_cache_key(pb_item.cmp_op, pb_item.bound, lits, weights)
-                    prepared_entries.append((idx, entry, pb_item, cache_key, bool(entry.constraint.conditions)))
+                    cache_key = _canonical_pb_cache_key(
+                        pb_item.cmp_op, pb_item.bound, lits, weights
+                    )
+                    prepared_entries.append(
+                        (idx, entry, pb_item, cache_key, bool(entry.constraint.conditions))
+                    )
 
                 def _priority(item: PBItem) -> tuple[int, int]:
                     is_card = item.is_cardinality
-                    is_amo_eo = is_card and int(item.bound) == 1 and str(item.cmp_op) in {"<=", "=="}
+                    is_amo_eo = (
+                        is_card and int(item.bound) == 1 and str(item.cmp_op) in {"<=", "=="}
+                    )
                     if is_amo_eo:
                         return (0, 0)
                     if is_card:
@@ -110,9 +142,13 @@ class DeferredPB:
                     }
                     with model.profile_scope("commit_pb_constraint", metadata=metadata):
                         checkpoints = (
-                            pb_item.is_cardinality and pb_item.bound == 1
+                            pb_item.is_cardinality
+                            and pb_item.bound == 1
                             and pb_item.cmp_op in ("<=", "==")
-                            and (has_conditions or len(pb_item.lits) > (8 if pb_item.cmp_op == "==" else 10))
+                            and (
+                                has_conditions
+                                or len(pb_item.lits) > (8 if pb_item.cmp_op == "==" else 10)
+                            )
                         )
                         conditions = entry.constraint.conditions
                         guards = ()
@@ -134,7 +170,9 @@ class DeferredPB:
                             model._debug(model.DEBUG_COMPILE, "pb_cache miss")
 
                         if has_conditions:
-                            compiled = _compile_single(pb_item, checkpoints=checkpoints, guards=guards)
+                            compiled = _compile_single(
+                                pb_item, checkpoints=checkpoints, guards=guards
+                            )
                             self.cache[cache_key] = compiled
                             _stage_group(compiled.materialize(conditions))
                             _register_post_compile(pb_item, allow=False)

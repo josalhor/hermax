@@ -1,4 +1,3 @@
-
 import pytest
 
 from pysat.examples.rc2 import RC2 as PySATRC2
@@ -19,7 +18,7 @@ def test_negative_coefficient_normalization_semantics_and_collapse():
     c = m.bool("c")
 
     # (a + b - b <= 0) should collapse to (a <= 0), i.e. force a = False.
-    m &= (a + b - b <= 0)
+    m &= a + b - b <= 0
     # (-2*a + 2*c >= 0) is equivalent to (~a + ~a + 2*c - 2 >= 0) after normalization,
     # but semantically here we only assert the solver respects the intended relation
     # under concrete pins.
@@ -33,23 +32,23 @@ def test_negative_coefficient_normalization_semantics_and_collapse():
 def test_strict_inequality_off_by_one_on_int_bounds():
     m1 = Model()
     x1 = m1.int("x1", lb=1, ub=5)  # {1,2,3,4,5}
-    m1 &= (x1 < 1)
+    m1 &= x1 < 1
     assert m1.solve().status == "unsat"
 
     m2 = Model()
     x2 = m2.int("x2", lb=1, ub=5)
-    m2 &= (x2 > 5)
+    m2 &= x2 > 5
     assert m2.solve().status == "unsat"
 
     m3 = Model()
     x3 = m3.int("x3", lb=1, ub=5)
-    m3 &= (x3 < 2)
+    m3 &= x3 < 2
     r3 = _solve_ok(m3)
     assert r3[x3] == 1
 
     m4 = Model()
     x4 = m4.int("x4", lb=1, ub=5)
-    m4 &= (x4 > 4)
+    m4 &= x4 > 4
     r4 = _solve_ok(m4)
     assert r4[x4] == 5
 
@@ -59,8 +58,8 @@ def test_constant_only_pb_comparators_semantics_and_export_constants():
     # and materialize internal constants.
     m = Model()
     a = m.bool("a")
-    m &= (a - a <= 0)   # always true after collapse
-    m &= (a - a == 0)   # always true after collapse
+    m &= a - a <= 0  # always true after collapse
+    m &= a - a == 0  # always true after collapse
     r = _solve_ok(m)
     assert r.ok is True
 
@@ -73,7 +72,7 @@ def test_constant_only_pb_comparators_semantics_and_export_constants():
 
     m_bad = Model()
     b = m_bad.bool("b")
-    m_bad &= (b - b < 0)  # always false after collapse
+    m_bad &= b - b < 0  # always false after collapse
     assert m_bad.solve().status == "unsat"
     assert "__false" in m_bad._registry
 
@@ -84,7 +83,7 @@ def test_aux_id_generation_after_many_anonymous_vars_and_encoder_auxiliaries():
     top_before = max(v.id for v in anon)
 
     # Force encoder aux vars (cardinality equality over many vars usually introduces aux vars).
-    m &= (sum(anon) == 7)
+    m &= sum(anon) == 7
 
     top_after_encoder = m._top_id()
     assert top_after_encoder >= top_before
@@ -178,7 +177,7 @@ def test_decode_partial_or_underspecified_solver_model_is_stable():
 def test_decode_partial_model_prefers_exact_int_equality_literal_when_present():
     m = Model()
     x = m.int("x", lb=0, ub=4)  # {0,1,2,3}
-    eq2 = (x == 2)
+    eq2 = x == 2
     # Underspecified / inconsistent raw model: threshold bits suggest maybe another value,
     # but equality literal is present. Decoder should prefer exact equality literals.
     raw = [eq2.id, x._threshold_lits[0].id, x._threshold_lits[1].id, x._threshold_lits[2].id]
@@ -195,7 +194,7 @@ def test_int_indicator_construction_respects_holding_tank_and_does_not_eagerly_m
 
     # Pure construction of indicator/equality literals should not inject hard clauses
     # into the global model before the user adds a constraint explicitly.
-    eq_val = (x == 5)
+    eq_val = x == 5
     neq_xy = x._neq_indicator(y)
     eq_xy = x._eq_indicator(y)
 
@@ -227,7 +226,7 @@ def test_intvector_neq_clause_construction_does_not_eagerly_mutate_model():
     hard_before = len(m._hard)
     top_before = m._top_id()
 
-    diff_clause = (v1 != v2)
+    diff_clause = v1 != v2
     assert isinstance(diff_clause, ClauseGroup)
     assert len(m._hard) == hard_before
     assert m._top_id() == top_before
@@ -292,10 +291,10 @@ def test_combining_two_deferred_clausegroups_preserves_both_semantics():
     # deferred group gets dropped during combination, this would incorrectly
     # remain satisfiable.
     m &= both
-    m &= (a.start == 0)
-    m &= (b.start == 2)  # touching is allowed
-    m &= (c.start == 0)
-    m &= (d.start == 1)  # [0,2) overlaps [1,3)
+    m &= a.start == 0
+    m &= b.start == 2  # touching is allowed
+    m &= c.start == 0
+    m &= d.start == 1  # [0,2) overlaps [1,3)
     assert m.solve().status == "unsat"
 
 
@@ -305,7 +304,7 @@ def test_multiplexer_constraint_construction_does_not_eagerly_mutate_model():
     w1 = m1.int("w", lb=0, ub=4)
     hard_before_1 = len(m1._hard)
     top_before_1 = m1._top_id()
-    c1 = ([10, 20, 30, 40, 50] @ w1 <= 25)
+    c1 = [10, 20, 30, 40, 50] @ w1 <= 25
     assert isinstance(c1, ClauseGroup)
     assert len(m1._hard) == hard_before_1
     assert m1._top_id() == top_before_1
@@ -316,7 +315,7 @@ def test_multiplexer_constraint_construction_does_not_eagerly_mutate_model():
     b2 = m2.int("budget", lb=0, ub=100)
     hard_before_2 = len(m2._hard)
     top_before_2 = m2._top_id()
-    c2 = ([10, 20, 30, 40, 50] @ w2 <= b2)
+    c2 = [10, 20, 30, 40, 50] @ w2 <= b2
     assert isinstance(c2, ClauseGroup)
     assert len(m2._hard) == hard_before_2
     assert m2._top_id() == top_before_2

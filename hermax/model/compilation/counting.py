@@ -53,14 +53,14 @@ def reified_count_clause_upper(count, bound):
     def merge_cone(left, right, ranks):
         network = batcher_odd_even_unary_add_network(left, right)
         half = network.n // 2
-        live = [False] * (half-left) + [True] * left + [False] * (half-right) + [True] * right
+        live = [False] * (half - left) + [True] * left + [False] * (half - right) + [True] * right
         active = []
         for i, j in network:
             a, b = live[i], live[j]
             if a or b:
                 active.append((i, j, a, b))
             live[i], live[j] = a and b, a or b
-        needed = {network.n-rank for rank in ranks}
+        needed = {network.n - rank for rank in ranks}
         gates = 0
         for i, j, a, b in reversed(active):
             lo, hi = i in needed, j in needed
@@ -73,8 +73,11 @@ def reified_count_clause_upper(count, bound):
                 needed.update((i, j))
             elif hi:
                 needed.add(i if a else j)
-        return (gates, tuple(sorted(half-i for i in needed if i < half)),
-                tuple(sorted(network.n-i for i in needed if i >= half)))
+        return (
+            gates,
+            tuple(sorted(half - i for i in needed if i < half)),
+            tuple(sorted(network.n - i for i in needed if i >= half)),
+        )
 
     @lru_cache(None)
     def visit(n, ranks):
@@ -82,12 +85,12 @@ def reified_count_clause_upper(count, bound):
             return 0
         # The existing adjacent-pair merge tree carries unpaired rows
         # forward. Its left subtree is the largest power of two below n.
-        left = 1 << ((n-1).bit_length()-1)
-        right = n-left
+        left = 1 << ((n - 1).bit_length() - 1)
+        right = n - left
         gates, l, r = merge_cone(min(left, limit), min(right, limit), ranks)
         return gates + visit(left, l) + visit(right, r)
 
-    return 3 * visit(count, (bound, bound+1))
+    return 3 * visit(count, (bound, bound + 1))
 
 
 def count_thresholds(model, literals, thresholds, *, shared=False):
@@ -133,7 +136,7 @@ def _regional_thresholds(model, dims, thresholds):
         with ExactCircuit(model, shared=True) as circuit:
             width = 3
             while len(layer) > 1:
-                layer = [circuit.or_many(layer[i:i + width]) for i in range(0, len(layer), width)]
+                layer = [circuit.or_many(layer[i : i + width]) for i in range(0, len(layer), width)]
                 width = 4
         first = layer[0]
         _append_implication(circuit.clauses, model, second, first)
@@ -171,8 +174,10 @@ def _prefer_triples(model, inputs, shared):
         # Any cached binary subtree needs a previously defined leaf pair.
         for a, b in zip(ids[::2], ids[1::2]):
             lo, hi = sorted((a, b))
-            if (model._definitions.lookup(("circuit_and", (lo, hi))) is not None or
-                    model._definitions.lookup(("circuit_and", (-hi, -lo))) is not None):
+            if (
+                model._definitions.lookup(("circuit_and", (lo, hi))) is not None
+                or model._definitions.lookup(("circuit_and", (-hi, -lo))) is not None
+            ):
                 return False
     return True
 
@@ -182,12 +187,13 @@ def _triple_thresholds(circuit, inputs, thresholds):
     while len(rows) > 1:
         merged = []
         for i in range(0, len(rows), 3):
-            group = rows[i:i + 3]
+            group = rows[i : i + 3]
             if len(group) == 1:
                 merged.extend(group)
                 continue
-            first = (circuit.or_many(a for a, _ in group)
-                     if len(rows) > 3 or 1 in thresholds else None)
+            first = (
+                circuit.or_many(a for a, _ in group) if len(rows) > 3 or 1 in thresholds else None
+            )
             if len(group) == 2:
                 second = circuit.second(*group[0], *group[1])
             else:
@@ -206,15 +212,14 @@ def _build_thresholds(model, chains, thresholds, circuit):
     limit = max(thresholds)
     total = sum(map(len, chains))
     if thresholds[0] < 1 or limit > total:
-        raise ValueError('Count thresholds must be between one and the input count.')
+        raise ValueError("Count thresholds must be between one and the input count.")
     # For Boolean counts near the upper end, count false inputs instead.
-    if (
-        total - thresholds[0] + 1 < limit
-        and all(len(row) == 1 for row in chains)
-    ):
+    if total - thresholds[0] + 1 < limit and all(len(row) == 1 for row in chains):
         clauses, outputs = _build_thresholds(
-            model, [[~literal for literal in reversed(row)] for row in chains],
-            [total - threshold + 1 for threshold in reversed(thresholds)], circuit,
+            model,
+            [[~literal for literal in reversed(row)] for row in chains],
+            [total - threshold + 1 for threshold in reversed(thresholds)],
+            circuit,
         )
         inverted = {}
         for threshold in thresholds:
@@ -232,13 +237,13 @@ def _build_thresholds(model, chains, thresholds, circuit):
 
     def gate(operation, left, right):
         if isinstance(left, bool):
-            return (right if left else False) if operation == 'and' else (True if left else right)
+            return (right if left else False) if operation == "and" else (True if left else right)
         if isinstance(right, bool):
             return gate(operation, right, left)
         if left == right:
             return left
         if left == -right:
-            return operation == 'or'
+            return operation == "or"
         result = next(node_ids)
         nodes[result] = operation, left, right
         return result
@@ -250,23 +255,27 @@ def _build_thresholds(model, chains, thresholds, circuit):
             if index + 1 == len(rows):
                 merged.append(rows[index])
                 continue
-            left, right = rows[index:index + 2]
+            left, right = rows[index : index + 2]
             if limit == 2:
                 a, b = (left + [False])[:2]
                 c, d = (right + [False])[:2]
                 second = next(node_ids)
-                nodes[second] = 'second', a, b, c, d
-                merged.append([gate('or', a, c), second])
+                nodes[second] = "second", a, b, c, d
+                merged.append([gate("or", a, c), second])
                 continue
             network = batcher_odd_even_unary_add_network(len(left), len(right))
             half = network.n // 2
-            wires = ([False] * (half - len(left)) + list(reversed(left))
-                     + [False] * (half - len(right)) + list(reversed(right)))
+            wires = (
+                [False] * (half - len(left))
+                + list(reversed(left))
+                + [False] * (half - len(right))
+                + list(reversed(right))
+            )
             for i, j in network:
                 a, b = wires[i], wires[j]
-                wires[i], wires[j] = gate('and', a, b), gate('or', a, b)
+                wires[i], wires[j] = gate("and", a, b), gate("or", a, b)
             # Counts above the largest requested threshold cannot affect these outputs.
-            merged.append(list(reversed(wires))[:min(limit, len(left) + len(right))])
+            merged.append(list(reversed(wires))[: min(limit, len(left) + len(right))])
         rows = merged
 
     realized = {}
@@ -279,10 +288,10 @@ def _build_thresholds(model, chains, thresholds, circuit):
         if value not in realized:
             operation, *operands = nodes[value]
             inputs = [realize(operand) for operand in operands]
-            if operation == 'second':
+            if operation == "second":
                 realized[value] = circuit.second(*inputs)
             else:
-                build = circuit.and2 if operation == 'and' else circuit.or2
+                build = circuit.and2 if operation == "and" else circuit.or2
                 realized[value] = build(*inputs)
         return realized[value]
 

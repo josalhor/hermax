@@ -1,15 +1,20 @@
 """Append-only soft rows with stable one-based IDs and lazy deduplication."""
+
 from collections.abc import Mapping
 
 
 class _IDIndex(Mapping):
-    __slots__ = ('_store',)
+    __slots__ = ("_store",)
+
     def __init__(self, store):
         self._store = store
+
     def __len__(self):
         return len(self._store.rows)
+
     def __iter__(self):
         return iter(self._store.ids)
+
     def __getitem__(self, sid):
         # Preserve Python dict integer-key equality for integral numeric keys.
         # The public/internal ID contract is int; reject nonintegral keys.
@@ -23,8 +28,7 @@ class _IDIndex(Mapping):
 
 
 class SoftConstraintStore:
-    __slots__ = ('rows', 'raw_weights',
-                 'next_group_id', '_first_by_signature')
+    __slots__ = ("rows", "raw_weights", "next_group_id", "_first_by_signature")
 
     def __init__(self):
         self.rows = []

@@ -35,7 +35,9 @@ def test_truncated_division_has_exact_projection(operation, threshold, bounds, d
 
 @pytest.mark.parametrize("operation", ["trunc_div", "trunc_mod"])
 @pytest.mark.parametrize("bad, error", [(0, ValueError), (True, ValueError), (3.0, TypeError)])
-def test_truncated_division_rejects_invalid_divisor_without_realizing_operand(operation, bad, error):
+def test_truncated_division_rejects_invalid_divisor_without_realizing_operand(
+    operation, bad, error
+):
     model = Model()
     x = model.int("x", -9, 9) // 2
     with pytest.raises(error):
@@ -101,8 +103,11 @@ def test_wide_quotient_comparisons(threshold, bounds):
     assert q._value is None
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b in product(range(-11, 12), range(y.lb, y.ub + 1)):
-            fixed = [m._lit_to_dimacs(lit) for v, n in [(x, a), (y, b)]
-                     for lit in v._exact_value_atoms(n)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for v, n in [(x, a), (y, b)]
+                for lit in v._exact_value_atoms(n)
+            ]
             expected = [flag if b and op(int(a / b), cut) else -flag for op, cut, flag in checks]
             assert solver.solve(assumptions=fixed + expected), (a, b)
             for lit in expected:

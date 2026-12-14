@@ -32,9 +32,12 @@ def _suffix(model, left, right, following):
         if left._binary_primary and right._binary_primary and left.lb == right.lb:
             return order_relation(left, right, indicator=signal, tie=following)
         clauses = []
-        for term in ((left <= right).only_if(signal), (left >= right).only_if(~signal),
-                     (left < right).only_if(signal).only_if(~following),
-                     (left > right).only_if(~signal).only_if(following)):
+        for term in (
+            (left <= right).only_if(signal),
+            (left >= right).only_if(~signal),
+            (left < right).only_if(signal).only_if(~following),
+            (left > right).only_if(~signal).only_if(following),
+        ):
             clauses.extend(term._enforcement_rows())
         return ClauseGroup._from_dimacs_trusted(model, clauses)
 
@@ -71,10 +74,14 @@ def increasing_rows(model, items, strict):
     if any(a > b for a, b in zip(lower, upper)):
         return ClauseGroup._from_dimacs_trusted(model, [()])
     if any(x._binary_primary for x in items):
-        return ClauseGroup(model, [
-            row for a, b in zip(items, items[1:])
-            for row in (a < b if strict else a <= b)._enforcement_rows()
-        ])
+        return ClauseGroup(
+            model,
+            [
+                row
+                for a, b in zip(items, items[1:])
+                for row in (a < b if strict else a <= b)._enforcement_rows()
+            ],
+        )
 
     rows = []
     previous = None

@@ -70,6 +70,7 @@ def normalize_signed_terms(
         constant=normalized_constant,
     )
 
+
 @dataclass(frozen=True, slots=True)
 class ReducedPBBound:
     """GCD-scaled positive sum bound; truth is None unless trivial."""
@@ -81,7 +82,9 @@ class ReducedPBBound:
     truth: bool | None
 
 
-def reduce_positive_bound(weights, comparator: str, bound: int, *, multiplicities=None) -> ReducedPBBound:
+def reduce_positive_bound(
+    weights, comparator: str, bound: int, *, multiplicities=None
+) -> ReducedPBBound:
     """Normalize arithmetic once, independent of representation and emission.
 
     Input coefficients must already be positive integers. An equality off
@@ -101,7 +104,7 @@ def reduce_positive_bound(weights, comparator: str, bound: int, *, multiplicitie
         multiplicities = tuple(multiplicities)
         if len(multiplicities) != len(weights):
             raise ValueError("Coefficient and multiplicity counts differ.")
-        total = sum(w*n for w,n in zip(weights, multiplicities))
+        total = sum(w * n for w, n in zip(weights, multiplicities))
     if incompatible:
         truth = False
     elif comparator == "<=":
@@ -114,6 +117,7 @@ def reduce_positive_bound(weights, comparator: str, bound: int, *, multiplicitie
         raise ValueError(f"Unsupported PB comparator {comparator!r}")
     return ReducedPBBound(weights, comparator, bound, total, truth)
 
+
 @dataclass(frozen=True, slots=True)
 class ReducedCountBound:
     """A signed rank sum and its equivalent positive-oriented bound.
@@ -121,6 +125,7 @@ class ReducedCountBound:
     Each rank ranges from zero to its width. Negative coefficients are
     represented by reversed ranks, without constructing threshold literals.
     """
+
     coefficients: tuple[int, ...]
     bound: int
     positive: ReducedPBBound
@@ -139,7 +144,10 @@ def reduce_count_bound(widths, coefficients, comparator, bound) -> ReducedCountB
         raise ValueError("Expected one nonzero coefficient per rank.")
     lower = sum(min(0, c) * w for c, w in zip(coefficients, widths))
     positive = reduce_positive_bound(
-        (abs(c) for c in coefficients), comparator, bound - lower, multiplicities=widths,
+        (abs(c) for c in coefficients),
+        comparator,
+        bound - lower,
+        multiplicities=widths,
     )
     signed = tuple(-w if c < 0 else w for c, w in zip(coefficients, positive.weights))
     divisor = abs(coefficients[0]) // positive.weights[0] if coefficients else 1

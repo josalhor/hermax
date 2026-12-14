@@ -106,8 +106,6 @@ def test_uwrmaxsat_default_is_quiet(capfd):
     _assert_quiet(capfd, run)
 
 
-
-
 def test_cashwmaxsat_default_is_quiet(capfd):
     pytest.importorskip("hermax.core.cashwmaxsat")
     from hermax.core.cashwmaxsat_py.cashwmaxsat_solver import CASHWMaxSATSolver
@@ -205,11 +203,7 @@ def test_matrix_solver_default_output_is_quiet(capfd, solver_name):
     assert captured.err == "", f"{solver_name} emitted stderr:\n{captured.err}"
 
     if is_subprocess:
-        diagnostics = [
-            line
-            for line in worker_stdout.splitlines()
-            if line.startswith("c ")
-        ]
+        diagnostics = [line for line in worker_stdout.splitlines() if line.startswith("c ")]
         assert not diagnostics, f"{solver_name} emitted diagnostics:\n{diagnostics}"
 
 

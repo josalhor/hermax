@@ -56,7 +56,9 @@ def model_satisfies_hard_clauses(hards: Iterable[Clause], model: Iterable[int]) 
     return satisfies(hards, model)
 
 
-def normalize_soft_units_last_wins(softs: Iterable[WeightedClause]) -> List[Tuple[List[int], int | float]]:
+def normalize_soft_units_last_wins(
+    softs: Iterable[WeightedClause],
+) -> List[Tuple[List[int], int | float]]:
     """
     Soft clauses under Hermax/IPAMIR wrapper:
 
@@ -105,7 +107,9 @@ def check_model(
     reported_cost: Optional[int | float] = None,
 ) -> ModelCheckResult:
     recomputed = maxsat_cost_of_model(model, softs)
-    if reported_cost is not None and (isinstance(reported_cost, bool) or not isinstance(reported_cost, (int, float))):
+    if reported_cost is not None and (
+        isinstance(reported_cost, bool) or not isinstance(reported_cost, (int, float))
+    ):
         raise TypeError("reported_cost must be numeric or None.")
     if isinstance(reported_cost, float) and not math.isfinite(reported_cost):
         raise ValueError("reported_cost must be finite or None.")

@@ -9,9 +9,9 @@ bipartite = xs.all_different(backend="bipartite")
 
 m &= bipartite
 
-m &= (xs[0] == 1)
-m &= (xs[1] == 3)
-m &= (xs[2] <= 2)
+m &= xs[0] == 1
+m &= xs[1] == 3
+m &= xs[2] <= 2
 
 r = m.solve()
 assert r.ok

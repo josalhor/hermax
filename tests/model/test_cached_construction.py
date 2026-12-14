@@ -110,10 +110,7 @@ def test_validation_stays_active_on_cached_parameters():
     x = m.int("x", 0, 8)
     for method in (m.floor_div, m.modulo, m.scale):
         first = method(x, 1)
-        assert (
-            method(x=x, **{"factor" if method.__name__ == "scale" else "divisor": 1})
-            is first
-        )
+        assert method(x=x, **{"factor" if method.__name__ == "scale" else "divisor": 1}) is first
         with pytest.raises(ValueError):
             method(x, True)
         with pytest.raises(TypeError):

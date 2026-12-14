@@ -16,7 +16,8 @@ def test_automatic_amo_size_and_reserved_ids(count, equality):
         assert len(cnf.clauses) == count * (count - 1) // 2 + equality
     elif (equality and count in (6, 7, 8)) or (not equality and count in (7, 8, 9, 10)):
         auxiliary, clauses = (
-            {6: (1, 14), 7: (1, 18), 8: (2, 21)} if equality
+            {6: (1, 14), 7: (1, 18), 8: (2, 21)}
+            if equality
             else {7: (1, 17), 8: (2, 20), 9: (2, 24), 10: (3, 27)}
         )[count]
         assert cnf.nv == 2000 + auxiliary

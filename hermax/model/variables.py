@@ -18,6 +18,7 @@ from pysat.solvers import Solver as PySATSolver
 from hermax.non_incremental import RC2 as HermaxRC2
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
+
 if TYPE_CHECKING:
     from .core import Model
 
@@ -61,12 +62,20 @@ from .globals.all_different import (
 
 
 _INTEGER_COMPARISONS = {
-    "<=": _operator.le, "<": _operator.lt,
-    ">=": _operator.ge, ">": _operator.gt,
-    "==": _operator.eq, "!=": _operator.ne,
+    "<=": _operator.le,
+    "<": _operator.lt,
+    ">=": _operator.ge,
+    ">": _operator.gt,
+    "==": _operator.eq,
+    "!=": _operator.ne,
 }
 _OPPOSITE_INTEGER_COMPARISONS = {
-    "<=": ">", "<": ">=", ">=": "<", ">": "<=", "==": "!=", "!=": "==",
+    "<=": ">",
+    "<": ">=",
+    ">=": "<",
+    ">": "<=",
+    "==": "!=",
+    "!=": "==",
 }
 
 
@@ -142,10 +151,10 @@ class IntSetVar:
 
         d = m.bool()
         clauses = [
-            Clause(m, [a, b, ~d]),       # both false -> d false
-            Clause(m, [~a, ~b, ~d]),     # both true -> d false
-            Clause(m, [~a, b, d]),       # a=false,b=true -> d true
-            Clause(m, [a, ~b, d]),       # a=true,b=false -> d true
+            Clause(m, [a, b, ~d]),  # both false -> d false
+            Clause(m, [~a, ~b, ~d]),  # both true -> d false
+            Clause(m, [~a, b, d]),  # a=false,b=true -> d true
+            Clause(m, [a, ~b, d]),  # a=true,b=false -> d true
         ]
         return d, clauses
 
@@ -175,18 +184,24 @@ class IntSetVar:
                 return lit
 
             owner = value._encoding_owner()
-            reuse = any(candidate - value.lb + owner.lb in owner._eq_lits
-                        for candidate in candidate_vals)
+            reuse = any(
+                candidate - value.lb + owner.lb in owner._eq_lits for candidate in candidate_vals
+            )
             if reuse:
                 equalities = [value == candidate for candidate in candidate_vals]
                 guards = ([~equal] for equal in equalities)
             else:
-                guards = ([~atom for atom in value._exact_value_atoms(candidate)]
-                          for candidate in candidate_vals)
+                guards = (
+                    [~atom for atom in value._exact_value_atoms(candidate)]
+                    for candidate in candidate_vals
+                )
 
             b = self._model._predicate_bool(lambda result: result[value] in result[self])
-            clauses = ([Clause(self._model, [~b, *equalities])] if reuse else
-                       list(value._allowed_values(candidate_vals).only_if(b)._enforcement_rows()))
+            clauses = (
+                [Clause(self._model, [~b, *equalities])]
+                if reuse
+                else list(value._allowed_values(candidate_vals).only_if(b)._enforcement_rows())
+            )
             for candidate, guard in zip(candidate_vals, guards):
                 member = self._member_lits[candidate]
                 clauses.append(Clause(self._model, [*guard, ~b, member]))
@@ -294,14 +309,19 @@ class IntSetVar:
             return ClauseGroup(self._model, [])
 
         def _build() -> ClauseGroup:
-            differences = [~lit if value in const_vals else lit
-                           for value, lit in self._member_lits.items()]
+            differences = [
+                ~lit if value in const_vals else lit for value, lit in self._member_lits.items()
+            ]
             return ClauseGroup(self._model, [Clause(self._model, differences)])
 
-        return _ReifiableClauseGroup(self._model, _build, lambda: self._eq_group_constant(const_vals))
+        return _ReifiableClauseGroup(
+            self._model, _build, lambda: self._eq_group_constant(const_vals)
+        )
 
     @cached_operation()
-    def _binary_set_op(self, other: "IntSetVar", op: str, name: Optional[str] = None) -> "IntSetVar":
+    def _binary_set_op(
+        self, other: "IntSetVar", op: str, name: Optional[str] = None
+    ) -> "IntSetVar":
         if not isinstance(other, IntSetVar):
             raise TypeError("set operation expects IntSetVar.")
         _ensure_same_model_pair_fast(self, other)
@@ -371,7 +391,9 @@ class IntSetVar:
     def difference(self, other: "IntSetVar", *, name: Optional[str] = None) -> "IntSetVar":
         return self._binary_set_op(other, "difference", name=name)
 
-    def symmetric_difference(self, other: "IntSetVar", *, name: Optional[str] = None) -> "IntSetVar":
+    def symmetric_difference(
+        self, other: "IntSetVar", *, name: Optional[str] = None
+    ) -> "IntSetVar":
         return self._binary_set_op(other, "symdiff", name=name)
 
     def __or__(self, other):
@@ -431,8 +453,10 @@ def _validate_enum_choices(choices, nullable):
         raise TypeError("Enum choices must be a sequence of strings or integers.")
     if not isinstance(nullable, bool):
         raise TypeError("nullable must be a bool.")
-    if not (all(isinstance(c, str) for c in choices)
-            or all(isinstance(c, int) and not isinstance(c, bool) for c in choices)):
+    if not (
+        all(isinstance(c, str) for c in choices)
+        or all(isinstance(c, int) and not isinstance(c, bool) for c in choices)
+    ):
         raise TypeError("Enum choices must be all strings or all integers.")
     if len(set(choices)) != len(choices):
         raise ValueError("Enum choices must be unique.")
@@ -442,6 +466,7 @@ def _validate_enum_choices(choices, nullable):
 
 class EnumVar:
     """Finite-domain categorical variable encoded as choice literals."""
+
     __slots__ = ("_model", "name", "choices", "nullable", "_choice_lits")
 
     def __init__(self, model: "Model", name: str, choices: Sequence[str | int], nullable: bool):
@@ -592,10 +617,14 @@ class EnumVar:
             clauses: list[Clause] = []
             # Enforce different chosen value by forbidding pairwise equal choices.
             for choice in self.choices:
-                clauses.append(Clause(self._model, [~self._choice_lits[choice], ~other._choice_lits[choice]]))
+                clauses.append(
+                    Clause(self._model, [~self._choice_lits[choice], ~other._choice_lits[choice]])
+                )
             # If both are nullable, also forbid the "both none" case.
             if self.nullable and other.nullable:
-                lits = [self._choice_lits[c] for c in self.choices] + [other._choice_lits[c] for c in self.choices]
+                lits = [self._choice_lits[c] for c in self.choices] + [
+                    other._choice_lits[c] for c in self.choices
+                ]
                 clauses.append(Clause(self._model, lits))
             return _EnumRelation(self._model, clauses, lambda: self == other)
         raise _unsupported_comparison_error(self, other)
@@ -606,7 +635,9 @@ class _EnumRelation(ClauseGroup):
 
     __slots__ = ("_opposite",)
 
-    def __init__(self, model: "Model", clauses: Sequence[Clause], opposite: Callable[[], ClauseGroup]):
+    def __init__(
+        self, model: "Model", clauses: Sequence[Clause], opposite: Callable[[], ClauseGroup]
+    ):
         super().__init__(model, clauses)
         self._opposite: Callable[[], ClauseGroup] | None = opposite
 
@@ -623,9 +654,7 @@ class _EnumRelation(ClauseGroup):
                 return ClauseGroup.iff(self, indicator)._realize()
             return self.only_if(indicator) & opposite().only_if(~indicator)
 
-        return _ReifiableClauseGroup(
-            self._model, build, lambda: self.iff(~indicator)._realize()
-        )
+        return _ReifiableClauseGroup(self._model, build, lambda: self.iff(~indicator)._realize())
 
     def extend(self, other, *, inplace: bool = False) -> ClauseGroup:
         super().extend(other, inplace=inplace)
@@ -647,7 +676,9 @@ class _IndexedInt:
 
     def _evaluate_comparator(self, op: str, rhs) -> ClauseGroup:
         if not (isinstance(rhs, IntVar) or isinstance(rhs, int) and not isinstance(rhs, bool)):
-            raise TypeError(f"{self._comparison_label} comparison does not support RHS {type(rhs)!r}")
+            raise TypeError(
+                f"{self._comparison_label} comparison does not support RHS {type(rhs)!r}"
+            )
 
         def build(operation: str) -> ClauseGroup:
             if isinstance(rhs, IntVar):
@@ -665,7 +696,9 @@ class _IndexedInt:
                 if isinstance(branch, PBConstraint):
                     clauses.extend(branch.only_if(condition).clauses()._enforcement_rows())
                 else:
-                    clauses.extend(self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows())
+                    clauses.extend(
+                        self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows()
+                    )
             return ClauseGroup(self._model, clauses)
 
         return _ReifiableClauseGroup(
@@ -708,9 +741,12 @@ class _MultiplexerInt(_IndexedInt):
         if isinstance(rhs, int) and not isinstance(rhs, bool):
             compare = _INTEGER_COMPARISONS[op]
             index = self._index_var
-            return DeferredClauseGroup(self._model, lambda: index._allowed_values(
-                k for k in range(index.lb, index.ub + 1) if compare(self._item_at(k), rhs)
-            )._realize())
+            return DeferredClauseGroup(
+                self._model,
+                lambda: index._allowed_values(
+                    k for k in range(index.lb, index.ub + 1) if compare(self._item_at(k), rhs)
+                )._realize(),
+            )
         return super()._evaluate_comparator(op, rhs)
 
     def _item_at(self, index: int) -> int:
@@ -741,8 +777,9 @@ class _VectorElementBool(_BooleanComposition):
         self._items = tuple(items)
         self._index_var = index
         self._expected = expected
-        super().__init__(model, lambda: self._branch_group(expected),
-                         lambda: self._branch_group(not expected))
+        super().__init__(
+            model, lambda: self._branch_group(expected), lambda: self._branch_group(not expected)
+        )
 
     def _branch_group(self, expected):
         clauses = []
@@ -767,9 +804,7 @@ class _VectorElementBool(_BooleanComposition):
         return self._compare_constant(other, False)
 
     def __invert__(self):
-        return _VectorElementBool(
-            self._model, self._items, self._index_var, not self._expected
-        )
+        return _VectorElementBool(self._model, self._items, self._index_var, not self._expected)
 
 
 class IntVar:
@@ -777,7 +812,21 @@ class IntVar:
 
     The domain is ``[lb, ub]`` and includes both bounds.
     """
-    __slots__ = ("_model", "name", "lb", "ub", "_threshold_lits", "_eq_lits", "_cmp_cache", "_is_view", "_binary_view", "_binary_primary", "_encoding_source", "_binary_comparisons")
+
+    __slots__ = (
+        "_model",
+        "name",
+        "lb",
+        "ub",
+        "_threshold_lits",
+        "_eq_lits",
+        "_cmp_cache",
+        "_is_view",
+        "_binary_view",
+        "_binary_primary",
+        "_encoding_source",
+        "_binary_comparisons",
+    )
 
     def __init__(self, model: "Model", name: str, lb: int, ub: int):
         if (
@@ -799,7 +848,9 @@ class IntVar:
     def _allocate_encoding(self, model, name, lb, ub, binary):
         count = ub - lb
         if binary:
-            self._initialize(model, name, lb, ub, _binary_integer.NoOrderThresholds(), is_view=False)
+            self._initialize(
+                model, name, lb, ub, _binary_integer.NoOrderThresholds(), is_view=False
+            )
             _binary_integer.initialize(self)
             return
         start = model._next_id
@@ -812,8 +863,14 @@ class IntVar:
         self._add_domain_constraints()
 
     def _initialize(
-        self, model: "Model", name: str, lb: int, ub: int,
-        thresholds: Sequence[Literal], *, is_view: bool,
+        self,
+        model: "Model",
+        name: str,
+        lb: int,
+        ub: int,
+        thresholds: Sequence[Literal],
+        *,
+        is_view: bool,
     ) -> None:
         self._model = model
         self.name = name
@@ -873,8 +930,12 @@ class IntVar:
 
     def _initialize_offset(self, source, offset, name):
         self._initialize(
-            source._model, name, source.lb + offset, source.ub + offset,
-            source._threshold_lits, is_view=True,
+            source._model,
+            name,
+            source.lb + offset,
+            source.ub + offset,
+            source._threshold_lits,
+            is_view=True,
         )
         if source._binary_primary:
             self._binary_primary = True
@@ -892,7 +953,12 @@ class IntVar:
         out = cls.__new__(cls)
         label = literal.name if literal.polarity else f"~{literal.name}"
         out._initialize(
-            literal._model, f"as_int({label})", 0, 1, [literal], is_view=True,
+            literal._model,
+            f"as_int({label})",
+            0,
+            1,
+            [literal],
+            is_view=True,
         )
         return out
 
@@ -920,8 +986,7 @@ class IntVar:
         return self.lb
 
     def upper_bound(self) -> int:
-        """Return the current static upper bound (inclusive) of the integer domain.
-        """
+        """Return the current static upper bound (inclusive) of the integer domain."""
         return self.ub
 
     def _as_pbexpr(self) -> PBExpr:
@@ -937,6 +1002,7 @@ class IntVar:
 
     def __abs__(self):
         from .expressions import AbsExpr
+
         return AbsExpr(self)
 
     def __mul__(self, other):
@@ -1145,7 +1211,9 @@ class IntVar:
     def _ladder_order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
         """Shared order comparison over primary ladders or complete binary views."""
         if self._threshold_lits is other._threshold_lits:
-            return ClauseGroup._from_dimacs_trusted(self._model, () if self.lb <= other.lb + shift else ((),))
+            return ClauseGroup._from_dimacs_trusted(
+                self._model, () if self.lb <= other.lb + shift else ((),)
+            )
         if self.ub <= other.lb + shift:
             return ClauseGroup._from_dimacs_trusted(self._model, ())
         if self.lb > other.ub + shift:
@@ -1156,8 +1224,11 @@ class IntVar:
                 return x._model._lit_to_dimacs(x >= value)
             bits = x._threshold_lits
             index = value - x.lb - 1
-            return (bits.start + index if isinstance(bits, ThresholdLiterals)
-                    else x._model._lit_to_dimacs(bits[index]))
+            return (
+                bits.start + index
+                if isinstance(bits, ThresholdLiterals)
+                else x._model._lit_to_dimacs(bits[index])
+            )
 
         clauses: list[tuple[int, ...]] = []
         # The threshold chains propagate each boundary unit through its region.
@@ -1179,11 +1250,14 @@ class IntVar:
         if self._binary_primary:
             if _binary_integer.ladder_ready(self):
                 return ([self >= value] if value > self.lb else []) + (
-                    [self < value + 1] if value < self.ub else [])
+                    [self < value + 1] if value < self.ub else []
+                )
             bits = self._binary_view
             assert bits is not None
-            return [self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
-                    for i, bit in enumerate(bits)]
+            return [
+                self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
+                for i, bit in enumerate(bits)
+            ]
         span = self._span()
         if span == 1:
             return []
@@ -1294,9 +1368,7 @@ class IntVar:
                     clauses.append(self.forbid_interval(lo, hi))
             return ClauseGroup(model, clauses)
 
-        return _ReifiableClauseGroup(
-            self._model, lambda: exclude(gaps), lambda: exclude(runs)
-        )
+        return _ReifiableClauseGroup(self._model, lambda: exclude(gaps), lambda: exclude(runs))
 
     def in_range(self, start: int, end: int) -> Literal:
         """Return a lazy indicator literal for inclusive membership ``start <= x <= end``.
@@ -1343,9 +1415,7 @@ class IntVar:
                 cache[key] = predicate
                 return predicate
 
-        b = m._predicate_bool(
-            lambda result: lo <= result[self] <= hi, f"{self.name}∈[{lo},{hi}]"
-        )
+        b = m._predicate_bool(lambda result: lo <= result[self] <= hi, f"{self.name}∈[{lo},{hi}]")
         ge_lo = self.__ge__(lo)
         ge_hi1 = self.__ge__(hi + 1)
 
@@ -1377,9 +1447,8 @@ class IntVar:
         if max_distance < 0:
             raise ValueError("max_distance must be >= 0")
 
-        return (
-            self._relop_intvar(other, "<=", -max_distance)
-            & other._relop_intvar(self, "<=", -max_distance)
+        return self._relop_intvar(other, "<=", -max_distance) & other._relop_intvar(
+            self, "<=", -max_distance
         )
 
     def _relop_intvar(self, other: "IntVar", op: str, offset: int = 0) -> ClauseGroup:
@@ -1509,14 +1578,19 @@ class IntVar:
                     self._model._register_literal_definition(lit, eq_def)
                 self._eq_lits[value] = lit
                 if self._span() > 1 and not self._is_view:
-                    self._model._intvar_eq_owner_by_litid[self._model._lit_to_dimacs(lit)] = (self, int(value))
+                    self._model._intvar_eq_owner_by_litid[self._model._lit_to_dimacs(lit)] = (
+                        self,
+                        int(value),
+                    )
             return self._eq_lits[value]
         if isinstance(value, IntVar):
             _ensure_same_model_pair_fast(self, value)
             if self._binary_primary or value._binary_primary:
                 group = _binary_integer.equal_relation(self, value)
                 if group is None:
-                    group = self._model._compile_pb_compare(PBExpr.from_item(self), "==", PBExpr.from_item(value))
+                    group = self._model._compile_pb_compare(
+                        PBExpr.from_item(self), "==", PBExpr.from_item(value)
+                    )
                 return IntRelation(self._model, group, self, value, "==", 0)
             clauses = self._order_implications(value)
             clauses.extend(value._order_implications(self), inplace=True)
@@ -1543,7 +1617,9 @@ class IntVar:
             if self._binary_primary or value._binary_primary:
                 group = _binary_integer.equal_relation(self, value, negate=True)
                 if group is None:
-                    group = self._model._compile_pb_compare(PBExpr.from_item(self), "!=", PBExpr.from_item(value))
+                    group = self._model._compile_pb_compare(
+                        PBExpr.from_item(self), "!=", PBExpr.from_item(value)
+                    )
                 return IntRelation(self._model, group, self, value, "!=", 0)
             clauses: list[Clause] = []
             lo = max(self.lb, value.lb)
@@ -1618,12 +1694,14 @@ class IntervalVar:
         _ensure_same_model_pair_fast(self, other)
         if other is self:
             return _deferred_constant_constraint(self._model, False)
+
         def _build() -> ClauseGroup:
             key = ("interval_no_overlap_sel", _Identity(self), _Identity(other))
             sel = self._model.canonical_internal_bool(key)
             left = self.ends_before(other).only_if(sel)
             right = other.ends_before(self).only_if(~sel)
             return left & right
+
         def _build_negative() -> ClauseGroup:
             return (self.start < other.end) & (other.start < self.end)
 
@@ -1636,11 +1714,14 @@ def _validate_element_index(vector, index):
     if index.lb < 0:
         raise ValueError(f"{kind}[IntVar] currently requires index.lb >= 0.")
     if index.ub >= len(vector._items):
-        raise ValueError(f"{kind} length {len(vector._items)} does not cover index domain [{index.lb}, {index.ub}].")
+        raise ValueError(
+            f"{kind} length {len(vector._items)} does not cover index domain [{index.lb}, {index.ub}]."
+        )
 
 
 class _BaseVector:
     """Base class for typed immutable vector containers."""
+
     __slots__ = ("_model", "name", "_items")
     _item_type: ClassVar[type[object]] = object
 
@@ -1704,8 +1785,11 @@ class _BaseVector:
         if integers and not bipartite:
             rows = _integer_pairwise_rows(model, self._items)
             return ClauseGroup._from_dimacs_trusted(model, rows)
-        domains = ([range(x.lb, x.ub + 1) for x in self] if integers else
-                   [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self])
+        domains = (
+            [range(x.lb, x.ub + 1) for x in self]
+            if integers
+            else [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self]
+        )
         analysis = _filter_all_different_domains(domains)
         if analysis is None:
             return ClauseGroup(model, [Clause(model, [])])
@@ -1724,33 +1808,46 @@ class _BaseVector:
                     start = item.lb
                     for lo, hi in _integer_runs(kept) + [(item.ub + 1, item.ub + 1)]:
                         if start < lo:
-                            boundary = ([item < start] if start > item.lb else [])
+                            boundary = [item < start] if start > item.lb else []
                             if lo <= item.ub:
                                 boundary.append(item >= lo)
                             clauses.append(Clause(model, boundary).dimacs)
                         start = hi + 1
                 else:
                     allowed = set(kept)
-                    clauses.extend((model._lit_to_dimacs(~atom),) for value in domain if value not in allowed
-                                   for atom in atoms(item, value))
+                    clauses.extend(
+                        (model._lit_to_dimacs(~atom),)
+                        for value in domain
+                        if value not in allowed
+                        for atom in atoms(item, value)
+                    )
             if bipartite:
                 for value in kept:
                     columns.setdefault(value, []).append(item)
 
         if not bipartite:
             for i, left in enumerate(self._items):
-                for right in self._items[i + 1:]:
+                for right in self._items[i + 1 :]:
                     clauses.extend((left != right)._enforcement_rows())
 
         for value, owners in columns.items():
             if len(owners) > 1:
                 if integers and len(owners) == 2:
                     patterns = [atoms(item, value) for item in owners]
-                    clauses.append(tuple(model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern))
+                    clauses.append(
+                        tuple(
+                            model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern
+                        )
+                    )
                 else:
-                    col = [model._lit_to_dimacs(cast(EnumVar, item)._none_indicator() if value is None
-                                                else cast(Literal, item == value))
-                           for item in owners]
+                    col = [
+                        model._lit_to_dimacs(
+                            cast(EnumVar, item)._none_indicator()
+                            if value is None
+                            else cast(Literal, item == value)
+                        )
+                        for item in owners
+                    ]
                     cnf = _encode_amo(col, model._top_id())
                     clauses.extend(model._cnfplus_to_clausegroup(cnf)._enforcement_rows())
                     amo_groups.append(col)
@@ -1760,7 +1857,7 @@ class _BaseVector:
         clauses: list[tuple[int, ...]] = []
         witnesses: list[Literal] = []
         for i, left in enumerate(self._items):
-            for right in self._items[i + 1:]:
+            for right in self._items[i + 1 :]:
                 if left is right:
                     return ClauseGroup(self._model, [])
                 if isinstance(left, IntVar) and (left.ub < right.lb or right.ub < left.lb):
@@ -1796,6 +1893,7 @@ class _BaseVector:
 
 class _BaseDict:
     """Base class for typed immutable keyed containers."""
+
     __slots__ = ("_model", "name", "_map")
     _item_type: ClassVar[type[object]] = object
 
@@ -1834,6 +1932,7 @@ class _BaseDict:
 
 class BoolVector(_BaseVector):
     """Vector of Boolean literals."""
+
     _item_type = Literal
 
     def __getitem__(self, index):
@@ -1895,13 +1994,16 @@ class BoolVector(_BaseVector):
 
 class EnumVector(_BaseVector):
     """Vector of :class:`EnumVar` values."""
+
     _item_type = EnumVar
 
     def _table_cell_constraint(self, item, value):
         if value is None:
             if not item.nullable:
                 raise ValueError("EnumVector.is_in() row uses None for non-nullable enum.")
-            return ClauseGroup(item._model, [Clause(item._model, [~lit]) for lit in item._choice_lits.values()])
+            return ClauseGroup(
+                item._model, [Clause(item._model, [~lit]) for lit in item._choice_lits.values()]
+            )
         item._choice_literal(value)
         return item == value
 
@@ -1936,7 +2038,11 @@ class EnumVector(_BaseVector):
             ``pairwise``: pairwise enum inequality constraints.
         """
         if backend == "auto":
-            backend = "pairwise" if len(self) < 32 and any(item.nullable for item in self._items) else "bipartite"
+            backend = (
+                "pairwise"
+                if len(self) < 32 and any(item.nullable for item in self._items)
+                else "bipartite"
+            )
         if backend == "pairwise":
             builder = self._all_different_pairwise
         elif backend == "bipartite":
@@ -1947,7 +2053,9 @@ class EnumVector(_BaseVector):
             raise ValueError("Unknown all_different backend.")
         if self._items and any(ev.choices != self._items[0].choices for ev in self._items[1:]):
             raise ValueError("EnumVector.all_different() requires matching enum choices.")
-        opposite = self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        opposite = (
+            self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        )
         return _ReifiableClauseGroup(self._model, builder, opposite)
 
 
@@ -1978,8 +2086,11 @@ class IntSetVector(_BaseVector):
             if len(row) != len(self._items):
                 raise ValueError("Table rows must match vector length.")
             normalized = self._normalize_table_row(row)
-            if any(value not in item._member_lits
-                   for item, values in zip(self._items, normalized) for value in values):
+            if any(
+                value not in item._member_lits
+                for item, values in zip(self._items, normalized)
+                for value in values
+            ):
                 continue
             if normalized in seen:
                 continue
@@ -2001,9 +2112,10 @@ class IntSetVector(_BaseVector):
             return ClauseGroup(self._model, clauses)
 
         def _build_negative() -> ClauseGroup:
-            return ClauseGroup(self._model, [
-                Clause(self._model, [~atom for atom in _row_atoms(row)]) for row in norm_rows
-            ])
+            return ClauseGroup(
+                self._model,
+                [Clause(self._model, [~atom for atom in _row_atoms(row)]) for row in norm_rows],
+            )
 
         return _ReifiableClauseGroup(self._model, _build, _build_negative)
 
@@ -2013,9 +2125,7 @@ def _running_aggregate(model, items, kind, name=None):
     if not items:
         raise ValueError(f"Cannot compute running_{kind} of an empty IntVector.")
     out_name = model._reserve_name(name)
-    model._assert_names_available(
-        out_name, *(f"{out_name}[{i}]" for i in range(1, len(items)))
-    )
+    model._assert_names_available(out_name, *(f"{out_name}[{i}]" for i in range(1, len(items))))
     model._reserve_container_name(out_name)
     out = [items[0]]
     for i, item in enumerate(items[1:], start=1):
@@ -2034,6 +2144,7 @@ def _running_aggregate(model, items, kind, name=None):
 
 class IntVector(_BaseVector):
     """Vector of :class:`IntVar` values with common global helpers."""
+
     _item_type = IntVar
 
     def _table_cell_constraint(self, item, value):
@@ -2157,8 +2268,11 @@ class IntVector(_BaseVector):
             ``bipartite``: channel to exact-value indicators + column AMOs.
         """
         if backend == "auto":
-            prefer = (_prefer_binary_bipartite_all_different if any(x._binary_primary for x in self)
-                      else _prefer_bipartite_all_different)
+            prefer = (
+                _prefer_binary_bipartite_all_different
+                if any(x._binary_primary for x in self)
+                else _prefer_bipartite_all_different
+            )
             backend = "bipartite" if prefer(self._items) else "pairwise"
         if backend == "pairwise":
             builder = self._all_different_pairwise
@@ -2166,7 +2280,14 @@ class IntVector(_BaseVector):
             builder = self._all_different_bipartite
         else:
             raise ValueError("Unknown all_different backend.")
-        opposite = self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        opposite = (
+            self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        )
+        semantic = getattr(self._model, "_semantic", None)
+        if hasattr(semantic, "observe_post"):
+            from .compilation.presolve.native_metadata import SemanticDistinct
+
+            return SemanticDistinct(self._model, builder, opposite, self._items)
         return _ReifiableClauseGroup(self._model, builder, opposite)
 
     def increasing(self) -> ClauseGroup:
@@ -2175,6 +2296,7 @@ class IntVector(_BaseVector):
 
     def _increasing(self, strict):
         from .globals.ordering import increasing_rows
+
         model = self._model
 
         def positive():
@@ -2185,7 +2307,9 @@ class IntVector(_BaseVector):
             for left, right in zip(self._items, self._items[1:]):
                 witness = model.bool()
                 witnesses.append(witness)
-                clauses.extend((left >= right if strict else left > right).only_if(witness)._enforcement_rows())
+                clauses.extend(
+                    (left >= right if strict else left > right).only_if(witness)._enforcement_rows()
+                )
             clauses.append(Clause(model, witnesses))
             return ClauseGroup(model, clauses)
 
@@ -2209,6 +2333,7 @@ class IntVector(_BaseVector):
 
         def indicator() -> Literal:
             from .globals.ordering import lex_indicator
+
             return lex_indicator(self._model, self._items, other._items)
 
         def _build() -> ClauseGroup:
@@ -2233,6 +2358,7 @@ class IntVector(_BaseVector):
             raise ValueError("Vector lengths differ")
         if not self:
             return _deferred_constant_constraint(self._model, False)
+
         def _build() -> ClauseGroup:
             diff_clause = Clause.from_iterable(
                 [self[i]._neq_indicator(other[i]) for i in range(len(self))]
@@ -2244,16 +2370,19 @@ class IntVector(_BaseVector):
 
 class BoolDict(_BaseDict):
     """Keyed mapping from user keys to Boolean literals."""
+
     _item_type = Literal
 
 
 class EnumDict(_BaseDict):
     """Keyed mapping from user keys to :class:`EnumVar` values."""
+
     _item_type = EnumVar
 
 
 class IntDict(_BaseDict):
     """Keyed mapping from user keys to :class:`IntVar` values."""
+
     _item_type = IntVar
 
 
@@ -2265,6 +2394,7 @@ class IntSetDict(_BaseDict):
 
 class _BaseMatrixView:
     """Typed matrix view supporting NumPy-like slicing and flattening."""
+
     __slots__ = ("_model", "name", "_grid", "_rows", "_cols")
     _vector_type = _BaseVector
     _matrix_view_type: ClassVar[type[_BaseMatrixView] | None] = None
@@ -2284,7 +2414,9 @@ class _BaseMatrixView:
 
     def col(self, c: int):
         """Return column ``c`` as a typed vector view."""
-        return self._vector_type(self._model, f"{self.name}.col({c})", [self._grid[r][c] for r in range(self._rows)])
+        return self._vector_type(
+            self._model, f"{self.name}.col({c})", [self._grid[r][c] for r in range(self._rows)]
+        )
 
     def flatten(self):
         """Return all cells in row-major order as a typed vector view."""
@@ -2309,10 +2441,14 @@ class _BaseMatrixView:
                 return self.row(rk)[ck]
             if isinstance(rk, int) and isinstance(ck, slice):
                 cols = self._slice_range(ck, self._cols)
-                return self._vector_type(self._model, f"{self.name}[{rk},:]", [self._grid[rk][c] for c in cols])
+                return self._vector_type(
+                    self._model, f"{self.name}[{rk},:]", [self._grid[rk][c] for c in cols]
+                )
             if isinstance(rk, slice) and isinstance(ck, int):
                 rows = self._slice_range(rk, self._rows)
-                return self._vector_type(self._model, f"{self.name}[:,{ck}]", [self._grid[r][ck] for r in rows])
+                return self._vector_type(
+                    self._model, f"{self.name}[:,{ck}]", [self._grid[r][ck] for r in rows]
+                )
             if isinstance(rk, slice) and isinstance(ck, slice):
                 rows = self._slice_range(rk, self._rows)
                 cols = self._slice_range(ck, self._cols)
@@ -2336,6 +2472,7 @@ class EnumMatrixView(_BaseMatrixView):
 
 class IntMatrix(_BaseMatrixView):
     """Dense matrix of :class:`IntVar` cells."""
+
     __slots__ = ()
     _vector_type = IntVector
     _matrix_view_type = IntMatrixView
@@ -2346,13 +2483,13 @@ class IntMatrix(_BaseMatrixView):
         self._rows = rows
         self._cols = cols
         self._grid = [
-            [model.int(f"{name}[{r},{c}]", lb=lb, ub=ub) for c in range(cols)]
-            for r in range(rows)
+            [model.int(f"{name}[{r},{c}]", lb=lb, ub=ub) for c in range(cols)] for r in range(rows)
         ]
 
 
 class BoolMatrix(_BaseMatrixView):
     """Dense matrix of Boolean literals."""
+
     __slots__ = ()
     _vector_type = BoolVector
     _matrix_view_type = BoolMatrixView
@@ -2362,31 +2499,41 @@ class BoolMatrix(_BaseMatrixView):
         self.name = name
         self._rows = rows
         self._cols = cols
-        self._grid = [
-            [model.bool(f"{name}[{r},{c}]") for c in range(cols)]
-            for r in range(rows)
-        ]
+        self._grid = [[model.bool(f"{name}[{r},{c}]") for c in range(cols)] for r in range(rows)]
 
 
 class EnumMatrix(_BaseMatrixView):
     """Dense matrix of :class:`EnumVar` cells."""
+
     __slots__ = ()
     _vector_type = EnumVector
     _matrix_view_type = EnumMatrixView
 
-    def __init__(self, model: "Model", name: str, rows: int, cols: int, choices: Sequence[str | int], nullable: bool = False):
+    def __init__(
+        self,
+        model: "Model",
+        name: str,
+        rows: int,
+        cols: int,
+        choices: Sequence[str | int],
+        nullable: bool = False,
+    ):
         self._model = model
         self.name = name
         self._rows = rows
         self._cols = cols
         self._grid = [
-            [model.enum(f"{name}[{r},{c}]", choices=choices, nullable=nullable) for c in range(cols)]
+            [
+                model.enum(f"{name}[{r},{c}]", choices=choices, nullable=nullable)
+                for c in range(cols)
+            ]
             for r in range(rows)
         ]
 
 
 class AssignmentView:
     """Decoded view over a raw SAT/MaxSAT model for a specific :class:`Model`."""
+
     __slots__ = ("_model", "_raw_model", "_true_vars", "_top_id")
 
     def __init__(self, model: "Model", raw_model: Sequence[int]):
@@ -2422,12 +2569,15 @@ class AssignmentView:
             return self._decode_literal(obj)
         if isinstance(obj, IntVar):
             return obj._decode(self)
-        if isinstance(obj, (Term, PBExpr, _LazyIntExpr, _MultiplexerInt,
-                            _VectorElementBool, _VectorElementInt)):
+        if isinstance(
+            obj,
+            (Term, PBExpr, _LazyIntExpr, _MultiplexerInt, _VectorElementBool, _VectorElementInt),
+        ):
             return self._evaluate_expression(obj)
         if isinstance(obj, EnumVar):
-            return next((choice for choice in obj.choices
-                         if self.val(obj._choice_lits[choice])), None)
+            return next(
+                (choice for choice in obj.choices if self.val(obj._choice_lits[choice])), None
+            )
         if isinstance(obj, IntSetVar):
             return {v for v in obj.universe if self.val(obj._member_lits[v])}
         if isinstance(obj, _BaseVector):
@@ -2441,8 +2591,11 @@ class AssignmentView:
         if isinstance(obj, tuple):
             return tuple(self.val(x) for x in obj)
         if isinstance(obj, IntervalVar):
-            return {"start": self.val(obj.start), "end": self.val(obj.end),
-                    "duration": obj.duration}
+            return {
+                "start": self.val(obj.start),
+                "end": self.val(obj.end),
+                "duration": obj.duration,
+            }
         raise TypeError(f"Unsupported decode target: {type(obj)!r}")
 
     def _check_snapshot(self, var_id: int) -> None:
@@ -2473,8 +2626,9 @@ class AssignmentView:
             for value, literal in integer._eq_lits.items():
                 if literal.id <= self._top_id and self._true_vars.get(literal.id, False):
                     return value
-            decoded = integer.lb + sum((1 << i for i, bit in enumerate(binary_bits)
-                                        if self._true_vars.get(bit, False)), 0)
+            decoded = integer.lb + sum(
+                (1 << i for i, bit in enumerate(binary_bits) if self._true_vars.get(bit, False)), 0
+            )
             return min(decoded, integer.ub)
         bits = integer._threshold_lits
         if isinstance(bits, ThresholdLiterals):
@@ -2491,11 +2645,13 @@ class AssignmentView:
             return sum(1 for literal in bits if self.val(literal))
         end = bits.start + len(bits)
         if len(bits) <= len(self._true_vars):
-            count = sum(bool(self._true_vars.get(var_id))
-                        for var_id in range(bits.start, end))
+            count = sum(bool(self._true_vars.get(var_id)) for var_id in range(bits.start, end))
         else:
-            count = sum(1 for var_id, truth in self._true_vars.items()
-                        if truth and bits.start <= var_id < end)
+            count = sum(
+                1
+                for var_id, truth in self._true_vars.items()
+                if truth and bits.start <= var_id < end
+            )
         # Preserve the behavior of exposed literal objects if they were modified.
         for index, literal in bits._cache.items():
             original_id = bits.start + index
@@ -2509,16 +2665,19 @@ class AssignmentView:
         if isinstance(expression, Term):
             return expression.coefficient * self.val(expression.literal)
         if isinstance(expression, PBExpr):
-            return (expression.constant + sum(term.coefficient * self.val(term.literal)
-                                              for term in expression.terms)
-                    + sum(coefficient * self.val(value)
-                          for coefficient, value in expression.int_terms))
+            return (
+                expression.constant
+                + sum(term.coefficient * self.val(term.literal) for term in expression.terms)
+                + sum(coefficient * self.val(value) for coefficient, value in expression.int_terms)
+            )
         if isinstance(expression, AbsExpr):
             return abs(self.val(expression._src))
         if isinstance(expression, PowerExpr):
-            return self.val(expression._src)**expression._exponent
+            return self.val(expression._src) ** expression._exponent
         if isinstance(expression, NValueExpr):
-            return len({self.val(item) for item in expression._items}.difference(expression._excluded))
+            return len(
+                {self.val(item) for item in expression._items}.difference(expression._excluded)
+            )
         if isinstance(expression, DivExpr):
             return self.val(expression._src) // expression._divisor
         if isinstance(expression, ModExpr):
@@ -2545,7 +2704,6 @@ class AssignmentView:
     def __getitem__(self, obj: Any) -> Any:
         """Alias for :meth:`val` allowing indexed access ``result[my_var]``."""
         return self.val(obj)
-
 
 
 IntMatrixView._matrix_view_type = IntMatrixView

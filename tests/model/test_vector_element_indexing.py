@@ -20,11 +20,11 @@ def test_intvector_variable_index_equality_with_intvar_rhs():
     idx = m.int("idx", 0, 2)
     a = m.int("a", 0, 10)
 
-    m &= (vals[0] == 2)
-    m &= (vals[1] == 5)
-    m &= (vals[2] == 7)
-    m &= (idx == 1)
-    m &= (vals[idx] == a)
+    m &= vals[0] == 2
+    m &= vals[1] == 5
+    m &= vals[2] == 7
+    m &= idx == 1
+    m &= vals[idx] == a
 
     r = _solve_ok(m)
     assert r[idx] == 1
@@ -37,12 +37,12 @@ def test_intvector_variable_index_equality_unsat_on_wrong_fixed_target():
     idx = m.int("idx", 0, 2)
     a = m.int("a", 0, 10)
 
-    m &= (vals[0] == 2)
-    m &= (vals[1] == 5)
-    m &= (vals[2] == 7)
-    m &= (idx == 2)
-    m &= (vals[idx] == a)
-    m &= (a == 5)  # should be 7
+    m &= vals[0] == 2
+    m &= vals[1] == 5
+    m &= vals[2] == 7
+    m &= idx == 2
+    m &= vals[idx] == a
+    m &= a == 5  # should be 7
 
     r = m.solve()
     assert r.status == "unsat"
@@ -53,14 +53,14 @@ def test_intvector_variable_index_with_int_rhs_and_relops():
     vals = m.int_vector("v", length=3, lb=0, ub=20)
     idx = m.int("idx", 0, 2)
 
-    m &= (vals[0] == 2)
-    m &= (vals[1] == 6)
-    m &= (vals[2] == 9)
-    m &= (idx == 1)
-    m &= (vals[idx] <= 6)
-    m &= (vals[idx] < 7)
-    m &= (vals[idx] >= 6)
-    m &= (vals[idx] > 5)
+    m &= vals[0] == 2
+    m &= vals[1] == 6
+    m &= vals[2] == 9
+    m &= idx == 1
+    m &= vals[idx] <= 6
+    m &= vals[idx] < 7
+    m &= vals[idx] >= 6
+    m &= vals[idx] > 5
 
     r = _solve_ok(m)
     assert r[idx] == 1
@@ -71,11 +71,11 @@ def test_intvector_variable_index_uses_absolute_index_values_for_nonzero_lb():
     vals = m.int_vector("v", length=3, lb=0, ub=20)
     idx = m.int("idx", 1, 2)
 
-    m &= (vals[0] == 4)
-    m &= (vals[1] == 7)
-    m &= (vals[2] == 9)
-    m &= (idx == 2)
-    m &= (vals[idx] == 9)
+    m &= vals[0] == 4
+    m &= vals[1] == 7
+    m &= vals[2] == 9
+    m &= idx == 2
+    m &= vals[idx] == 9
 
     r = _solve_ok(m)
     assert r[idx] == 2
@@ -89,11 +89,13 @@ def test_intvector_variable_index_returns_clausegroup_and_bypasses_pb_card(monke
         raise AssertionError("CardEnc should not be called for V[idx] == a")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -104,12 +106,12 @@ def test_intvector_variable_index_returns_clausegroup_and_bypasses_pb_card(monke
     idx = m.int("idx", 0, 2)
     a = m.int("a", 0, 10)
 
-    cg = (vals[idx] == a)
+    cg = vals[idx] == a
     assert isinstance(cg, ClauseGroup)
     m &= cg
-    m &= (idx == 0)
-    m &= (vals[0] == 4)
-    m &= (a == 4)
+    m &= idx == 0
+    m &= vals[0] == 4
+    m &= a == 4
     r = _solve_ok(m)
     assert r[a] == 4
 

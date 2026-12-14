@@ -40,7 +40,12 @@ class FakeIPSolver(IPAMIRSolver):
         self.soft_relaxed.append((list(clause), int(weight), int(relaxation_lit)))
         self.set_soft(-int(relaxation_lit), int(weight))
 
-    def solve(self, assumptions: Optional[List[int]] = None, raise_on_abnormal: bool = False, time_limit=None) -> bool:
+    def solve(
+        self,
+        assumptions: Optional[List[int]] = None,
+        raise_on_abnormal: bool = False,
+        time_limit=None,
+    ) -> bool:
         self.last_assumptions = list(assumptions or [])
         self.last_raise_on_abnormal = bool(raise_on_abnormal)
         self._status = SolveStatus.OPTIMUM
@@ -94,9 +99,9 @@ def test_incremental_sat_routes_int_set_algebra_clauses_after_bind():
     s2 = m.int_set("s2", values=[1])
     u = s1 | s2
 
-    m &= (s1 == [])
-    m &= (s2 == [])
-    m &= (u == [1])
+    m &= s1 == []
+    m &= s2 == []
+    m &= u == [1]
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -110,8 +115,8 @@ def test_incremental_sat_routes_new_intvar_domain_clauses_before_solve():
     assert r1.ok
 
     x = m.int("x", 0, 2)
-    m &= (x == 2)
-    m &= (x < 1)
+    m &= x == 2
+    m &= x < 1
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -126,8 +131,8 @@ def test_incremental_sat_routes_interval_identity_clauses_before_solve():
 
     i1 = m.interval("i1", start=0, duration=2, end=4)
     i2 = m.interval("i2", start=0, duration=2, end=4)
-    m &= (i1.start == 2)
-    m &= (i2.start == 1)
+    m &= i1.start == 2
+    m &= i2.start == 1
     m &= i1.no_overlap(i2)
 
     r2 = m.solve(incremental=True, backend="sat")
@@ -144,9 +149,9 @@ def test_incremental_sat_routes_aggregate_clauses_before_solve():
     assert r1.ok
 
     z = m.max([x, y], name="z")
-    m &= (x == 1)
-    m &= (y == 4)
-    m &= (z == 1)
+    m &= x == 1
+    m &= y == 4
+    m &= z == 1
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -162,9 +167,9 @@ def test_incremental_sat_routes_sum_var_clauses_before_solve():
     assert r1.ok
 
     s = m.sum_var([x, y], name="s")
-    m &= (x == 2)
-    m &= (y == 3)
-    m &= (s == 4)
+    m &= x == 2
+    m &= y == 3
+    m &= s == 4
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -180,9 +185,9 @@ def test_incremental_sat_routes_one_sided_bound_clauses_before_solve():
     assert r1.ok
 
     z = m.upper_bound([x, y], name="z")
-    m &= (x == 1)
-    m &= (y == 4)
-    m &= (z == 0)
+    m &= x == 1
+    m &= y == 4
+    m &= z == 0
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -196,8 +201,8 @@ def test_incremental_sat_routes_post_bind_matrix_declarations_before_solve():
     assert r1.ok
 
     mat = m.int_matrix("m", rows=1, cols=1, lb=0, ub=2)
-    m &= (mat[0, 0] == 2)
-    m &= (mat[0, 0] < 1)
+    m &= mat[0, 0] == 2
+    m &= mat[0, 0] < 1
 
     r2 = m.solve(incremental=True, backend="sat")
     assert r2.status == "unsat"
@@ -212,8 +217,8 @@ def test_incremental_maxsat_routes_new_hard_clauses_before_solve():
     assert r1.ok
 
     x = m.int("x", 0, 2)
-    m &= (x == 2)
-    m &= (x < 1)
+    m &= x == 2
+    m &= x < 1
 
     r2 = m.solve(incremental=True, backend="maxsat")
     assert r2.status == "optimum"
@@ -243,7 +248,7 @@ def test_incremental_maxsat_routes_updates_realtime_and_keeps_solver_instance():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.obj += 3 * ~a
 
     s = FakeIPSolver()
@@ -253,7 +258,7 @@ def test_incremental_maxsat_routes_updates_realtime_and_keeps_solver_instance():
     soft0 = len(s.soft_updates)
 
     # Realtime routing after lock.
-    m &= (~b)
+    m &= ~b
     m.obj += 2 * b
 
     r2 = m.solve(incremental=True, backend="maxsat")
@@ -462,7 +467,9 @@ def test_incremental_maxsat_assumptions_and_raise_on_abnormal_passthrough():
     a = m.bool("a")
     m.obj += a
     s = FakeIPSolver()
-    m.solve(incremental=True, backend="maxsat", solver=s, assumptions=[a.id], raise_on_abnormal=True)
+    m.solve(
+        incremental=True, backend="maxsat", solver=s, assumptions=[a.id], raise_on_abnormal=True
+    )
     assert s.last_assumptions == [a.id]
     assert s.last_raise_on_abnormal is True
 
@@ -563,7 +570,7 @@ def test_assumptions_accept_literals_and_terms_in_sat_mode():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     r = m.solve(assumptions=[~a, 1 * b])
     assert r.ok
 
@@ -687,7 +694,7 @@ def test_incremental_assumptions_mixed_int_literal_term_sat():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     r = m.solve(assumptions=[a.id, ~b, 1 * a])
     assert r.ok
 

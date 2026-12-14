@@ -1,4 +1,3 @@
-
 import itertools
 
 import pytest
@@ -15,8 +14,7 @@ def test_decode_linear_expressions_without_mutating_model():
     m &= x == -2
     result = m.solve()
     lazy = x // 2
-    expressions = [2 * b, 3 * ~b, 4 + 2 * b - 3 * x,
-                   PBExpr(m, [], 7, int_terms=[(3, lazy)])]
+    expressions = [2 * b, 3 * ~b, 4 + 2 * b - 3 * x, PBExpr(m, [], 7, int_terms=[(3, lazy)])]
     before = m._next_id, len(m._hard), len(m._soft)
     assert result[expressions] == [2, 0, 12, 4]
     assert result[0.5 * b] == 0.5
@@ -42,8 +40,10 @@ def test_sum_var_accepts_mixed_literals(bv, cv, xv):
     assert result[total] == int(bv) + int(not cv) + xv
 
 
-@pytest.mark.parametrize("bounds,divisor", [((-5, 5), 3), ((-4, -1), 3),
-    ((0, 4), 1), ((2, 4), 20), ((19, 20), 20), ((-2, -2), 3)])
+@pytest.mark.parametrize(
+    "bounds,divisor",
+    [((-5, 5), 3), ((-4, -1), 3), ((0, 4), 1), ((2, 4), 20), ((19, 20), 20), ((-2, -2), 3)],
+)
 def test_modulo_exact_relation(bounds, divisor):
     m = Model()
     x = m.int("x", *bounds)
@@ -53,10 +53,14 @@ def test_modulo_exact_relation(bounds, divisor):
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for xv in range(bounds[0], bounds[1] + 1):
             for rv in range(rem.lb, rem.ub + 1):
-                cuts = [lit.id if xv >= bounds[0] + i + 1 else -lit.id
-                        for i, lit in enumerate(x._threshold_lits)]
-                cuts += [lit.id if rv >= rem.lb + i + 1 else -lit.id
-                         for i, lit in enumerate(rem._threshold_lits)]
+                cuts = [
+                    lit.id if xv >= bounds[0] + i + 1 else -lit.id
+                    for i, lit in enumerate(x._threshold_lits)
+                ]
+                cuts += [
+                    lit.id if rv >= rem.lb + i + 1 else -lit.id
+                    for i, lit in enumerate(rem._threshold_lits)
+                ]
                 assert solver.solve(assumptions=cuts) == (rv == xv % divisor)
 
 
@@ -72,8 +76,9 @@ def test_lazy_modulo_composes_and_decodes_without_realization():
     assert m.solve().ok
 
 
-@pytest.mark.parametrize("bad,error", [(0, ValueError), (-1, ValueError),
-    (True, ValueError), (1.5, TypeError)])
+@pytest.mark.parametrize(
+    "bad,error", [(0, ValueError), (-1, ValueError), (True, ValueError), (1.5, TypeError)]
+)
 def test_modulo_rejects_invalid_divisors_without_mutation(bad, error):
     m = Model()
     x = m.int("x", 0, 3)
@@ -96,10 +101,14 @@ def test_negative_scale_exact_relation(factor):
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for xv in range(-2, 4):
             for sv in range(scaled.lb, scaled.ub + 1):
-                cuts = [lit.id if xv >= x.lb + i + 1 else -lit.id
-                        for i, lit in enumerate(x._threshold_lits)]
-                cuts += [lit.id if sv >= scaled.lb + i + 1 else -lit.id
-                         for i, lit in enumerate(scaled._threshold_lits)]
+                cuts = [
+                    lit.id if xv >= x.lb + i + 1 else -lit.id
+                    for i, lit in enumerate(x._threshold_lits)
+                ]
+                cuts += [
+                    lit.id if sv >= scaled.lb + i + 1 else -lit.id
+                    for i, lit in enumerate(scaled._threshold_lits)
+                ]
                 assert solver.solve(assumptions=cuts) == (sv == xv * factor)
 
 
@@ -195,8 +204,9 @@ def test_derived_comparison_or_literals(op, reverse):
     m &= disjunction
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for xv, bv, cv in itertools.product(range(-4, 9), (False, True), (False, True)):
-            cuts = [lit.id if xv >= x.lb + i + 1 else -lit.id
-                    for i, lit in enumerate(x._threshold_lits)]
+            cuts = [
+                lit.id if xv >= x.lb + i + 1 else -lit.id for i, lit in enumerate(x._threshold_lits)
+            ]
             cuts += [b.id if bv else -b.id, c.id if cv else -c.id]
             expected = getattr(xv // 3, op)(2) or bv or not cv
             assert solver.solve(assumptions=cuts) == expected

@@ -12,24 +12,54 @@ from hermax.encoder._cardinality_policy import reified_equality_lower_bound
 from ..integer.sum import compile_sum, compile_binary_sum, addition_encoding
 from hermax.internal import _encoding_policy as policy
 from hermax.internal._clause_storage import ClauseStorage
-from .counting import (count_thresholds, count_clause_upper, merge_thresholds,
-                        _append_implication, reified_count_clause_upper)
+from .counting import (
+    count_thresholds,
+    count_clause_upper,
+    merge_thresholds,
+    _append_implication,
+    reified_count_clause_upper,
+)
 from ..integer.weighted_sum import compile_weighted_sum
-from ..integer.affine import IntegerSum, extract_integer_sum, extract_affine_parts, semantic_affine_pair, analyze_affine_side, AffineSide
+from ..integer.affine import (
+    IntegerSum,
+    extract_integer_sum,
+    extract_affine_parts,
+    semantic_affine_pair,
+    analyze_affine_side,
+    AffineSide,
+)
 from .domain_frontier import affine_leq_cuts
 from ..integer.binary import uses_binary_integer, compile_lowered_pb as compile_binary_integer_pb
-from hermax.internal.pb_normalize import normalize_signed_terms, reduce_positive_bound, ReducedPBBound
+from hermax.internal.pb_normalize import (
+    normalize_signed_terms,
+    reduce_positive_bound,
+    ReducedPBBound,
+)
 
 from typing import TYPE_CHECKING, Any
+
 if TYPE_CHECKING:
     from ..core import Model
 
 from ..expressions import (
-    Clause, ClauseGroup, Literal, PBExpr,
-    _detection_error, _nonlinear_error, _ensure_same_model,
-    _ensure_same_model_pair_fast, _LazyIntExpr,
+    Clause,
+    ClauseGroup,
+    Literal,
+    PBExpr,
+    _detection_error,
+    _nonlinear_error,
+    _ensure_same_model,
+    _ensure_same_model_pair_fast,
+    _LazyIntExpr,
 )
-from ..variables import IntVar, _BaseVector, _BaseDict, _BaseMatrixView, _MultiplexerInt, _VectorElementInt
+from ..variables import (
+    IntVar,
+    _BaseVector,
+    _BaseDict,
+    _BaseMatrixView,
+    _MultiplexerInt,
+    _VectorElementInt,
+)
 
 _CountOutputs = list[bool | Literal] | dict[int, bool | Literal]
 
@@ -159,9 +189,14 @@ class _NormalizedComparison:
         else:
             raise ValueError("An equality has no single-inequality complement.")
         return _NormalizedComparison(
-            self.literals, self.weights, self.bound + step,
+            self.literals,
+            self.weights,
+            self.bound + step,
             ReducedPBBound(
-                reduced.weights, comparator, reduced.bound + step, reduced.total,
+                reduced.weights,
+                comparator,
+                reduced.bound + step,
+                reduced.total,
                 None if reduced.truth is None else not reduced.truth,
             ),
         )
@@ -169,7 +204,12 @@ class _NormalizedComparison:
     def for_batch(self):
         reduced = self.reduced
         if self.comparator == ">=":
-            return tuple(~lit for lit in self.literals), reduced.weights, "<=", reduced.total - reduced.bound
+            return (
+                tuple(~lit for lit in self.literals),
+                reduced.weights,
+                "<=",
+                reduced.total - reduced.bound,
+            )
         return self.literals, reduced.weights, self.comparator, reduced.bound
 
 
@@ -198,11 +238,15 @@ def _pb_run_key(comparator, bound, ranges):
     """
     runs = []
     for first, last, weight in ranges:
-        if runs and runs[-1][1] == weight and first == runs[-1][0] + (runs[-1][2] if len(runs[-1]) == 3 else 1):
+        if (
+            runs
+            and runs[-1][1] == weight
+            and first == runs[-1][0] + (runs[-1][2] if len(runs[-1]) == 3 else 1)
+        ):
             start = runs[-1][0]
             runs[-1] = (start, weight, last - start + 1)
         else:
-            runs.append((first, weight) if first == last else (first, weight, last-first+1))
+            runs.append((first, weight) if first == last else (first, weight, last - first + 1))
     return comparator, int(bound), tuple(runs)
 
 
@@ -224,8 +268,10 @@ def _affine_pb_normalization(affine, op):
             first, last = -last, -first
         ranges.append((first, last, abs(coefficient)))
     normalized = normalize_signed_terms(
-        ((c, lit) for lit,c in affine.booleans), constant,
-        flip=lambda lit: ~lit, key=lambda lit: (lit.id, lit.polarity),
+        ((c, lit) for lit, c in affine.booleans),
+        constant,
+        flip=lambda lit: ~lit,
+        key=lambda lit: (lit.id, lit.polarity),
     )
     comparator, bound = _EncoderDispatch._bound_from_zero_compare(op, normalized.constant)
     return comparator, bound, ranges, normalized.terms
@@ -233,11 +279,14 @@ def _affine_pb_normalization(affine, op):
 
 def _affine_pb_cache_key(affine, op):
     comparator, bound, ranges, booleans = _affine_pb_normalization(affine, op)
-    return _pb_run_key(comparator, bound, sorted(
-        ranges + [(lit.id if lit.polarity else -lit.id,)*2 + (weight,)
-                  for weight,lit in booleans]
-    ))
-
+    return _pb_run_key(
+        comparator,
+        bound,
+        sorted(
+            ranges
+            + [(lit.id if lit.polarity else -lit.id,) * 2 + (weight,) for weight, lit in booleans]
+        ),
+    )
 
 
 class _EncoderDispatch:
@@ -280,24 +329,42 @@ class _EncoderDispatch:
         comparator, bound = _EncoderDispatch._bound_from_zero_compare(op, const)
         weights = tuple(w for w, _ in pairs)
         return _NormalizedComparison(
-            tuple(lit for _, lit in pairs), weights, bound,
+            tuple(lit for _, lit in pairs),
+            weights,
+            bound,
             reduce_positive_bound(weights, comparator, bound),
         )
 
     @staticmethod
-    def _compile_structured_auto_leq(model: "Model", lits: Sequence[int], weights: Sequence[int], bound: int, *, conditions=()) -> ClauseGroup:
-        return model._cnfplus_to_clausegroup(_ModelPBCompiler._compile_prepared(
-            [int(lit) for lit in lits], [int(weight) for weight in weights], int(bound),
-            "<=", model._structure_facts, model._top_id(),
-            conditions=tuple(model._lit_to_dimacs(c) for c in conditions),
-        ))
+    def _compile_structured_auto_leq(
+        model: "Model", lits: Sequence[int], weights: Sequence[int], bound: int, *, conditions=()
+    ) -> ClauseGroup:
+        return model._cnfplus_to_clausegroup(
+            _ModelPBCompiler._compile_prepared(
+                [int(lit) for lit in lits],
+                [int(weight) for weight in weights],
+                int(bound),
+                "<=",
+                model._structure_facts,
+                model._top_id(),
+                conditions=tuple(model._lit_to_dimacs(c) for c in conditions),
+            )
+        )
 
     @staticmethod
-    def _compile_structured_auto_eq(model: "Model", lits: Sequence[int], weights: Sequence[int], bound: int) -> ClauseGroup:
-        return model._cnfplus_to_clausegroup(_ModelPBCompiler._compile_prepared(
-            [int(lit) for lit in lits], [int(weight) for weight in weights], int(bound),
-            "==", model._structure_facts, model._top_id(),
-        ))
+    def _compile_structured_auto_eq(
+        model: "Model", lits: Sequence[int], weights: Sequence[int], bound: int
+    ) -> ClauseGroup:
+        return model._cnfplus_to_clausegroup(
+            _ModelPBCompiler._compile_prepared(
+                [int(lit) for lit in lits],
+                [int(weight) for weight in weights],
+                int(bound),
+                "==",
+                model._structure_facts,
+                model._top_id(),
+            )
+        )
 
     _extract_affine_parts = staticmethod(extract_affine_parts)
 
@@ -436,12 +503,16 @@ class _EncoderDispatch:
         left_desc: Sequence[bool | Literal],
         right_desc: Sequence[bool | Literal],
         *,
-        thresholds=None, shared=False,
+        thresholds=None,
+        shared=False,
     ) -> tuple[list[Clause], _CountOutputs]:
         total = len(left_desc) + len(right_desc)
         requested = range(1, total + 1) if thresholds is None else thresholds
         clauses, outputs = merge_thresholds(
-            model, [left_desc, right_desc], requested, shared=shared,
+            model,
+            [left_desc, right_desc],
+            requested,
+            shared=shared,
         )
         if thresholds is None:
             return clauses, [True, *outputs.values()]
@@ -451,13 +522,29 @@ class _EncoderDispatch:
     def _addition_domain_cuts(model, x, y, z, target, *, equality=False):
         clauses = []
         if z.ub + target < x.ub + y.ub:
-            clauses.extend(_EncoderDispatch._compile_bivariate_int(
-                model, x, 1, y, 1, z.ub + target, "<=",
-            )._enforcement_rows())
+            clauses.extend(
+                _EncoderDispatch._compile_bivariate_int(
+                    model,
+                    x,
+                    1,
+                    y,
+                    1,
+                    z.ub + target,
+                    "<=",
+                )._enforcement_rows()
+            )
         if equality and z.lb + target > x.lb + y.lb:
-            clauses.extend(_EncoderDispatch._compile_bivariate_int(
-                model, x, 1, y, 1, z.lb + target, ">=",
-            )._enforcement_rows())
+            clauses.extend(
+                _EncoderDispatch._compile_bivariate_int(
+                    model,
+                    x,
+                    1,
+                    y,
+                    1,
+                    z.lb + target,
+                    ">=",
+                )._enforcement_rows()
+            )
         return clauses
 
     @staticmethod
@@ -491,11 +578,15 @@ class _EncoderDispatch:
         return positive[0], positive[1], negative[0], target
 
     @staticmethod
-    def _try_unary_adder_eq_fastpath(model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False) -> ClauseGroup | None:
+    def _try_unary_adder_eq_fastpath(
+        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False
+    ) -> ClauseGroup | None:
         """Compile shifted addition using direct thresholds or a unary merge."""
         if op != "==":
             return None
-        addition = _EncoderDispatch._extract_addition(_EncoderDispatch._extract_integer_comparison(lhs, rhs), op)
+        addition = _EncoderDispatch._extract_addition(
+            _EncoderDispatch._extract_integer_comparison(lhs, rhs), op
+        )
         if addition is None:
             return None
         x, y, z, target = addition
@@ -512,15 +603,18 @@ class _EncoderDispatch:
         # Up to 32 values per operand: favor stronger propagation and no auxiliaries.
         if max(nx, ny, nz) <= 31:
             return _EncoderDispatch._compile_addition_eq_direct(model, x, y, z, delta)
-        if addition_encoding(nx, ny, nz, delta, equality=True) == 'general':
+        if addition_encoding(nx, ny, nz, delta, equality=True) == "general":
             return compile_sum(model, coeff_items, -delta, "==")
 
         nsum = nx + ny
         lo = max(0, min(nsum + 1, delta))
         hi = min(nsum + 1, max(0, delta + nz + 1))
         clauses, ge = _EncoderDispatch._build_unary_sum_ge_ladder(
-            model, x._threshold_lits, y._threshold_lits,
-            thresholds=range(max(1, lo), min(nsum, hi) + 1), shared=shared,
+            model,
+            x._threshold_lits,
+            y._threshold_lits,
+            thresholds=range(max(1, lo), min(nsum, hi) + 1),
+            shared=shared,
         )
         # Channel boundary-inclusive cuts for exact equality with affine shift.
         # sum_ge(r) <-> z_count_ge(r - c_target), for r in [0, nsum+1]
@@ -544,9 +638,9 @@ class _EncoderDispatch:
             _EncoderDispatch._lit_implies(clauses, model, sum_ge_r, z_ge_t)
             _EncoderDispatch._lit_implies(clauses, model, z_ge_t, sum_ge_r)
 
-        clauses.extend(_EncoderDispatch._addition_domain_cuts(
-            model, x, y, z, target, equality=True
-        ))
+        clauses.extend(
+            _EncoderDispatch._addition_domain_cuts(model, x, y, z, target, equality=True)
+        )
         return ClauseGroup(model, clauses)
 
     @staticmethod
@@ -574,15 +668,15 @@ class _EncoderDispatch:
             for i in range(a + 1):
                 for j in range(max(0, limit + 1 - i - c), min(b, limit + 1 - i) + 1):
                     k = limit + 1 - i - j
-                    clauses.append([
-                        -row[count - 1]
-                        for row, count in zip(chains, (i, j, k)) if count
-                    ])
+                    clauses.append(
+                        [-row[count - 1] for row, count in zip(chains, (i, j, k)) if count]
+                    )
         return ClauseGroup._from_dimacs_trusted(model, clauses)
 
-
     @staticmethod
-    def _normalize_bivariate_to_leq(a: int, b: int, c: int, op: str) -> tuple[list[tuple[int, int, int, str]], bool] | None:
+    def _normalize_bivariate_to_leq(
+        a: int, b: int, c: int, op: str
+    ) -> tuple[list[tuple[int, int, int, str]], bool] | None:
         """Normalize ``a*x + b*y op c`` into one or more ``<=`` obligations.
 
         Returns a list of tuples ``(a, b, c, '<=')``. ``None`` means unsupported.
@@ -607,9 +701,23 @@ class _EncoderDispatch:
         branch is trivially true/false.
         """
         if b == 0:
-            return ((0 <= rhs_val) if op == "<=" else (0 < rhs_val) if op == "<" else (0 >= rhs_val) if op == ">=" else (0 > rhs_val) if op == ">" else (0 == rhs_val) if op == "==" else (_ for _ in ()).throw(ValueError(f"Unsupported comparator {op!r}")))
+            return (
+                (0 <= rhs_val)
+                if op == "<="
+                else (0 < rhs_val)
+                if op == "<"
+                else (0 >= rhs_val)
+                if op == ">="
+                else (0 > rhs_val)
+                if op == ">"
+                else (0 == rhs_val)
+                if op == "=="
+                else (_ for _ in ()).throw(ValueError(f"Unsupported comparator {op!r}"))
+            )
         if b < 0:
-            return _EncoderDispatch._solve_bivariate_branch_on_second(-b, _EncoderDispatch._flip_op_for_negative_scale(op), -rhs_val)
+            return _EncoderDispatch._solve_bivariate_branch_on_second(
+                -b, _EncoderDispatch._flip_op_for_negative_scale(op), -rhs_val
+            )
 
         # b > 0
         if op == "<=":
@@ -664,17 +772,21 @@ class _EncoderDispatch:
         if len(ids) != len(literals) or indicator.id in ids:
             return False
         variables, clauses = reified_equality_lower_bound(len(literals), bound)
+
         # Exact shared thresholds propagate in both directions. Allow a
         # bounded auxiliary trade-off when their total encoding size is
         # no larger than the separate guarded encodings.
         def acceptable(gate_clauses):
             auxiliaries = gate_clauses // 3
-            return (gate_clauses + 3 + auxiliaries <= variables + clauses
-                    and not policy.exceeds_limits(states=max(0, auxiliaries - variables)))
+            return (
+                gate_clauses + 3 + auxiliaries <= variables + clauses
+                and not policy.exceeds_limits(states=max(0, auxiliaries - variables))
+            )
 
         count = len(literals)
-        return (acceptable(count_clause_upper(count, [bound, bound+1]))
-                or acceptable(reified_count_clause_upper(count, bound)))
+        return acceptable(count_clause_upper(count, [bound, bound + 1])) or acceptable(
+            reified_count_clause_upper(count, bound)
+        )
 
     @staticmethod
     def _try_reify_weighted(model, constraint, indicator, *, normalized=None):
@@ -686,14 +798,22 @@ class _EncoderDispatch:
             model._validate_integral_pbexpr(rhs)
             normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
         reduced = normalized.reduced
-        if reduced.truth is not None or len(normalized.literals) < 3 or all(w == 1 for w in reduced.weights):
+        if (
+            reduced.truth is not None
+            or len(normalized.literals) < 3
+            or all(w == 1 for w in reduced.weights)
+        ):
             return None
         literals = [model._lit_to_dimacs(lit) for lit in normalized.literals]
         ids = {abs(lit) for lit in literals}
         # Preserve specialized integer and overlapping-input guard paths.
-        if any(i in model._intvar_threshold_owner_by_litid or i in model._binary_int_bits
-               or i in model._intvar_eq_owner_by_litid or -i in model._intvar_eq_owner_by_litid
-               for i in ids):
+        if any(
+            i in model._intvar_threshold_owner_by_litid
+            or i in model._binary_int_bits
+            or i in model._intvar_eq_owner_by_litid
+            or -i in model._intvar_eq_owner_by_litid
+            for i in ids
+        ):
             return None
         if any(lit.id in ids for lit in (indicator, *constraint._conditions)):
             return None
@@ -714,12 +834,21 @@ class _EncoderDispatch:
         def define(predicate):
             flag = ~predicate if invert else predicate
             positive = _EncoderDispatch.compile_lowered(
-                model, lhs, op, rhs, normalized=normalized, conditions=(flag,),
+                model,
+                lhs,
+                op,
+                rhs,
+                normalized=normalized,
+                conditions=(flag,),
             )
             opposite = constraint._negated()
             negative = _EncoderDispatch.compile_lowered(
-                model, opposite._lhs, opposite._op, opposite._rhs,
-                normalized=normalized.complement(), conditions=(~flag,),
+                model,
+                opposite._lhs,
+                opposite._op,
+                opposite._rhs,
+                normalized=normalized.complement(),
+                conditions=(~flag,),
             )
             return positive & negative
 
@@ -728,11 +857,14 @@ class _EncoderDispatch:
         flag = model._lit_to_dimacs(indicator)
         conditions = [model._lit_to_dimacs(c) for c in constraint._conditions]
         # flag <-> (all conditions -> predicate).
-        return ClauseGroup._from_dimacs_trusted(model, (
-            (dim, -flag, *(-c for c in conditions)),
-            (flag, -dim),
-            *((flag, c) for c in conditions),
-        ))
+        return ClauseGroup._from_dimacs_trusted(
+            model,
+            (
+                (dim, -flag, *(-c for c in conditions)),
+                (flag, -dim),
+                *((flag, c) for c in conditions),
+            ),
+        )
 
     @staticmethod
     def _try_reify_cardinality(model, constraint, indicator, *, normalized=None):
@@ -764,21 +896,33 @@ class _EncoderDispatch:
         thresholds = [bound, bound + 1] if comparison == "==" else [bound + 1]
         # Keep the narrow rank network at small arities and for aliased
         # inputs or an indicator that overlaps an input.
-        if bound == 1 and len(literals) >= 128 and len({
-            literal.id for literal in literals if literal.id != indicator.id
-        }) == len(literals):
+        if (
+            bound == 1
+            and len(literals) >= 128
+            and len({literal.id for literal in literals if literal.id != indicator.id})
+            == len(literals)
+        ):
             clauses, outputs = merge_thresholds(
-                model, [[lit] for lit in literals], thresholds, shared=True, _regional=True,
+                model,
+                [[lit] for lit in literals],
+                thresholds,
+                shared=True,
+                _regional=True,
             )
         else:
             clauses, outputs = _EncoderDispatch._build_sequential_ge_counter(
-                model, literals, thresholds=thresholds, shared=True,
+                model,
+                literals,
+                thresholds=thresholds,
+                shared=True,
             )
         below_next = _EncoderDispatch._negate_bool_or_lit(outputs[bound + 1])
         _EncoderDispatch._lit_implies(clauses, model, indicator, below_next)
         if comparison == "==":
             _EncoderDispatch._lit_implies(clauses, model, indicator, outputs[bound])
-            _EncoderDispatch._lit_conj_implies(clauses, model, outputs[bound], below_next, indicator)
+            _EncoderDispatch._lit_conj_implies(
+                clauses, model, outputs[bound], below_next, indicator
+            )
         else:
             _EncoderDispatch._lit_implies(clauses, model, below_next, indicator)
         return ClauseGroup(model, clauses)
@@ -809,7 +953,9 @@ class _EncoderDispatch:
                 _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, [~lit])
             return ge_cache
         if bound == n - 1:
-            _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, [~lit for lit in lits])
+            _EncoderDispatch._append_guarded_clause2(
+                clauses, model, left, right, [~lit for lit in lits]
+            )
             return ge_cache
         if ge_cache is None:
             seq_clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(model, lits)
@@ -861,7 +1007,9 @@ class _EncoderDispatch:
         return threshold <= 0 or threshold > n or threshold == n or threshold == 1
 
     @staticmethod
-    def _try_boolsum_bigm_fastpath(model: "Model", lhs: AffineSide, op: str, rhs: AffineSide) -> ClauseGroup | None:
+    def _try_boolsum_bigm_fastpath(
+        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide
+    ) -> ClauseGroup | None:
         """Encode a Boolean count with one unrestricted and one gated bound."""
         if op not in ("<=", "<", ">=", ">"):
             return None
@@ -890,12 +1038,18 @@ class _EncoderDispatch:
             if lower < 0:
                 return ClauseGroup(model, [Clause(model, [~gate])])
             if lower == 0:
-                return ClauseGroup(model, [Clause(model, [~literal, ~gate]) for literal in literals])
+                return ClauseGroup(
+                    model, [Clause(model, [~literal, ~gate]) for literal in literals]
+                )
             if lower == len(literals) - 1:
-                return ClauseGroup(model, [Clause(model, [~literal for literal in literals] + [~gate])])
+                return ClauseGroup(
+                    model, [Clause(model, [~literal for literal in literals] + [~gate])]
+                )
             return _EncoderDispatch._compile_structured_auto_leq(
-                model, [model._lit_to_dimacs(literal) for literal in literals],
-                [1] * len(literals), lower,
+                model,
+                [model._lit_to_dimacs(literal) for literal in literals],
+                [1] * len(literals),
+                lower,
             ).only_if(gate)
 
         result = compile_oriented(lhs, op, rhs)
@@ -924,8 +1078,7 @@ class _EncoderDispatch:
             sign = 1 if comparison in ("<=", "<") else -1
             strict = int(comparison in ("<", ">"))
             minimum = sign * offset + sum(
-                sign * c * (x.lb if sign * c > 0 else x.ub)
-                for x, c in items
+                sign * c * (x.lb if sign * c > 0 else x.ub) for x, c in items
             )
             false_bound = sign * constant - strict
             true_bound = false_bound + sign * weight
@@ -936,7 +1089,10 @@ class _EncoderDispatch:
             # Both branches obey the relaxed bound. The tighter branch equals
             # the domain minimum, so every term must attain its endpoint.
             group = _EncoderDispatch.compile(
-                model, main.expr * sign, "<=", PBExpr.from_item(upper),
+                model,
+                main.expr * sign,
+                "<=",
+                PBExpr.from_item(upper),
             )
             for x, coefficient in items:
                 endpoint = x.lb if sign * coefficient > 0 else x.ub
@@ -955,11 +1111,10 @@ class _EncoderDispatch:
             # Complement the Boolean count to normalize to <=.
             coefficient, bound = -coefficient, count - bound
         bound -= coefficient * (x.lb if coefficient > 0 else x.ub)
-        for k, limit in affine_leq_cuts(
-            x.ub - x.lb, abs(coefficient), count, 1, bound
-        ):
+        for k, limit in affine_leq_cuts(x.ub - x.lb, abs(coefficient), count, 1, bound):
             condition = _EncoderDispatch._int_cmp_constraint(
-                x, ">=" if coefficient > 0 else "<=",
+                x,
+                ">=" if coefficient > 0 else "<=",
                 x.lb + k if coefficient > 0 else x.ub - k,
             )
             yield condition, limit if comparison == "<=" else count - limit
@@ -976,7 +1131,9 @@ class _EncoderDispatch:
         ge_cache: _CountOutputs | None,
     ) -> _CountOutputs | None:
         """Append CNF for ``antecedent -> (a*x + sum(bool_lits) <= bound)``."""
-        for cond, rhs_bound in _EncoderDispatch._int_boolsum_cuts(x, a, bound, "<=", len(bool_lits)):
+        for cond, rhs_bound in _EncoderDispatch._int_boolsum_cuts(
+            x, a, bound, "<=", len(bool_lits)
+        ):
             ge_cache = _EncoderDispatch._emit_sum_le_gated_conj(
                 clauses, model, antecedent, cond, bool_lits, rhs_bound, ge_cache
             )
@@ -994,7 +1151,9 @@ class _EncoderDispatch:
         ge_cache: _CountOutputs | None,
     ) -> _CountOutputs | None:
         """Append CNF for ``antecedent -> (a*x + sum(bool_lits) >= bound)``."""
-        for cond, rhs_threshold in _EncoderDispatch._int_boolsum_cuts(x, a, bound, ">=", len(bool_lits)):
+        for cond, rhs_threshold in _EncoderDispatch._int_boolsum_cuts(
+            x, a, bound, ">=", len(bool_lits)
+        ):
             ge_cache = _EncoderDispatch._emit_sum_ge_gated_conj(
                 clauses, model, antecedent, cond, bool_lits, rhs_threshold, ge_cache
             )
@@ -1002,7 +1161,8 @@ class _EncoderDispatch:
 
     @staticmethod
     def _try_mixed_int_boolsum_bigm_fastpath(
-        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False) -> ClauseGroup | None:
+        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False
+    ) -> ClauseGroup | None:
         """Detect and compile ``a*x + sum(unit-bools) OP k + m*lit``.
 
         Supports the ``<=, <, >=, >`` families by enumerating ladder cuts of
@@ -1011,7 +1171,9 @@ class _EncoderDispatch:
         if op not in ("<=", "<", ">=", ">"):
             return None
 
-        def compile_oriented(main_expr: AffineSide, cmp_op: str, affine_expr: AffineSide) -> ClauseGroup | None:
+        def compile_oriented(
+            main_expr: AffineSide, cmp_op: str, affine_expr: AffineSide
+        ) -> ClauseGroup | None:
             right = affine_expr.singleton
             if right is None:
                 return None
@@ -1052,10 +1214,15 @@ class _EncoderDispatch:
                 ).only_if(gate)
 
             thresholds = set()
-            direct = (_EncoderDispatch._sum_le_bound_is_direct if cmp_op == "<=" else
-                      _EncoderDispatch._sum_ge_threshold_is_direct)
+            direct = (
+                _EncoderDispatch._sum_le_bound_is_direct
+                if cmp_op == "<="
+                else _EncoderDispatch._sum_ge_threshold_is_direct
+            )
             for bound in (b_false, b_true):
-                for _, cut in _EncoderDispatch._int_boolsum_cuts(x, a, bound, cmp_op, len(bool_lits)):
+                for _, cut in _EncoderDispatch._int_boolsum_cuts(
+                    x, a, bound, cmp_op, len(bool_lits)
+                ):
                     if not direct(len(bool_lits), cut):
                         thresholds.add(cut + 1 if cmp_op == "<=" else cut)
             cost = count_clause_upper(len(bool_lits), thresholds)
@@ -1063,7 +1230,10 @@ class _EncoderDispatch:
                 return None
             ge_cache: _CountOutputs | None
             clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(
-                model, bool_lits, thresholds=thresholds, shared=shared,
+                model,
+                bool_lits,
+                thresholds=thresholds,
+                shared=shared,
             )
             if cmp_op == "<=":
                 emit = _EncoderDispatch._emit_int_boolsum_le_gated
@@ -1076,7 +1246,9 @@ class _EncoderDispatch:
             loose, tight = (b_false, b_true) if true_tighter else (b_true, b_false)
             ge_cache = emit(clauses, model, True, x, a, bool_lits, loose, ge_cache)
             if loose != tight:
-                emit(clauses, model, lit if true_tighter else ~lit, x, a, bool_lits, tight, ge_cache)
+                emit(
+                    clauses, model, lit if true_tighter else ~lit, x, a, bool_lits, tight, ge_cache
+                )
             return ClauseGroup(model, clauses)
 
         out = compile_oriented(lhs, op, rhs)
@@ -1106,11 +1278,13 @@ class _EncoderDispatch:
             _, bound, _, affine_booleans = _affine_pb_normalization(affine, op)
             if bound != 0:
                 return None
-            return ClauseGroup(model, [
-                *(Clause(model, [~lit]) for _, lit in affine_booleans),
-                *(Clause(model, [x <= x.lb if c > 0 else x >= x.ub])
-                  for x,c in affine.items),
-            ])
+            return ClauseGroup(
+                model,
+                [
+                    *(Clause(model, [~lit]) for _, lit in affine_booleans),
+                    *(Clause(model, [x <= x.lb if c > 0 else x >= x.ub]) for x, c in affine.items),
+                ],
+            )
         if normalized is None:
             normalized = _EncoderDispatch.normalize_comparison(lhs, op, rhs)
         if normalized.comparator != "<=" or normalized.bound != 0 or not normalized.literals:
@@ -1134,18 +1308,27 @@ class _EncoderDispatch:
 
     @staticmethod
     def _build_sequential_ge_counter(
-        model: "Model", lits: Sequence[Literal], *, thresholds=None, shared=False,
+        model: "Model",
+        lits: Sequence[Literal],
+        *,
+        thresholds=None,
+        shared=False,
     ) -> tuple[list[Clause], _CountOutputs]:
         requested = range(1, len(lits) + 1) if thresholds is None else thresholds
         clauses, outputs = count_thresholds(
-            model, lits, requested, shared=shared,
+            model,
+            lits,
+            requested,
+            shared=shared,
         )
         if thresholds is None:
             return clauses, [True, *outputs.values()]
         return clauses, outputs
 
     @staticmethod
-    def _try_weighted_sum_eq_fastpath(model: "Model", lhs: AffineSide, op: str, rhs: AffineSide) -> ClauseGroup | None:
+    def _try_weighted_sum_eq_fastpath(
+        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide
+    ) -> ClauseGroup | None:
         """Encode IntVar == weighted Boolean sum with our smaller construction."""
         if op != "==":
             return None
@@ -1157,12 +1340,11 @@ class _EncoderDispatch:
             affine = integer.pure()
             if affine is None or len(affine[0]) != 1:
                 continue
-            (total, coefficient), = affine[0]
+            ((total, coefficient),) = affine[0]
             if coefficient != 1 or total.lb != 0 or affine[1] or expression.constant:
                 continue
             if len(expression.terms) < 2 or any(
-                term.coefficient <= 0
-                or term.literal.id in model._intvar_threshold_owner_by_litid
+                term.coefficient <= 0 or term.literal.id in model._intvar_threshold_owner_by_litid
                 for term in expression.terms
             ):
                 continue
@@ -1179,7 +1361,9 @@ class _EncoderDispatch:
             else:
                 pairs, constant = _EncoderDispatch._normalize_pb(lhs.expr, rhs.expr)
                 cache_key = _canonical_pb_cache_key(
-                    "==", -constant, [model._lit_to_dimacs(lit) for _, lit in pairs],
+                    "==",
+                    -constant,
+                    [model._lit_to_dimacs(lit) for _, lit in pairs],
                     [weight for weight, _ in pairs],
                 )
             cached = model._pb_clause_cache.get(cache_key)
@@ -1188,7 +1372,9 @@ class _EncoderDispatch:
 
             available, groups = set(lits), []
             used: set[int] = set()
-            complete = (tuple(group) for group, full in model._structure_facts.eo.project(available) if full)
+            complete = (
+                tuple(group) for group, full in model._structure_facts.eo.project(available) if full
+            )
             for group in sorted(complete, key=lambda g: (-len(g), g)):
                 if not used.intersection(map(abs, group)):
                     groups.append(group)
@@ -1215,7 +1401,9 @@ class _EncoderDispatch:
         return None
 
     @staticmethod
-    def _try_int_equals_unit_bool_sum_fastpath(model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False) -> ClauseGroup | None:
+    def _try_int_equals_unit_bool_sum_fastpath(
+        model: "Model", lhs: AffineSide, op: str, rhs: AffineSide, *, shared=False
+    ) -> ClauseGroup | None:
         """Detect and compile ``IntVar + c1 OP sum(unit-bools) + c2``.
 
         Supports ``OP in {==, <=, >=, <, >}`` using directional channeling:
@@ -1271,7 +1459,10 @@ class _EncoderDispatch:
                 items = [(x, 1)] + [(model.as_int(lit), -1) for lit in bool_lits]
                 return compile_binary_sum(model, items, shift - x.lb, eff_op)
             clauses, ge = _EncoderDispatch._build_sequential_ge_counter(
-                model, bool_lits, thresholds=thresholds, shared=shared,
+                model,
+                bool_lits,
+                thresholds=thresholds,
+                shared=shared,
             )
             for k in range(lo, hi + 1):
                 x_ge_k = _EncoderDispatch._int_cmp_constraint(x, ">=", k)
@@ -1307,10 +1498,15 @@ class _EncoderDispatch:
 
         return None
 
-
     @staticmethod
     def _compile_bivariate_int(
-        model: "Model", x: IntVar, a: int, y: IntVar, b: int, c_target: int, op: str,
+        model: "Model",
+        x: IntVar,
+        a: int,
+        y: IntVar,
+        b: int,
+        c_target: int,
+        op: str,
     ) -> ClauseGroup | None:
         """Compile an already recognized ``a*x + b*y OP c_target`` relation."""
         normalized = _EncoderDispatch._normalize_bivariate_to_leq(a, b, c_target, op)
@@ -1332,14 +1528,16 @@ class _EncoderDispatch:
             bound = c1 - aa * (xx.lb if aa > 0 else xx.ub) - bb * (yy.lb if bb > 0 else yy.ub)
             step_x, step_y = abs(aa), abs(bb)
             width_x, width_y = xx.ub - xx.lb, yy.ub - yy.lb
-            for k, limit in affine_leq_cuts(
-                width_x, step_x, width_y, step_y, bound
-            ):
+            for k, limit in affine_leq_cuts(width_x, step_x, width_y, step_y, bound):
                 antecedent = _EncoderDispatch._int_cmp_constraint(
                     xx, ">=" if aa > 0 else "<=", xx.lb + k if aa > 0 else xx.ub - k
                 )
-                consequent = False if limit < 0 else _EncoderDispatch._int_cmp_constraint(
-                    yy, "<=" if bb > 0 else ">=", yy.lb + limit if bb > 0 else yy.ub - limit
+                consequent = (
+                    False
+                    if limit < 0
+                    else _EncoderDispatch._int_cmp_constraint(
+                        yy, "<=" if bb > 0 else ">=", yy.lb + limit if bb > 0 else yy.ub - limit
+                    )
                 )
                 _EncoderDispatch._lit_implies(clauses, model, antecedent, consequent)
         return ClauseGroup._from_dimacs_trusted(model, clauses)
@@ -1358,9 +1556,9 @@ class _EncoderDispatch:
         ny = len(y._threshold_lits)
         delta = c_target - x.lb - y.lb + z.lb
         route = addition_encoding(nx, ny, z.ub - z.lb, delta)
-        if route == 'general':
+        if route == "general":
             return compile_sum(model, coeff_items, -delta, "<=")
-        if route == 'direct':
+        if route == "direct":
             return _EncoderDispatch._compile_trivariate_int_pairwise_leq(model, x, y, z, c_target)
         return _EncoderDispatch._compile_trivariate_int_merged_leq(model, x, y, z, c_target)
 
@@ -1385,8 +1583,10 @@ class _EncoderDispatch:
             xi = _EncoderDispatch._int_cmp_constraint(x, ">=", x.lb + i)
             for j, limit in affine_leq_cuts(ny, 1, nz, 1, remaining):
                 yj = _EncoderDispatch._int_cmp_constraint(y, ">=", y.lb + j)
-                zk = False if limit < 0 else _EncoderDispatch._int_cmp_constraint(
-                    z, ">=", z.ub - limit
+                zk = (
+                    False
+                    if limit < 0
+                    else _EncoderDispatch._int_cmp_constraint(z, ">=", z.ub - limit)
                 )
                 _EncoderDispatch._lit_conj_implies(clauses, model, xi, yj, zk)
         return ClauseGroup(model, clauses)
@@ -1405,7 +1605,9 @@ class _EncoderDispatch:
         lo = max(0, min(nsum, delta_count + 1))
         hi = min(nsum, max(0, delta_count + len(z._threshold_lits) + 1))
         clauses, sum_ge = _EncoderDispatch._build_unary_sum_ge_ladder(
-            model, x._threshold_lits, y._threshold_lits,
+            model,
+            x._threshold_lits,
+            y._threshold_lits,
             thresholds=range(max(1, lo), hi + 1),
         )
         for r in range(lo, hi + 1):
@@ -1430,15 +1632,17 @@ class _EncoderDispatch:
         integers, booleans, offset = parts
         if len(integers) != 1 or len(booleans) != 1:
             return None
-        (x, a), = integers
-        (b_lit, w), = booleans
+        ((x, a),) = integers
+        ((b_lit, w),) = booleans
         c_target = -offset  # a*x + w*b_lit OP c_target
 
         clauses: list[Clause] = []
         # Branch 1: b_lit is false => contribution 0
         _EncoderDispatch._emit_univariate_affine_gated(clauses, model, ~b_lit, x, a, op, c_target)
         # Branch 2: b_lit is true => contribution w
-        _EncoderDispatch._emit_univariate_affine_gated(clauses, model, b_lit, x, a, op, c_target - w)
+        _EncoderDispatch._emit_univariate_affine_gated(
+            clauses, model, b_lit, x, a, op, c_target - w
+        )
         return ClauseGroup(model, clauses)
 
     @staticmethod
@@ -1450,7 +1654,7 @@ class _EncoderDispatch:
         if len(integers) != 2 or len(booleans) != 1:
             return None
         (x, a), (y, b) = sorted(integers, key=lambda item: id(item[0]))
-        (bit, w), = booleans
+        ((bit, w),) = booleans
         c_target = -offset
 
         g_false = _EncoderDispatch._compile_bivariate_int(model, x, a, y, b, c_target, op)
@@ -1482,16 +1686,24 @@ class _EncoderDispatch:
         if extracted is not None:
             items, target = extracted
             if len(items) == 1:
-                (variable, coefficient), = items
+                ((variable, coefficient),) = items
                 clauses = []
                 _EncoderDispatch._emit_univariate_affine_gated(
-                    clauses, model, True, variable, coefficient, op, target,
+                    clauses,
+                    model,
+                    True,
+                    variable,
+                    coefficient,
+                    op,
+                    target,
                 )
                 return ClauseGroup(model, clauses)
             minimum = sum(c * (v.lb if c > 0 else v.ub) for v, c in items)
             # Preserve the zero-bound encoding without normalizing every threshold.
-            if op in ('<=', '<') and target - (op == '<') == minimum:
-                zero = _EncoderDispatch._try_nonnegative_zero_leq_fastpath(model, lhs.expr, op, rhs.expr, normalized=normalized)
+            if op in ("<=", "<") and target - (op == "<") == minimum:
+                zero = _EncoderDispatch._try_nonnegative_zero_leq_fastpath(
+                    model, lhs.expr, op, rhs.expr, normalized=normalized
+                )
                 if zero is not None:
                     return zero
             if len(items) == 2:
@@ -1500,11 +1712,15 @@ class _EncoderDispatch:
             if len(items) == 3:
                 return _EncoderDispatch._try_trivariate_int_fastpath(model, extracted, op)
             return None
-        parts = _EncoderDispatch._extract_affine_parts(model, lhs.expr - rhs.expr, allow_booleans=True)
+        parts = _EncoderDispatch._extract_affine_parts(
+            model, lhs.expr - rhs.expr, allow_booleans=True
+        )
         result = _EncoderDispatch._try_univariate_with_bool_fastpath(model, op, parts)
         if result is not None:
             return result
-        result = _EncoderDispatch._try_nonnegative_zero_leq_fastpath(model, lhs.expr, op, rhs.expr, normalized=normalized)
+        result = _EncoderDispatch._try_nonnegative_zero_leq_fastpath(
+            model, lhs.expr, op, rhs.expr, normalized=normalized
+        )
         if result is not None:
             return result
         return _EncoderDispatch._try_bivariate_with_bool_fastpath(model, op, parts)
@@ -1514,18 +1730,33 @@ class _EncoderDispatch:
         """One priority list shared by eager posting and explicit compilation."""
         lhs, rhs = analyze_affine_side(model, lhs), analyze_affine_side(model, rhs)
         for compiler, label in (
-            (partial(_EncoderDispatch._try_unary_adder_eq_fastpath, shared=shared), "fast_unary_adder_eq"),
+            (
+                partial(_EncoderDispatch._try_unary_adder_eq_fastpath, shared=shared),
+                "fast_unary_adder_eq",
+            ),
             (_EncoderDispatch._try_weighted_sum_eq_fastpath, None),
-            (partial(_EncoderDispatch._try_int_equals_unit_bool_sum_fastpath, shared=shared), "fast_boolsum"),
+            (
+                partial(_EncoderDispatch._try_int_equals_unit_bool_sum_fastpath, shared=shared),
+                "fast_boolsum",
+            ),
             (_EncoderDispatch._try_boolsum_bigm_fastpath, "fast_boolsum_bigm"),
-            (partial(_EncoderDispatch._try_mixed_int_boolsum_bigm_fastpath, shared=shared), "fast_mixed_bigm"),
+            (
+                partial(_EncoderDispatch._try_mixed_int_boolsum_bigm_fastpath, shared=shared),
+                "fast_mixed_bigm",
+            ),
             (_EncoderDispatch._try_integer_sum_bigm_fastpath, None),
-            (partial(_EncoderDispatch._try_small_integer_fastpath, normalized=normalized), "fast_integer"),
+            (
+                partial(_EncoderDispatch._try_small_integer_fastpath, normalized=normalized),
+                "fast_integer",
+            ),
         ):
             group = compiler(model, lhs, op, rhs)
             if group is not None:
                 if trace and label is not None:
-                    model._debug(model.DEBUG_COMPILE, f"encode path={label} op={op} clauses={len(group._enforcement_rows())}")
+                    model._debug(
+                        model.DEBUG_COMPILE,
+                        f"encode path={label} op={op} clauses={len(group._enforcement_rows())}",
+                    )
                 return group
         return None
 
@@ -1542,9 +1773,7 @@ class _EncoderDispatch:
             items = affine.items
             if len(items) >= 2 and any(x.ub - x.lb > 1 for x, _ in items):
                 constant = affine.constant
-                cmp_op, sum_bound = _EncoderDispatch._bound_from_zero_compare(
-                    op, constant
-                )
+                cmp_op, sum_bound = _EncoderDispatch._bound_from_zero_compare(op, constant)
                 scale = abs(items[0][1])
                 if not affine.overlapping and all(abs(c) == scale for _, c in items):
                     return compile_sum(model, items, -sum_bound, cmp_op)
@@ -1553,33 +1782,57 @@ class _EncoderDispatch:
         return None
 
     @staticmethod
-    def compile_lowered(model, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()):
+    def compile_lowered(
+        model, lhs, op, rhs, *, normalized=None, specialized_checked=False, conditions=()
+    ):
         return _EncoderDispatch._compile_lowered(
-            model, lhs, op, rhs, normalized=normalized,
-            specialized_checked=specialized_checked, conditions=conditions,
+            model,
+            lhs,
+            op,
+            rhs,
+            normalized=normalized,
+            specialized_checked=specialized_checked,
+            conditions=conditions,
         )
 
     @staticmethod
     def compile_template(model, lhs, op, rhs, *, normalized=None, specialized_checked=False):
         result = _EncoderDispatch._compile_lowered(
-            model, lhs, op, rhs, normalized=normalized,
-            specialized_checked=specialized_checked, track_enforcement=True,
+            model,
+            lhs,
+            op,
+            rhs,
+            normalized=normalized,
+            specialized_checked=specialized_checked,
+            track_enforcement=True,
         )
         if isinstance(result, CompiledConstraint):
             return result
         return CompiledConstraint.from_group(result)
 
     @staticmethod
-    def _compile_lowered(model, lhs, op, rhs, *, normalized=None, specialized_checked=False,
-                         conditions=(), track_enforcement=False):
+    def _compile_lowered(
+        model,
+        lhs,
+        op,
+        rhs,
+        *,
+        normalized=None,
+        specialized_checked=False,
+        conditions=(),
+        track_enforcement=False,
+    ):
         def guarded(group):
             for condition in conditions:
                 group = group.only_if(condition)
             return group
+
         if uses_binary_integer(model, lhs, rhs):
             return guarded(compile_binary_integer_pb(model, lhs, op, rhs, normalized=normalized))
         if not specialized_checked:
-            specialized = _EncoderDispatch.try_specialized(model, lhs, op, rhs, trace=True, normalized=normalized)
+            specialized = _EncoderDispatch.try_specialized(
+                model, lhs, op, rhs, trace=True, normalized=normalized
+            )
             if specialized is not None:
                 return guarded(specialized)
 
@@ -1595,12 +1848,19 @@ class _EncoderDispatch:
         cmp_op = normalized.comparator
         reduced = normalized.reduced
         if reduced.truth is not None:
-            return guarded(ClauseGroup(model, [Clause(model, [model._get_bool_constant_literal(reduced.truth)])]))
+            return guarded(
+                ClauseGroup(
+                    model, [Clause(model, [model._get_bool_constant_literal(reduced.truth)])]
+                )
+            )
         weights, bound = reduced.weights, reduced.bound
 
         # Cardinality fast path: all coefficients are unit.
         if all(w == 1 for w in weights):
-            model._debug(model.DEBUG_COMPILE, f"encode path=structured_card_auto op={cmp_op} bound={bound} n={len(normalized.literals)}")
+            model._debug(
+                model.DEBUG_COMPILE,
+                f"encode path=structured_card_auto op={cmp_op} bound={bound} n={len(normalized.literals)}",
+            )
         else:
             model._debug(
                 model.DEBUG_COMPILE,
@@ -1611,14 +1871,27 @@ class _EncoderDispatch:
         lits = [model._lit_to_dimacs(lit) for lit in oriented]
         if comparator == "<=":
             if track_enforcement:
-                return model._compiled_pb_from_encoding(_ModelPBCompiler._compile_prepared(
-                    lits, list(weights), bound, "<=", model._structure_facts,
-                    model._top_id(), track_enforcement=True,
-                ))
+                return model._compiled_pb_from_encoding(
+                    _ModelPBCompiler._compile_prepared(
+                        lits,
+                        list(weights),
+                        bound,
+                        "<=",
+                        model._structure_facts,
+                        model._top_id(),
+                        track_enforcement=True,
+                    )
+                )
             return _EncoderDispatch._compile_structured_auto_leq(
-                model, lits, weights, bound, **({"conditions": conditions} if conditions else {}),
+                model,
+                lits,
+                weights,
+                bound,
+                **({"conditions": conditions} if conditions else {}),
             )
         elif comparator == "==":
-            return guarded(_EncoderDispatch._compile_structured_auto_eq(model, lits, weights, bound))
+            return guarded(
+                _EncoderDispatch._compile_structured_auto_eq(model, lits, weights, bound)
+            )
         else:
             raise ValueError(f"Unsupported PB op {cmp_op!r}")

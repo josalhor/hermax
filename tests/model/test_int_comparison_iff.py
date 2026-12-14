@@ -8,12 +8,15 @@ import pytest
 from hermax.model import Model
 
 
-@pytest.mark.parametrize("domains", [((0, 3), (0, 3)), ((-2, 1), (0, 2)),
-                                  ((0, 1), (3, 4)), ((1, 1), (1, 1))])
+@pytest.mark.parametrize(
+    "domains", [((0, 3), (0, 3)), ((-2, 1), (0, 2)), ((0, 1), (3, 4)), ((1, 1), (1, 1))]
+)
 @pytest.mark.parametrize("negated", [False, True])
 def test_int_disequality_iff_truth_table(domains, negated):
     (lo_x, hi_x), (lo_y, hi_y) = domains
-    for xv, yv, bv in itertools.product(range(lo_x, hi_x + 1), range(lo_y, hi_y + 1), (False, True)):
+    for xv, yv, bv in itertools.product(
+        range(lo_x, hi_x + 1), range(lo_y, hi_y + 1), (False, True)
+    ):
         m = Model()
         x, y = m.int("x", lo_x, hi_x), m.int("y", lo_y, hi_y)
         b = m.bool("b")

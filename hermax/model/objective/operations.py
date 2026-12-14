@@ -18,9 +18,7 @@ if TYPE_CHECKING:
     from ..core import Model
 
 
-def apply_soft_weights(
-    model: "Model", updates: dict[int, int], additions=()
-) -> dict[int, int]:
+def apply_soft_weights(model: "Model", updates: dict[int, int], additions=()) -> dict[int, int]:
     """Apply one batch, restoring its weights if the backend fails."""
     hard0, soft0 = len(model._hard), len(model._soft_store.rows)
     previous = {sid: model._soft_store.rows[model._soft_store.index_of(sid)][0] for sid in updates}
@@ -32,9 +30,7 @@ def apply_soft_weights(
             created[dim] = model._append_soft_entry(weight, Clause(model, [literal]))
         for sid, weight in updates.items():
             if weight != previous[sid]:
-                model._set_soft_weight_internal(
-                    sid, weight, allow_zero=True, allow_when_sat=True
-                )
+                model._set_soft_weight_internal(sid, weight, allow_zero=True, allow_when_sat=True)
         model._inc_state.route_deltas(hard0, soft0)
     except Exception:
         # The backend may have accepted a change before raising. Rebuild it on
@@ -98,19 +94,16 @@ def prepare_objective(model: "Model", constraint) -> PBExpr | IntVar:
         ) from exc
     if expr._model is not None and expr._model is not model:
         raise ValueError("Variables belong to different models.")
-    return PBExpr(
-        model, list(expr.terms), expr.constant, int_terms=list(expr.int_terms)
-    )
+    return PBExpr(model, list(expr.terms), expr.constant, int_terms=list(expr.int_terms))
 
 
 def normalize_objective(model: "Model", constraint, *, weight):
-    return normalize_prepared_objective(
-        model, prepare_objective(model, constraint), weight=weight
-    )
+    return normalize_prepared_objective(model, prepare_objective(model, constraint), weight=weight)
 
 
 def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weight):
     if model._objective_precision_decimals is not None:
+
         def quantize(coefficient):
             if not coefficient:
                 return 0
@@ -124,12 +117,15 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
             for integer_coefficient, integer in expr.int_terms:
                 old, _ = integer_coefficients.get(id(integer), (0, integer))
                 integer_coefficients[id(integer)] = (old + integer_coefficient, integer)
-            lowered = lower_integer_objective(PBExpr(
+            lowered = lower_integer_objective(
+                PBExpr(
+                    model,
+                    [Term(quantize(t.coefficient), t.literal) for t in expr.terms],
+                    quantize(expr.constant),
+                    int_terms=[(quantize(c), x) for c, x in integer_coefficients.values()],
+                ),
                 model,
-                [Term(quantize(t.coefficient), t.literal) for t in expr.terms],
-                quantize(expr.constant),
-                int_terms=[(quantize(c), x) for c, x in integer_coefficients.values()],
-            ), model)
+            )
         weight = 1
     else:
         lowered = lower_integer_objective(expr, model)
@@ -153,9 +149,7 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
     if isinstance(offset, float) and not math.isfinite(offset):
         raise ValueError("Objective weight must be finite.")
     if offset < 0 and not model._allow_negative_objective_offsets:
-        raise ValueError(
-            "Negative objective offsets are not supported by current model policy."
-        )
+        raise ValueError("Negative objective offsets are not supported by current model policy.")
 
     # A positive constant is represented by an always-violated soft unit.
     if offset > 0:
@@ -167,7 +161,9 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
 
 def _prepare_weighted_term(model: "Model", expression, weight):
     snapshot = prepare_objective(model, expression)
-    weights, offset = normalize_prepared_objective(model, snapshot, weight=weight) if weight else ({}, 0)
+    weights, offset = (
+        normalize_prepared_objective(model, snapshot, weight=weight) if weight else ({}, 0)
+    )
     return snapshot, weights, offset
 
 
@@ -207,9 +203,27 @@ class ObjectiveTerm:
 class SoftRef:
     """Reference handle returned by :meth:`Model.obj.add_soft`."""
 
-    __slots__ = ("group_id", "soft_ids", "_objective", "_generation", "_weight", "_constraint", "_precision", "_scaled_weight")
+    __slots__ = (
+        "group_id",
+        "soft_ids",
+        "_objective",
+        "_generation",
+        "_weight",
+        "_constraint",
+        "_precision",
+        "_scaled_weight",
+    )
 
-    def __init__(self, group_id: int, soft_ids: Sequence[int], *, objective=None, weight=0, scaled_weight=0, constraint=None):
+    def __init__(
+        self,
+        group_id: int,
+        soft_ids: Sequence[int],
+        *,
+        objective=None,
+        weight=0,
+        scaled_weight=0,
+        constraint=None,
+    ):
         self.group_id = int(group_id)
         self.soft_ids = tuple(int(s) for s in soft_ids)
         self._objective = objective
@@ -217,11 +231,15 @@ class SoftRef:
         self._weight = weight
         self._constraint = constraint
         self._scaled_weight = scaled_weight
-        self._precision = objective._model._objective_precision_decimals if objective is not None else None
+        self._precision = (
+            objective._model._objective_precision_decimals if objective is not None else None
+        )
 
     def _check_active(self):
         if self._objective is None or self._generation != self._objective._generation:
-            raise ValueError("This soft preference was cleared or replaced, or has no active objective.")
+            raise ValueError(
+                "This soft preference was cleared or replaced, or has no active objective."
+            )
         if self._precision != self._objective._model._objective_precision_decimals:
             raise ValueError("Objective precision changed; recreate this legacy preference handle.")
 
@@ -229,7 +247,6 @@ class SoftRef:
     def weight(self):
         self._check_active()
         return self._weight
-
 
     def __iter__(self):
         return iter(self.soft_ids)
@@ -280,7 +297,8 @@ class _ObjectiveProxy:
     def _apply_lit_weights(self, lit_weights: dict[int, int | float], offset: int | float):
         m = self._model
         updates = {
-            sid: 0 for sid in m._soft_store.ids
+            sid: 0
+            for sid in m._soft_store.ids
             if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
         }
         selected, additions = self._plan_lit_weights(lit_weights)
@@ -303,7 +321,7 @@ class _ObjectiveProxy:
             if old_weight == new_weight:
                 continue
             sid = self._lit_to_sid.get(dim)
-            index = (m._soft_store.index_of(sid) if m._soft_store.contains(sid) else None)
+            index = m._soft_store.index_of(sid) if m._soft_store.contains(sid) else None
             current = m._soft_store.rows[index][0] if index is not None else 0
             targets[dim] = (current - old_weight) + new_weight
         updates, additions = self._plan_lit_weights(targets)
@@ -319,7 +337,9 @@ class _ObjectiveProxy:
         validate_numeric_objective(self._model, constraint)
         _scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         norm_weight = raw if self._model._objective_precision_decimals is not None else _scaled
-        weights, offset = self._normalize_expr(constraint, weight=norm_weight) if norm_weight else ({}, 0)
+        weights, offset = (
+            self._normalize_expr(constraint, weight=norm_weight) if norm_weight else ({}, 0)
+        )
         return self._apply_lit_weights(weights, offset)
 
     def add(self, expression, *, weight=1) -> ObjectiveTerm:
@@ -351,7 +371,9 @@ class _ObjectiveProxy:
         scaled, raw = m._coerce_soft_weight(weight, allow_zero=True)
         value = raw if m._objective_precision_decimals is not None else scaled
         snapshot, weights, offset = _prepare_weighted_term(self._model, term._expression, value)
-        self._change_lit_weights(weights, offset, old_weights=term._weights, old_offset=term._offset)
+        self._change_lit_weights(
+            weights, offset, old_weights=term._weights, old_offset=term._offset
+        )
         term._expression = snapshot
         term._weight, term._weights, term._offset = value, weights, offset
 
@@ -360,7 +382,8 @@ class _ObjectiveProxy:
         warnings.warn(
             "add_soft() is deprecated. For a literal preference use obj.add(~literal, weight=w); "
             "for a compound condition, reify it with iff() and minimize the negated indicator.",
-            FutureWarning, stacklevel=2,
+            FutureWarning,
+            stacklevel=2,
         )
         return self._add_preference(constraint, weight)
 
@@ -373,16 +396,26 @@ class _ObjectiveProxy:
             return SoftRef(gid, [], objective=self, weight=raw_w, constraint=constraint)
         if not scaled_w:
             constraint = m._as_clausegroup(constraint)
-        gid, sids = m._add_soft(scaled_w, constraint, dedup=bool(m._soft_dedup_enabled), raw_weight=raw_w)
+        gid, sids = m._add_soft(
+            scaled_w, constraint, dedup=bool(m._soft_dedup_enabled), raw_weight=raw_w
+        )
         # An empty soft group is permanently satisfied, even if its source is mutated.
-        return SoftRef(gid, sids, objective=self,
-                       weight=raw_w if m._objective_precision_decimals is not None else scaled_w,
-                       scaled_weight=scaled_w, constraint=True if not sids else None)
+        return SoftRef(
+            gid,
+            sids,
+            objective=self,
+            weight=raw_w if m._objective_precision_decimals is not None else scaled_w,
+            scaled_weight=scaled_w,
+            constraint=True if not sids else None,
+        )
 
     def update_soft(self, target, new_weight):
         """Deprecated: use obj.update(ref, weight=new_weight)."""
-        warnings.warn("update_soft() is deprecated; use obj.update(ref, weight=new_weight).",
-                      FutureWarning, stacklevel=2)
+        warnings.warn(
+            "update_soft() is deprecated; use obj.update(ref, weight=new_weight).",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._model._coerce_soft_weight(new_weight, allow_zero=False)
         self._reweight_soft(target, new_weight)
 
@@ -402,8 +435,12 @@ class _ObjectiveProxy:
         for sid in target.soft_ids:
             idx = m._soft_store.index_of(sid)
             current = m._soft_store.rows[idx][0]
-            m._set_soft_weight_internal(sid, current - target._scaled_weight + scaled,
-                                       allow_zero=True, allow_when_sat=target._scaled_weight == 0)
+            m._set_soft_weight_internal(
+                sid,
+                current - target._scaled_weight + scaled,
+                allow_zero=True,
+                allow_when_sat=target._scaled_weight == 0,
+            )
             m._soft_store.raw_weights[idx] += raw - target._weight
         target._weight = raw if m._objective_precision_decimals is not None else scaled
         target._scaled_weight = scaled
@@ -411,10 +448,14 @@ class _ObjectiveProxy:
     def clear(self):
         """Clear all numeric costs and soft preferences."""
         m = self._model
-        apply_soft_weights(m, {
-            sid: 0 for sid in m._soft_store.ids
-            if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
-        })
+        apply_soft_weights(
+            m,
+            {
+                sid: 0
+                for sid in m._soft_store.ids
+                if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
+            },
+        )
         self._has_numeric_weights = False
         self._offset = 0
         self._generation += 1
@@ -466,7 +507,11 @@ class _TierObjectiveProxy:
         validate_numeric_objective(self._model, expression)
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
-        if self._model._objective_precision_decimals is None and isinstance(value, float) and not value.is_integer():
+        if (
+            self._model._objective_precision_decimals is None
+            and isinstance(value, float)
+            and not value.is_integer()
+        ):
             raise ValueError("Fractional tier weights require objective precision.")
         snapshot, weights, offset = _prepare_weighted_term(self._model, expression, value)
         if not value:
@@ -488,23 +533,33 @@ class _TierObjectiveProxy:
         self._reweight_term(term, weight)
 
     def _reweight_term(self, term, weight):
-        if self._model._objective_precision_decimals is None and isinstance(weight, float) and not weight.is_integer():
-            raise ValueError("Fractional updates require objective precision; call set_objective_precision().")
+        if (
+            self._model._objective_precision_decimals is None
+            and isinstance(weight, float)
+            and not weight.is_integer()
+        ):
+            raise ValueError(
+                "Fractional updates require objective precision; call set_objective_precision()."
+            )
         scaled, raw = self._model._coerce_soft_weight(weight, allow_zero=True)
         value = raw if self._model._objective_precision_decimals is not None else scaled
         snapshot, weights, offset = _prepare_weighted_term(self._model, term._expression, value)
         entry = self._ensure_tier(term._tier)
         for dim in term._weights.keys() | weights.keys():
-            entry["lit_weights"][dim] = (entry["lit_weights"].get(dim, 0)
-                                        + weights.get(dim, 0) - term._weights.get(dim, 0))
+            entry["lit_weights"][dim] = (
+                entry["lit_weights"].get(dim, 0) + weights.get(dim, 0) - term._weights.get(dim, 0)
+            )
         entry["offset"] += offset - term._offset
         term._expression = snapshot
         term._weight, term._weights, term._offset = value, weights, offset
 
     def add_soft(self, constraint, weight=1, *, tier=0):
         """Deprecated: reify the condition and add its negated indicator as a cost."""
-        warnings.warn("add_soft() is deprecated; use tier_obj.add(~indicator, weight=w, tier=t).",
-                      FutureWarning, stacklevel=2)
+        warnings.warn(
+            "add_soft() is deprecated; use tier_obj.add(~indicator, weight=w, tier=t).",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._check_exclusive()
         # Validate all arguments before compiling the condition.
         prepare_soft_preference(self._model, constraint, weight)
@@ -531,8 +586,10 @@ class _TierObjectiveProxy:
         return self.add(penalty, weight=weight, tier=tier)
 
     def __getitem__(self, key):
-        raise TypeError("Weighted tier_obj indexing is no longer supported. "
-                        "Use tier_obj.add(expression, weight=w, tier=t) or set_lexicographic().")
+        raise TypeError(
+            "Weighted tier_obj indexing is no longer supported. "
+            "Use tier_obj.add(expression, weight=w, tier=t) or set_lexicographic()."
+        )
 
     def __setitem__(self, key, value):
         self[key]
@@ -575,6 +632,7 @@ class _TierObjectiveProxy:
 
     def _scaled_cost(self, lit_weights, offset, assignment):
         return offset + sum(
-            weight for dim, weight in lit_weights.items()
+            weight
+            for dim, weight in lit_weights.items()
             if not assignment[self._model._dimacs_to_lit(dim)]
         )

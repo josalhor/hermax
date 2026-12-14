@@ -4,6 +4,7 @@ The parent owns the public IPAMIR state; the worker creates a fresh native
 formula from its journal. In particular, a replaceable unit preference is
 never sent as multiple weighted clauses to an append-only native API.
 """
+
 from __future__ import annotations
 
 import importlib

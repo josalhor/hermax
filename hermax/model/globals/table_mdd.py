@@ -2,6 +2,7 @@
 
 Only packed values are considered here; no speculative SAT allocation.
 """
+
 from __future__ import annotations
 
 from collections import Counter
@@ -34,8 +35,11 @@ class _Diagram:
 
     def compact_paths(self, rows: int, width: int):
         """Return a bounded cover of singleton/full-domain patterns."""
-        if (self.path_count > rows // 2 or self.path_cells > rows * width // 2
-                or self.path_count + self.path_cells > _MAX_PATH_CELLS):
+        if (
+            self.path_count > rows // 2
+            or self.path_cells > rows * width // 2
+            or self.path_count + self.path_cells > _MAX_PATH_CELLS
+        ):
             return None
         paths = []
         stack: list[tuple[int, tuple[tuple[int, int], ...]]] = [(self.root, ())]
@@ -53,9 +57,10 @@ class _Diagram:
     def prefer_paths(self) -> bool:
         # Only replace the circuit with row selectors for a substantial
         # further saving. One pattern is an ordinary conjunction of literals.
-        return (self.path_count == 1
-                or (self.path_cells + 1 + self.path_count <= self.clauses // 2
-                    and self.path_count <= self.variables // 2))
+        return self.path_count == 1 or (
+            self.path_cells + 1 + self.path_count <= self.clauses // 2
+            and self.path_count <= self.variables // 2
+        )
 
 
 class _BudgetExceeded(Exception):
@@ -100,8 +105,9 @@ class _DiagramBuilder:
     def _intern(self, column: int) -> int:
         arcs = tuple(sorted(self.frontier[column].items()))
         # Eliminate a layer only if every legal value leads to the same child.
-        if (len(arcs) == self.table.columns[column].size
-                and all(child == arcs[0][1] for _, child in arcs)):
+        if len(arcs) == self.table.columns[column].size and all(
+            child == arcs[0][1] for _, child in arcs
+        ):
             return arcs[0][1]
         existing = self.unique[column].get(arcs)
         if existing is not None:
@@ -115,23 +121,26 @@ class _DiagramBuilder:
                 self.variables += 1
         self._charge_or(len(by_child))
         self.arcs += len(arcs)
-        if (len(self.nodes) - 2 >= _MAX_NODES or self.arcs > _MAX_ARCS
-                or self.clauses > self.clause_limit
-                or self.literals > self.literal_limit
-                or self.variables > self.variable_limit):
+        if (
+            len(self.nodes) - 2 >= _MAX_NODES
+            or self.arcs > _MAX_ARCS
+            or self.clauses > self.clause_limit
+            or self.literals > self.literal_limit
+            or self.variables > self.variable_limit
+        ):
             raise _BudgetExceeded
         index = len(self.nodes)
         self.nodes.append(_Node(column, arcs))
         self.unique[column][arcs] = index
         # Count paths without expanding them. Counts only increase towards
         # the root, so saturation cannot hide a valid win.
-        self.path_counts.append(min(
-            _MAX_PATH_CELLS + 1, sum(self.path_counts[c] for _, c in arcs)
-        ))
-        self.path_cells.append(min(
-            _MAX_PATH_CELLS + 1,
-            sum(self.path_cells[c] + self.path_counts[c] for _, c in arcs),
-        ))
+        self.path_counts.append(min(_MAX_PATH_CELLS + 1, sum(self.path_counts[c] for _, c in arcs)))
+        self.path_cells.append(
+            min(
+                _MAX_PATH_CELLS + 1,
+                sum(self.path_cells[c] + self.path_counts[c] for _, c in arcs),
+            )
+        )
         return index
 
     def build(self, ordered: list[int]) -> _Diagram:
@@ -155,8 +164,14 @@ class _DiagramBuilder:
             self._add_arc(column - 1, self.table.digit(previous, column - 1), child)
             self._clear(column)
         root = self._intern(0)
-        return _Diagram(tuple(self.nodes), root, self.clauses, self.variables,
-                        self.path_counts[root], self.path_cells[root])
+        return _Diagram(
+            tuple(self.nodes),
+            root,
+            self.clauses,
+            self.variables,
+            self.path_counts[root],
+            self.path_cells[root],
+        )
 
 
 def build_diagram(table: _TableRows, ordered: list[int]) -> _Diagram | None:

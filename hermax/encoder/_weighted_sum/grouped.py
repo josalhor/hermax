@@ -1,4 +1,5 @@
 """Compress interchangeable Boolean terms before building a support graph."""
+
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,7 +21,9 @@ class GroupedPlan:
 
 
 def plan_grouped(
-    lits: Sequence[int], weights: Sequence[int], upper: int,
+    lits: Sequence[int],
+    weights: Sequence[int],
+    upper: int,
     exactly_one: Sequence[Sequence[int]] = (),
 ) -> GroupedPlan | None:
     """Count equal-weight inputs, retaining existing exactly-one choice layers."""
@@ -49,24 +52,31 @@ def plan_grouped(
     natural = tuple(range(len(cost_layers)))
     orders = [natural]
     for key in (lambda i: max(cost_layers[i]), lambda i: len(cost_layers[i])):
-        orders.extend(
-            tuple(sorted(natural, key=key, reverse=reverse))
-            for reverse in (False, True)
-        )
+        orders.extend(tuple(sorted(natural, key=key, reverse=reverse)) for reverse in (False, True))
     plans = []
     for order in dict.fromkeys(orders):
         states, edges, variables, clauses = graph_bounds([cost_layers[i] for i in order], upper)
         variables += private_vars
         clauses += private_clauses
         cost = SizeBounds(variables, clauses)
-        plans.append(GroupedPlan(
-            tuple(choices), tuple(specs), order, shift, states, edges, cost,
-        ))
+        plans.append(
+            GroupedPlan(
+                tuple(choices),
+                tuple(specs),
+                order,
+                shift,
+                states,
+                edges,
+                cost,
+            )
+        )
     return min(plans, key=lambda p: (p.cost.clauses, p.cost.auxiliary_variables), default=None)
 
 
 def encode_grouped(
-    plan: GroupedPlan, thresholds: Sequence[int], top_id: int,
+    plan: GroupedPlan,
+    thresholds: Sequence[int],
+    top_id: int,
     values: Mapping[int, int] | None = None,
 ) -> CNFBuilder:
     """Connect each group's exact count to the shared weighted-sum graph."""
@@ -78,13 +88,15 @@ def encode_grouped(
         for a, b in zip(outputs, outputs[1:]):
             cnf.add(negate(b), a)
         count_values = [negate(outputs[0])]
-        count_values.extend(
-            network.conjunction(a, negate(b)) for a, b in zip(outputs, outputs[1:])
-        )
+        count_values.extend(network.conjunction(a, negate(b)) for a, b in zip(outputs, outputs[1:]))
         count_values.append(outputs[-1])
         layers.append(tuple((literal, weight * k) for k, literal in enumerate(count_values)))
     graph_plan = GraphPlan(
-        tuple(layers[i] for i in plan.order), plan.shift, plan.states, plan.edges, plan.cost,
+        tuple(layers[i] for i in plan.order),
+        plan.shift,
+        plan.states,
+        plan.edges,
+        plan.cost,
     )
     graph = encode_graph(graph_plan, thresholds, cnf.nv, values)
     cnf.clauses.extend(graph.clauses)

@@ -61,9 +61,12 @@ def _direct_clauses(rows, bound, comparator):
                 yield clause
                 continue
             row = chains[index]
-            for count in range(max(0, remaining - capacity[index + 1]), min(len(row), remaining) + 1):
-                stack.append((index + 1, remaining - count,
-                              clause + (-row[count - 1],) if count else clause))
+            for count in range(
+                max(0, remaining - capacity[index + 1]), min(len(row), remaining) + 1
+            ):
+                stack.append(
+                    (index + 1, remaining - count, clause + (-row[count - 1],) if count else clause)
+                )
 
 
 @dataclass(frozen=True)
@@ -99,15 +102,24 @@ def _tree_plan(widths, bound, comparator, cap):
         else:
             width = upper - lower
             if max(a, b, width) <= 31:
-                clauses = direct_clause_count([a, b, width], upper - left.lower - right.lower, "==", cap)
+                clauses = direct_clause_count(
+                    [a, b, width], upper - left.lower - right.lower, "==", cap
+                )
                 variables = width
             else:
                 clauses = _merge_clause_upper(a, b, equality=True) + 2 * (a + b + 2)
                 variables = width + 2 * _unary_merge_comparator_count(a, b)
             clauses += max(0, width - 1)
-        return _Tree(begin, end, lower, upper,
-                     clauses + left.clauses + right.clauses,
-                     variables + left.variables + right.variables, left, right)
+        return _Tree(
+            begin,
+            end,
+            lower,
+            upper,
+            clauses + left.clauses + right.clauses,
+            variables + left.variables + right.variables,
+            left,
+            right,
+        )
 
     return node(0, len(widths), root=True)
 
@@ -143,7 +155,9 @@ def encode_tree(model, items, orientations, bound, comparator, tree):
     def build(node, root=False):
         if node.left is None:
             owner = items[node.begin][0]
-            return PBExpr.from_item(owner - owner.lb if orientations[node.begin] > 0 else owner.ub - owner)
+            return PBExpr.from_item(
+                owner - owner.lb if orientations[node.begin] > 0 else owner.ub - owner
+            )
         left, right = build(node.left), build(node.right)
         if root:
             condition = left + right == bound if comparator == "==" else left + right <= bound

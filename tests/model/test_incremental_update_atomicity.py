@@ -1,4 +1,3 @@
-
 import pytest
 
 from hermax.model import Model

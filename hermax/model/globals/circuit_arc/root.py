@@ -5,6 +5,7 @@ ALENEX 2017, DOI 10.1137/1.9781611974768.4. Complexity O(n+m) in the
 word-RAM model, conditional on the static-tree backend bound. No SAT calls.
 Graph inputs use dense vertex IDs and consistent forward/reverse adjacency.
 """
+
 from .linear_graph import (
     _buckets as _strict_buckets,
     _dominators as _strict_dominators,
@@ -13,6 +14,7 @@ from .linear_graph import (
 )
 
 DEFAULT_WORK_FACTOR = 8
+
 
 def _cost(k):
     return k * (k - 1) if k >= 3 else 0
@@ -91,7 +93,7 @@ def _tree(parent, root=0):
         order.append(u)
         stack.extend(reversed(children[u]))
     if len(order) != n:
-        raise ValueError('Expected a tree spanning the SCC')
+        raise ValueError("Expected a tree spanning the SCC")
     position = [0] * n
     size = [1] * n
     for i, u in enumerate(order):
@@ -286,7 +288,8 @@ class _TreeLinks:
     Path halving is cheap. When a budget is specified, count the actual
     number of pointer hops and stop before superlinear work accumulates.
     """
-    __slots__ = ('rep', 'budget')
+
+    __slots__ = ("rep", "budget")
 
     def __init__(self, n, budget=None):
         self.rep = list(range(n))
@@ -476,7 +479,9 @@ def _strong_scores(graph, reverse, dfs=None, rdf=None, base=None, work_factor=DE
             break
     if len(candidates) <= 2:
         scores = [_cost(n - 1)] * n
-        scores[0] = sum(_cost(len(g)) for g in (base if base is not None else _components(graph, reverse, 0)))
+        scores[0] = sum(
+            _cost(len(g)) for g in (base if base is not None else _components(graph, reverse, 0))
+        )
         for v in candidates:
             scores[v] = sum(_cost(len(g)) for g in _components(graph, reverse, v))
         return scores
@@ -496,8 +501,10 @@ def _strong_scores(graph, reverse, dfs=None, rdf=None, base=None, work_factor=DE
     f = _descendant_values(d, h, hs, dt[1])
     fr = _descendant_values(dr, hr, hrs, rt[1])
     common_n, common_f = _common_values(d, dr, h, hs, dt, rt)
-    return [f[v] + fr[v] - common_f[v] + _cost(n - dt[3][v] - rt[3][v] + common_n[v] + 1)
-            for v in range(n)]
+    return [
+        f[v] + fr[v] - common_f[v] + _cost(n - dt[3][v] - rt[3][v] + common_n[v] + 1)
+        for v in range(n)
+    ]
 
 
 def _root_scores(outgoing, incoming, *, work_factor=DEFAULT_WORK_FACTOR):
@@ -543,14 +550,15 @@ def _choose_root_impl(outgoing, incoming, components, *, work_factor=DEFAULT_WOR
         else:
             rdf = _dfs(incoming)
             if len(rdf[1]) == n:
-                scores = _strong_scores(outgoing, incoming, dfs, rdf, components, work_factor=work_factor)
+                scores = _strong_scores(
+                    outgoing, incoming, dfs, rdf, components, work_factor=work_factor
+                )
             else:
                 scores = _root_scores(outgoing, incoming, work_factor=work_factor)
     else:
         scores = _root_scores(outgoing, incoming, work_factor=work_factor)
     root = min(range(n), key=scores.__getitem__)
     return root, components if root == 0 else _components(outgoing, incoming, root)
-
 
 
 def components_without_root(outgoing, incoming, root=0):

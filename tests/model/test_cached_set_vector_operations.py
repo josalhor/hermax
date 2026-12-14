@@ -43,14 +43,10 @@ def test_cached_set_operation_exact_for_every_membership(operation):
             }[operation]
             fixed = [
                 lit.id if on else -lit.id
-                for lit, on in zip(
-                    [*a._member_lits.values(), *b._member_lits.values()], bits
-                )
+                for lit, on in zip([*a._member_lits.values(), *b._member_lits.values()], bits)
             ]
             for value, lit in out._member_lits.items():
-                assert solver.solve(
-                    assumptions=fixed + [lit.id if value in expected else -lit.id]
-                )
+                assert solver.solve(assumptions=fixed + [lit.id if value in expected else -lit.id])
                 assert not solver.solve(
                     assumptions=fixed + [-lit.id if value in expected else lit.id]
                 )
@@ -70,10 +66,7 @@ def test_set_cardinality_reuses_and_respects_disabled_guard():
         for bits, guard in itertools.product(
             itertools.product([False, True], repeat=3), [False, True]
         ):
-            fixed = [
-                lit.id if on else -lit.id
-                for lit, on in zip(s._member_lits.values(), bits)
-            ]
+            fixed = [lit.id if on else -lit.id for lit, on in zip(s._member_lits.values(), bits)]
             fixed.append(b.id if guard else -b.id)
             count = sum(bits)
             assert solver.solve(assumptions=fixed) == (
@@ -97,9 +90,7 @@ def test_running_aggregates_reuse_and_are_exact(operation):
     for value in first:
         m &= value >= value.lb
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        function = {"running_max": max, "running_min": min, "running_sum": sum}[
-            operation
-        ]
+        function = {"running_max": max, "running_min": min, "running_sum": sum}[operation]
         for values in itertools.product(range(-1, 3), repeat=3):
             fixed = [
                 lit.id if i < v - owner.lb else -lit.id

@@ -3,6 +3,7 @@
 Preserve the existing shared StructureFacts contract for PB-local projections.
 Only the hard-posting caller can establish Abs and ladder-order facts.
 """
+
 from hermax.internal.operation_cache import _Identity
 from hermax.internal.structure_facts import StructureFacts
 
@@ -12,6 +13,7 @@ class ModelFacts(StructureFacts):
         super().__init__()
         self._abs_upper = {}
         self._ladder_orders = {}
+        self._arithmetic = None
 
     def abs_upper(self, source, default):
         return self._abs_upper.get(_Identity(source), default)

@@ -10,7 +10,7 @@
 
 namespace structuredpb {
 
-template<bool Guarded>
+template <bool Guarded>
 inline void add_amo_exclusion(CnfFormula& cnf, std::initializer_list<int> clause) {
     if constexpr (Guarded)
         cnf.add_enforcement(clause.begin(), clause.size());
@@ -21,7 +21,7 @@ inline void add_amo_exclusion(CnfFormula& cnf, std::initializer_list<int> clause
 // Grouped cuts with one support clause per four adjacent blocks.
 // Each end block has three inputs; interior blocks have at most two.
 // Forward occupancy and interior support remain active when enforcement is off.
-template<bool Guarded>
+template <bool Guarded>
 inline void add_amo_checkpoint_chain(const std::vector<int>& group, CnfFormula& cnf,
                                      VariableManager& variables, bool known_eo) {
     const std::size_t n = group.size();
@@ -93,7 +93,7 @@ inline void add_amo_checkpoint_chain(const std::vector<int>& group, CnfFormula& 
     }
 }
 
-template<bool Guarded = false>
+template <bool Guarded = false>
 inline void add_amo_group(const std::vector<int>& group, CnfFormula& cnf,
                           VariableManager& variables, bool equality = false,
                           bool checkpoints = false, bool known_eo = false, int parent = 0) {
@@ -175,9 +175,9 @@ inline void add_amo_group(const std::vector<int>& group, CnfFormula& cnf,
         right.push_back(-right_occupied);
         // An inherited parent is the last input, so it remains on the right.
         add_amo_group<Guarded>(left, cnf, variables, equality, checkpoints, known_eo,
-                      parent ? right_occupied : 0);
+                               parent ? right_occupied : 0);
         add_amo_group<Guarded>(right, cnf, variables, true, checkpoints, true,
-                      parent ? parent : -right_occupied);
+                               parent ? parent : -right_occupied);
         return;
     }
     // A balanced rectangle minimizes rows + columns. With sequential axes,

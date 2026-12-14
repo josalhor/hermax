@@ -430,7 +430,7 @@ def test_literal_equality_builds_equivalence_constraints_end_to_end():
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (a == b)
+    m &= a == b
     m &= a
     r = _solve_ok(m)
     assert r[a] is True
@@ -442,7 +442,7 @@ def test_literal_equality_detects_conflict_end_to_end():
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (a == b)
+    m &= a == b
     m &= a
     m &= ~b
     r = m.solve()
@@ -469,7 +469,7 @@ def test_literal_inequality_parenthesized_rejects_silent_identity_semantics():
     b = m.bool("b")
 
     with pytest.raises(TypeError, match="Flatten the formula"):
-        m &= (a != b)
+        m &= a != b
 
 
 def test_literal_inequality_unparenthesized_rejects_silent_identity_semantics():

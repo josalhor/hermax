@@ -69,7 +69,7 @@ def test_in_range_singleton_reuses_exact_equality_indicator():
     m = Model()
     x = m.int("x", 0, 10)
     b = x.in_range(4, 4)
-    e = (x == 4)
+    e = x == 4
     assert isinstance(b, Literal)
     assert b is e
 
@@ -77,7 +77,7 @@ def test_in_range_singleton_reuses_exact_equality_indicator():
 def test_in_range_boundary_reduces_to_scalar_comparison_literals():
     m = Model()
     x = m.int("x", 0, 10)
-    left = x.in_range(0, 3)   # x <= 3
+    left = x.in_range(0, 3)  # x <= 3
     right = x.in_range(7, 10)  # x >= 7
     assert left is (x <= 3)
     assert right is (x >= 7)
@@ -85,19 +85,19 @@ def test_in_range_boundary_reduces_to_scalar_comparison_literals():
 
 def test_in_range_exact_semantics_exhaustive_small_domain():
     for xv in range(-2, 6):
-        truth = (1 <= xv <= 3)
+        truth = 1 <= xv <= 3
 
         m_in = Model()
         x_in = m_in.int("x", -2, 6)
         b_in = x_in.in_range(1, 3)
-        m_in &= (x_in == xv)
+        m_in &= x_in == xv
         m_in &= b_in
         assert (_solve_status(m_in) != "unsat") is truth
 
         m_out = Model()
         x_out = m_out.int("x", -2, 6)
         b_out = x_out.in_range(1, 3)
-        m_out &= (x_out == xv)
+        m_out &= x_out == xv
         m_out &= ~b_out
         assert (_solve_status(m_out) != "unsat") is (not truth)
 
@@ -106,13 +106,13 @@ def test_in_range_can_be_enforced_directly():
     m = Model()
     x = m.int("x", 0, 10)
     m &= x.in_range(2, 4)
-    m &= (x == 3)
+    m &= x == 3
     assert _solve_status(m) != "unsat"
 
     m2 = Model()
     x2 = m2.int("x", 0, 10)
     m2 &= x2.in_range(2, 4)
-    m2 &= (x2 == 5)
+    m2 &= x2 == 5
     assert _solve_status(m2) == "unsat"
 
 
@@ -121,14 +121,14 @@ def test_in_range_negation_works_for_not_in_bin():
     x = m.int("x", 0, 10)
     b = x.in_range(2, 4)
     m &= ~b
-    m &= (x == 1)
+    m &= x == 1
     assert _solve_status(m) != "unsat"
 
     m2 = Model()
     x2 = m2.int("x", 0, 10)
     b2 = x2.in_range(2, 4)
     m2 &= ~b2
-    m2 &= (x2 == 3)
+    m2 &= x2 == 3
     assert _solve_status(m2) == "unsat"
 
 
@@ -158,14 +158,14 @@ def test_in_range_works_in_histogram_style_counting():
     evening = [x.in_range(4, 5) for x in xs]
 
     # Exactly one variable in each bin.
-    m &= (sum(morning) == 1)
-    m &= (sum(afternoon) == 1)
-    m &= (sum(evening) == 1)
+    m &= sum(morning) == 1
+    m &= sum(afternoon) == 1
+    m &= sum(evening) == 1
 
     # Pick one concrete witness to make the solve deterministic.
-    m &= (xs[0] == 0)
-    m &= (xs[1] == 2)
-    m &= (xs[2] == 4)
+    m &= xs[0] == 0
+    m &= xs[1] == 2
+    m &= xs[2] == 4
     r = _solve_ok(m)
     assert r[morning[0]] is True and r[morning[1]] is False and r[morning[2]] is False
     assert r[afternoon[1]] is True
@@ -180,7 +180,7 @@ def test_in_range_can_be_used_inside_clausegroup_only_if_pipeline():
     target &= x.in_range(3, 6)
     m &= target.only_if(gate)
     m &= gate
-    m &= (x == 5)
+    m &= x == 5
     assert _solve_status(m) != "unsat"
 
 

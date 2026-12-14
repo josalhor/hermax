@@ -41,10 +41,7 @@ def test_bool_element_truth_table_without_implicit_variables(mode):
                 expected = not bv or expected
             elif mode in ("zero", "negated"):
                 expected = not expected
-            fixed = [
-                m._lit_to_dimacs(lit if value else ~lit)
-                for lit, value in zip(flags, values)
-            ]
+            fixed = [m._lit_to_dimacs(lit if value else ~lit) for lit, value in zip(flags, values)]
             fixed += [m._lit_to_dimacs(v) for v in index._exact_value_atoms(iv)]
             fixed.append(m._lit_to_dimacs(indicator if bv else ~indicator))
             assert solver.solve(assumptions=fixed) is expected

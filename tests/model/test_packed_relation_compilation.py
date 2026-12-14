@@ -48,7 +48,9 @@ def test_relation_copy_preserves_reification_and_does_not_mutate_source(threshol
     m &= relation.iff(flag)
     f = m.to_cnf()
     with Solver(name="g4", bootstrap_with=f.clauses) as solver:
-        for a,b in itertools.product(range(x.lb, x.ub+1),range(y.lb,y.ub+1)):
-            assumptions = [m._lit_to_dimacs(lit) for lit in x._exact_value_atoms(a) + y._exact_value_atoms(b)]
+        for a, b in itertools.product(range(x.lb, x.ub + 1), range(y.lb, y.ub + 1)):
+            assumptions = [
+                m._lit_to_dimacs(lit) for lit in x._exact_value_atoms(a) + y._exact_value_atoms(b)
+            ]
             assert solver.solve(assumptions=assumptions + [flag.id if a <= b else -flag.id])
             assert not solver.solve(assumptions=assumptions + [-flag.id if a <= b else flag.id])

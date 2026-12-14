@@ -46,7 +46,7 @@ void Solver::set_n_input_vars(unsigned int n) {
     if (static_cast<int>(n) > impl_->n)
         impl_->n = static_cast<int>(n);
 }
-void Solver::add_clause(const std::vector<int> &c, bool has, long long w) {
+void Solver::add_clause(const std::vector<int>& c, bool has, long long w) {
     for (int lit : c)
         if (!lit || lit == INT32_MIN)
             throw std::invalid_argument("Literal 0 is invalid");
@@ -58,13 +58,13 @@ void Solver::add_clause(const std::vector<int> &c, bool has, long long w) {
     impl_->clauses.push_back({c, {has, w}});
     impl_->n = maxv;
 }
-bool Solver::solve(const std::vector<int> &assumptions, bool has_assumptions) {
+bool Solver::solve(const std::vector<int>& assumptions, bool has_assumptions) {
     for (int lit : assumptions)
         if (!lit || lit == INT32_MIN)
             throw std::invalid_argument("Assumption literal 0 is invalid");
     std::vector<Clause> norm;
     std::unordered_map<int, long long> units;
-    for (const auto &cr : impl_->clauses) {
+    for (const auto& cr : impl_->clauses) {
         if (!cr.second.has)
             norm.push_back(cr);
         else if (cr.first.size() == 1)
@@ -72,22 +72,22 @@ bool Solver::solve(const std::vector<int> &assumptions, bool has_assumptions) {
         else
             norm.push_back(cr);
     }
-    for (const auto &kv : units)
+    for (const auto& kv : units)
         norm.push_back({{kv.first}, {true, kv.second}});
     uint64_t sum = 0;
-    for (const auto &cr : norm)
+    for (const auto& cr : norm)
         if (cr.second.has) {
             uint64_t w = static_cast<uint64_t>(cr.second.value);
             if (sum > UINT64_MAX - w)
                 throw std::overflow_error("sum of soft weights exceeds uint64 range");
             sum += w;
         }
-    auto *f = new MaxSATFormula();
+    auto* f = new MaxSATFormula();
     for (int i = 0; i < impl_->n; ++i)
         f->newVar();
     std::vector<Clause> hard, nonunit, unit;
     bool weighted = false;
-    for (const auto &cr : norm) {
+    for (const auto& cr : norm) {
         if (!cr.second.has)
             hard.push_back(cr);
         else {
@@ -99,7 +99,7 @@ bool Solver::solve(const std::vector<int> &assumptions, bool has_assumptions) {
                 nonunit.push_back(cr);
         }
     }
-    auto append = [&](const Clause &cr) {
+    auto append = [&](const Clause& cr) {
         vec<Lit> lits;
         lits.capacity(cr.first.size());
         for (int x : cr.first) {
@@ -113,11 +113,11 @@ bool Solver::solve(const std::vector<int> &assumptions, bool has_assumptions) {
         else
             f->addHardClause(lits);
     };
-    for (const auto &cr : hard)
+    for (const auto& cr : hard)
         append(cr);
-    for (const auto &cr : nonunit)
+    for (const auto& cr : nonunit)
         append(cr);
-    for (const auto &cr : unit)
+    for (const auto& cr : unit)
         append(cr);
     if (has_assumptions)
         for (int a : assumptions)

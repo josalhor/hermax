@@ -4,6 +4,7 @@ Dominator algorithm: Fraczak et al. (2013), Algorithm GD, version 2,
 https://arxiv.org/abs/1310.2118. Loop nesting uses DFS-subtree contraction.
 Both use a static-tree link/find structure, including for offline LCA.
 """
+
 from .static_tree import StaticTree
 
 
@@ -15,10 +16,10 @@ def _buckets(graph, reverse, parent, order, finished):
     for u in finished:
         for v in graph[u]:
             if done[v]:
-                buckets[uf.find(v)].append((u,v))
+                buckets[uf.find(v)].append((u, v))
         for v in reverse[u]:
             if done[v]:
-                buckets[uf.find(v)].append((v,u))
+                buckets[uf.find(v)].append((v, u))
         done[u] = 1
         if parent[u] >= 0:
             uf.link(u)
@@ -33,7 +34,7 @@ def _loop_nesting(graph, reverse, parent, order, finished, buckets=None):
     pending = [[] for _ in range(n)]
     h = [-1] * n
     for u in reversed(order):
-        for a,b in buckets[u]:
+        for a, b in buckets[u]:
             ra, rb = uf.find(a), uf.find(b)
             if ra != rb:
                 pending[rb].append(a)
@@ -53,6 +54,7 @@ def _loop_nesting(graph, reverse, parent, order, finished, buckets=None):
 
 class _Bags:
     """Disjoint singly linked lists with O(1) append, pop and splice."""
+
     def __init__(self, n):
         self.head = [-1] * n
         self.tail = [-1] * n
@@ -90,17 +92,17 @@ def dominators_from_buckets(reverse, parent, order, buckets):
     n = len(parent)
     uf = StaticTree(parent, order)
     incoming, outgoing, same = _Bags(n), _Bags(n), _Bags(n)
-    total = [0]*n
+    total = [0] * n
     for v in order:
         total[v] = sum(parent[x] != -2 for x in reverse[v] if x != v)
-        same.push(v,v)
-    added = [0]*n
-    d = [-1]*n
+        same.push(v, v)
+    added = [0] * n
+    d = [-1] * n
     for u in reversed(order):
-        for a,b in buckets[u]:
-            x,y = uf.find(a),uf.find(b)
-            outgoing.push(x,b)
-            incoming.push(y,a)
+        for a, b in buckets[u]:
+            x, y = uf.find(a), uf.find(b)
+            outgoing.push(x, b)
+            incoming.push(y, a)
             added[y] += 1
         while outgoing.head[u] >= 0:
             v = uf.find(outgoing.pop(u))
@@ -114,17 +116,17 @@ def dominators_from_buckets(reverse, parent, order, buckets):
                     while same.head[v] >= 0:
                         d[same.pop(v)] = u
                 else:
-                    same.merge(x,v)
+                    same.merge(x, v)
                 uf.link(v)
-                outgoing.merge(x,v)
+                outgoing.merge(x, v)
         while incoming.head[u] >= 0:
             v = uf.find(incoming.pop(u))
             while v != u:
-                same.merge(u,v)
+                same.merge(u, v)
                 x = uf.find(parent[v])
                 uf.link(v)
-                incoming.merge(x,v)
-                outgoing.merge(x,v)
+                incoming.merge(x, v)
+                outgoing.merge(x, v)
                 total[x] += total[v]
                 added[x] += added[v]
                 v = x
@@ -146,14 +148,14 @@ def _dominators(reverse, parent, order):
         if parent[v] >= 0:
             children[parent[v]].append(v)
     # A DFS preorder plus parent uniquely determines postorder.
-    stack = [(order[0],False)]
+    stack = [(order[0], False)]
     finished = []
     while stack:
-        u,exit = stack.pop()
+        u, exit = stack.pop()
         if exit:
             finished.append(u)
         else:
-            stack.append((u,True))
-            stack.extend((v,False) for v in reversed(children[u]))
+            stack.append((u, True))
+            stack.extend((v, False) for v in reversed(children[u]))
     buckets = _buckets(graph, reverse, parent, order, finished)
-    return dominators_from_buckets(reverse,parent,order,buckets)
+    return dominators_from_buckets(reverse, parent, order, buckets)

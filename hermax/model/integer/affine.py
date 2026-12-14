@@ -42,7 +42,8 @@ def extract_integer_sum(model: "Model", expr: "PBExpr") -> IntegerSum | None:
     if expr.int_terms:
         raise RuntimeError("Integer affine extraction requires lowered integer terms.")
     positive = _positive_boolean_coefficients(
-        ((term.literal, term.coefficient) for term in expr.terms), expr.constant,
+        ((term.literal, term.coefficient) for term in expr.terms),
+        expr.constant,
     )
     if positive is None:
         return None
@@ -78,10 +79,9 @@ def extract_integer_sum(model: "Model", expr: "PBExpr") -> IntegerSum | None:
 
     if not items:
         return None
-    items.extend(
-        (model.as_int(literal), coefficient) for literal, coefficient in terms.values()
-    )
+    items.extend((model.as_int(literal), coefficient) for literal, coefficient in terms.values())
     return IntegerSum(items, constant, overlapping)
+
 
 def _semantic_affine_side(expr):
     """Full-order operands and independent Boolean terms.
@@ -98,8 +98,10 @@ def _semantic_affine_side(expr):
         if not term.coefficient:
             continue
         model = term.literal._model
-        if (term.literal.id in model._intvar_threshold_owner_by_litid
-                or term.literal.id in model._binary_int_bits):
+        if (
+            term.literal.id in model._intvar_threshold_owner_by_litid
+            or term.literal.id in model._binary_int_bits
+        ):
             return None
     offset = expr.constant
     items = {}
@@ -109,7 +111,10 @@ def _semantic_affine_side(expr):
         if variable.lb == variable.ub:
             offset += coefficient * variable.lb
             continue
-        if not isinstance(variable._threshold_lits, ThresholdLiterals) or len(variable._threshold_lits) < 2:
+        if (
+            not isinstance(variable._threshold_lits, ThresholdLiterals)
+            or len(variable._threshold_lits) < 2
+        ):
             return None
         owner = variable._encoding_owner()
         if owner._threshold_lits is not variable._threshold_lits:
@@ -133,11 +138,13 @@ class AffineComparison:
 
     def count_sum(self, model):
         terms, constant = _positive_boolean_coefficients(
-            self.booleans, sum(c*x.lb for x,c in self.items)-self.target,
+            self.booleans,
+            sum(c * x.lb for x, c in self.items) - self.target,
         )
         return IntegerSum(
-            self.items + [(model.as_int(lit), c) for lit,c in terms.values()],
-            constant, False,
+            self.items + [(model.as_int(lit), c) for lit, c in terms.values()],
+            constant,
+            False,
         )
 
 
@@ -151,7 +158,7 @@ def semantic_affine_pair(lhs, rhs):
     for (side, _), sign in ((left, 1), (right, -1)):
         for owner, coefficient in side:
             previous = items.get(id(owner), (owner, 0))[1]
-            items[id(owner)] = owner, previous + sign*coefficient
+            items[id(owner)] = owner, previous + sign * coefficient
     items = [(owner, c) for owner, c in items.values() if c]
     if not items:
         return None  # Preserve legacy constant-only route and sentinel.
@@ -168,6 +175,7 @@ class AffineSide:
     distinct projections. A sparse/negative threshold can invalidate the
     affine projection without invalidating the Boolean count projection.
     """
+
     expr: "PBExpr"
     integers: list | None
     booleans: list
@@ -200,7 +208,7 @@ class AffineSide:
         parts = self.parts(allow_booleans=True, unit_booleans=True)
         if parts is None or len(parts[0]) != 1:
             return None
-        (x, a), = parts[0]
+        ((x, a),) = parts[0]
         return x, a, [lit for lit, _ in parts[1]], parts[2]
 
 
@@ -257,7 +265,10 @@ def analyze_affine_side(model, expr):
             integers.append((owner, coefficient))
             offset -= coefficient * owner.lb
     return AffineSide(
-        expr, integers if affine_valid else None, booleans, offset,
+        expr,
+        integers if affine_valid else None,
+        booleans,
+        offset,
         (units, int(expr.constant)) if count_valid else None,
         singleton if nonzero == 1 else None,
     )
@@ -266,5 +277,6 @@ def analyze_affine_side(model, expr):
 def extract_affine_parts(model, expr, *, allow_booleans, unit_booleans=False):
     """Compatibility projection of the common operand analysis."""
     return analyze_affine_side(model, expr).parts(
-        allow_booleans=allow_booleans, unit_booleans=unit_booleans,
+        allow_booleans=allow_booleans,
+        unit_booleans=unit_booleans,
     )

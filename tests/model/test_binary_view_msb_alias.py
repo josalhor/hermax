@@ -1,5 +1,5 @@
-
 """The most significant bit of an order domain is an existing threshold."""
+
 from itertools import product
 
 import pytest

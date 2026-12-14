@@ -11,6 +11,7 @@ Masks and indices fit in O(log n)-bit RAM words. Python is a reference
 implementation of this word-RAM algorithm, not a bit-complexity claim.
 """
 
+
 class StaticTree:
     def __init__(self, parent, order):
         n = len(parent)
@@ -113,7 +114,7 @@ class StaticTree:
             g = self.group[v]
             bits = self.active[g] & self.mask[v]
             if bits:
-                return self.members[g][bits.bit_length()-1]
+                return self.members[g][bits.bit_length() - 1]
             j = self.anchor[v]
         j = self.top[self._rep(j)]
         v = self.nodes[j]
@@ -124,4 +125,4 @@ class StaticTree:
         g = self.group[p]
         bits = self.active[g] & self.mask[p]
         assert bits
-        return self.members[g][bits.bit_length()-1]
+        return self.members[g][bits.bit_length() - 1]

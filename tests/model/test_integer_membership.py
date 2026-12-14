@@ -29,9 +29,11 @@ def test_integer_membership_preserves_boolean_contexts(path, mode, allowed):
         return
     if mode == "gated_iff":
         condition = condition.only_if(gate)
-    model &= condition if mode == "post" else getattr(
-        condition, "iff" if mode == "gated_iff" else mode
-    )(flag)
+    model &= (
+        condition
+        if mode == "post"
+        else getattr(condition, "iff" if mode == "gated_iff" else mode)(flag)
+    )
     with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
         for value, f, g in itertools.product(range(3, 9), [False, True], [False, True]):
             expected = value in allowed

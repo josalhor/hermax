@@ -11,10 +11,17 @@ def _fixed(model, variable, value):
 
 
 @pytest.mark.parametrize("name", [None, "result"])
-@pytest.mark.parametrize("lb,ub,divisor", [
-    (0, 8, 10), (11, 18, 10), (-9, -1, 10), (-18, -11, 10),
-    (10, 10, 10), (0, 0, 1),
-])
+@pytest.mark.parametrize(
+    "lb,ub,divisor",
+    [
+        (0, 8, 10),
+        (11, 18, 10),
+        (-9, -1, 10),
+        (-18, -11, 10),
+        (10, 10, 10),
+        (0, 0, 1),
+    ],
+)
 def test_modulo_without_wrap_reuses_thresholds(lb, ub, divisor, name):
     m = Model()
     x = m.int("x", lb, ub)
@@ -76,12 +83,13 @@ def test_domain_determined_extrema_reuse_winner(operation, name, touching):
         with pytest.raises(ValueError, match="already registered"):
             m.bool(name)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, c in itertools.product(range(low.lb, low.ub + 1), range(high.lb, high.ub + 1),
-                                         range(out.lb, out.ub + 1)):
+        for a, b, c in itertools.product(
+            range(low.lb, low.ub + 1), range(high.lb, high.ub + 1), range(out.lb, out.ub + 1)
+        ):
             expected = max(a, b) if operation == "max" else min(a, b)
-            assert solver.solve(assumptions=_fixed(m, low, a) + _fixed(m, high, b) + _fixed(m, out, c)) is (
-                c == expected
-            )
+            assert solver.solve(
+                assumptions=_fixed(m, low, a) + _fixed(m, high, b) + _fixed(m, out, c)
+            ) is (c == expected)
 
 
 @pytest.mark.parametrize("operation", ["max", "min"])
@@ -92,9 +100,9 @@ def test_overlapping_domains_do_not_select_an_unproven_winner(operation):
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b, c in itertools.product(range(-1, 3), range(4), range(out.lb, out.ub + 1)):
             expected = max(a, b) if operation == "max" else min(a, b)
-            assert solver.solve(assumptions=_fixed(m, x, a) + _fixed(m, y, b) + _fixed(m, out, c)) is (
-                c == expected
-            )
+            assert solver.solve(
+                assumptions=_fixed(m, x, a) + _fixed(m, y, b) + _fixed(m, out, c)
+            ) is (c == expected)
 
 
 @pytest.mark.parametrize("operation", ["modulo", "max", "min"])
@@ -149,6 +157,9 @@ def test_extreme_aliases_preserve_existing_integer_views(operation, source_kind)
     assert out._threshold_lits is winner._threshold_lits
     assert (m._top_id(), len(m.to_cnf().clauses)) == before
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, c in itertools.product(range(winner.lb, winner.ub + 1), range(lb, ub + 1),
-                                         range(out.lb, out.ub + 1)):
-            assert solver.solve(assumptions=_fixed(m, winner, a) + _fixed(m, other, b) + _fixed(m, out, c)) is (c == a)
+        for a, b, c in itertools.product(
+            range(winner.lb, winner.ub + 1), range(lb, ub + 1), range(out.lb, out.ub + 1)
+        ):
+            assert solver.solve(
+                assumptions=_fixed(m, winner, a) + _fixed(m, other, b) + _fixed(m, out, c)
+            ) is (c == a)

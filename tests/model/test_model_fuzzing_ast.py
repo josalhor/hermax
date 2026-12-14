@@ -41,7 +41,11 @@ def test_semantic_fuzzer_ast_emits_supported_implication_forms():
     cases = [
         Case(2, ((0, 1),), (_pb_comparison(gates=(BoolAtom(0), BoolAtom(1, True))),)),
         Case(2, ((0, 1),), (_pb_comparison(mode="literal_implies", antecedent=(BoolAtom(0),)),)),
-        Case(2, ((0, 1),), (_pb_comparison(mode="clause_implies", antecedent=(BoolAtom(0), BoolAtom(1, True))),)),
+        Case(
+            2,
+            ((0, 1),),
+            (_pb_comparison(mode="clause_implies", antecedent=(BoolAtom(0), BoolAtom(1, True))),),
+        ),
         Case(2, ((0, 1),), (_pb_comparison(mode="pb_implies", target=BoolAtom(1)),)),
     ]
 
@@ -67,7 +71,9 @@ def test_semantic_fuzzer_depth_is_a_bounded_flat_expression_width():
 
     assert any(not isinstance(value, SequenceExpr) for value in values)
     assert any(isinstance(value, SequenceExpr) and len(value.steps) + 1 == 4 for value in values)
-    assert all(not isinstance(value, SequenceExpr) or 2 <= len(value.steps) + 1 <= 4 for value in values)
+    assert all(
+        not isinstance(value, SequenceExpr) or 2 <= len(value.steps) + 1 <= 4 for value in values
+    )
     assert all(
         not isinstance(value, SequenceExpr)
         or not isinstance(value.start, Const)
@@ -98,7 +104,11 @@ def test_semantic_fuzzer_ast_emits_native_constraint_families():
     cases = [
         Case(1, ((-1, 1), (0, 2)), (NativeIntComparison("==", IntAtom(0), Const(0)),)),
         Case(1, ((-1, 1), (0, 2)), (NativeIntComparison("<=", Const(0), IntAtom(0)),)),
-        Case(2, ((0, 2), (0, 2)), (BoolClauseConstraint((BoolAtom(0), BoolAtom(1, True)), (BoolAtom(0, True),)),)),
+        Case(
+            2,
+            ((0, 2), (0, 2)),
+            (BoolClauseConstraint((BoolAtom(0), BoolAtom(1, True)), (BoolAtom(0, True),)),),
+        ),
         Case(1, ((0, 2), (0, 2)), (ReifiedIntRelation(BoolAtom(0), "<=", IntAtom(0), IntAtom(1)),)),
         Case(1, ((0, 2), (0, 2)), (AggregateComparison("min", (0, 1), ">=", Const(0)),)),
         Case(1, ((0, 2), (0, 2)), (AggregateComparison("max", (0, 1), "<=", Const(2)),)),
@@ -112,10 +122,13 @@ def test_semantic_fuzzer_ast_emits_native_constraint_families():
 def test_semantic_fuzzer_reified_integer_relations_are_native_only():
     grammar = Grammar(random.Random(2026), max_width=2)
 
-    assert {
-        grammar._reified_relation(bool_count=2, int_count=2).op
-        for _ in range(100)
-    } <= {"==", "<", "<=", ">", ">="}
+    assert {grammar._reified_relation(bool_count=2, int_count=2).op for _ in range(100)} <= {
+        "==",
+        "<",
+        "<=",
+        ">",
+        ">=",
+    }
 
     with pytest.raises(ValueError, match="Unsupported reified integer relation"):
         ReifiedIntRelation(BoolAtom(0), "!=", IntAtom(0), IntAtom(1))

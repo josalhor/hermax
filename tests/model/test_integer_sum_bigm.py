@@ -28,15 +28,33 @@ def test_domain_extremal_bigm_truth_table(coefficients, op, mode, swapped):
     flipped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}
     compare = {"<=": operator.le, "<": operator.lt, ">=": operator.ge, ">": operator.gt}
     condition = compare[flipped[op]](rhs, main) if swapped else compare[op](main, rhs)
-    m &= condition.only_if(gate) if mode == "gated" else condition.iff(result) if mode == "iff" else condition
+    m &= (
+        condition.only_if(gate)
+        if mode == "gated"
+        else condition.iff(result)
+        if mode == "iff"
+        else condition
+    )
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
-        for values, fv, gv, rv in itertools.product(itertools.product(range(-1, 2), repeat=3), (False, True), (False, True), (False, True)):
+        for values, fv, gv, rv in itertools.product(
+            itertools.product(range(-1, 2), repeat=3), (False, True), (False, True), (False, True)
+        ):
             lhs = 2 + sum(c * v for c, v in zip(coefficients, values))
             bound = constant + weight * (not fv if swapped else fv)
             truth = {"<=": lhs <= bound, "<": lhs < bound, ">=": lhs >= bound, ">": lhs > bound}[op]
-            expected = (not gv or truth) if mode == "gated" else rv == truth if mode == "iff" else truth
-            assumptions = [m._lit_to_dimacs(atom) for x, value in zip(xs, values) for atom in x._exact_value_atoms(value)]
-            assumptions += [flag.id if fv else -flag.id, gate.id if gv else -gate.id, result.id if rv else -result.id]
+            expected = (
+                (not gv or truth) if mode == "gated" else rv == truth if mode == "iff" else truth
+            )
+            assumptions = [
+                m._lit_to_dimacs(atom)
+                for x, value in zip(xs, values)
+                for atom in x._exact_value_atoms(value)
+            ]
+            assumptions += [
+                flag.id if fv else -flag.id,
+                gate.id if gv else -gate.id,
+                result.id if rv else -result.id,
+            ]
             assert solver.solve(assumptions=assumptions) == expected
 
 
@@ -60,9 +78,15 @@ def test_nonextremal_bigm_stays_on_existing_path():
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) <= 1 + 4 * m.bool()
-    assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "<=", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
-    ) is None
+    assert (
+        _EncoderDispatch._try_integer_sum_bigm_fastpath(
+            m,
+            analyze_affine_side(m, condition._lhs._realize_int_terms(m)),
+            "<=",
+            analyze_affine_side(m, condition._rhs._realize_int_terms(m)),
+        )
+        is None
+    )
 
 
 def test_integer_bigm_matches_explicit_split():
@@ -87,6 +111,12 @@ def test_equality_does_not_use_integer_bigm_split():
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) == 4 * m.bool()
-    assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "==", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
-    ) is None
+    assert (
+        _EncoderDispatch._try_integer_sum_bigm_fastpath(
+            m,
+            analyze_affine_side(m, condition._lhs._realize_int_terms(m)),
+            "==",
+            analyze_affine_side(m, condition._rhs._realize_int_terms(m)),
+        )
+        is None
+    )

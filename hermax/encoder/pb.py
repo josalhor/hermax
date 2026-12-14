@@ -12,6 +12,7 @@ from hermax.internal.kmerge import (
 )
 from dataclasses import dataclass
 
+
 @dataclass(frozen=True)
 class PBItem:
     """
@@ -22,6 +23,7 @@ class PBItem:
     :param weights: Signed integer weights. If None, all weights are assumed to be 1.
     :param cmp_op: Comparison operator (``'<='`` or ``'=='``).
     """
+
     lits: List[int]
     bound: int
     weights: Optional[List[int]] = None
@@ -55,6 +57,7 @@ class PBItem:
         if self.weights is not None:
             return self.weights
         return [1] * len(self.lits)
+
 
 def _overlap_components(items, candidates):
     """Enumerate nontrivial components in the historical BFS order.
@@ -92,7 +95,13 @@ class PBCompiler:
     _encoder = PBAMOEnc
 
     @classmethod
-    def compile_batch(cls, items: List[PBItem], amo_groups: List[List[int]], eo_groups: List[List[int]], top_id: int):
+    def compile_batch(
+        cls,
+        items: List[PBItem],
+        amo_groups: List[List[int]],
+        eo_groups: List[List[int]],
+        top_id: int,
+    ):
         """
         Compiles a batch of PB constraints into SAT.
 
@@ -119,7 +128,19 @@ class PBCompiler:
         )
 
     @classmethod
-    def _compile_prepared(cls, lits, weights, bound, cmp_op, facts, top_id, *, local=None, conditions=(), track_enforcement=False):
+    def _compile_prepared(
+        cls,
+        lits,
+        weights,
+        bound,
+        cmp_op,
+        facts,
+        top_id,
+        *,
+        local=None,
+        conditions=(),
+        track_enforcement=False,
+    ):
         """Emit one positive-weight comparison using the current structural context.
 
         Public batch input is normalized before reaching this boundary.
@@ -127,15 +148,34 @@ class PBCompiler:
         """
         amo, eo = facts.project(lits, local)
         return cls._compile_projected(
-            lits, weights, bound, cmp_op, amo, eo, top_id,
-            conditions=conditions, track_enforcement=track_enforcement,
+            lits,
+            weights,
+            bound,
+            cmp_op,
+            amo,
+            eo,
+            top_id,
+            conditions=conditions,
+            track_enforcement=track_enforcement,
         )
 
     @classmethod
-    def _compile_projected(cls, lits, weights, bound, cmp_op, amo, eo, top_id, *,
-                           conditions=(), track_enforcement=False):
-        kwargs = dict(lits=lits, weights=weights, bound=bound,
-                      amo_groups=amo, eo_groups=eo, top_id=top_id)
+    def _compile_projected(
+        cls,
+        lits,
+        weights,
+        bound,
+        cmp_op,
+        amo,
+        eo,
+        top_id,
+        *,
+        conditions=(),
+        track_enforcement=False,
+    ):
+        kwargs = dict(
+            lits=lits, weights=weights, bound=bound, amo_groups=amo, eo_groups=eo, top_id=top_id
+        )
         if cmp_op == "<=":
             if conditions:
                 kwargs["_conditions"] = conditions
@@ -159,13 +199,18 @@ class PBCompiler:
     ):
         items = [cls._normalize_item(item) for item in items]
         return cls._compile_normalized_batch(
-            items, amo_groups, eo_groups, top_id,
-            merge_pb_optimization=merge_pb_optimization, kmerge_config=kmerge_config,
+            items,
+            amo_groups,
+            eo_groups,
+            top_id,
+            merge_pb_optimization=merge_pb_optimization,
+            kmerge_config=kmerge_config,
         )
 
     @classmethod
-    def _compile_normalized_batch(cls, items, amo_groups, eo_groups, top_id, *,
-                                  merge_pb_optimization, kmerge_config=None):
+    def _compile_normalized_batch(
+        cls, items, amo_groups, eo_groups, top_id, *, merge_pb_optimization, kmerge_config=None
+    ):
         """Shared batch pipeline for already normalized PB items."""
         results = []
         kmerge_indices = set()
@@ -189,7 +234,12 @@ class PBCompiler:
 
         def _compile_item_with_overlap(item: PBItem, cur_top: int):
             return cls._compile_prepared(
-                item.lits, item.get_weights(), item.bound, item.cmp_op, facts, cur_top,
+                item.lits,
+                item.get_weights(),
+                item.bound,
+                item.cmp_op,
+                facts,
+                cur_top,
             )
 
         # 1. K-MERGE Optimization
@@ -216,8 +266,9 @@ class PBCompiler:
                 for c in comp_items:
                     lit_to_w = {lit: w for lit, w in zip(c.lits, c.get_weights())}
                     ordered_w = tuple(lit_to_w.get(l, 0) for l in core)
-                    stubs.append(PBConstraintStub(lits=core, weights=ordered_w,
-                                                bound=c.bound, op=c.cmp_op))
+                    stubs.append(
+                        PBConstraintStub(lits=core, weights=ordered_w, bound=c.bound, op=c.cmp_op)
+                    )
 
                 component_config = resolve_cluster_config(stubs, effective_kmerge_config)
                 partitions = partition_constraints(stubs, config=component_config)
@@ -227,23 +278,35 @@ class PBCompiler:
 
                     # Conservative default: only attempt k-merge when
                     # overlap structure indicates a likely net win.
-                    safe_min_cluster_size = int(effective_kmerge_config.safe_min_cluster_size_for_merge)
-                    safe_min_shared_support = float(effective_kmerge_config.safe_min_shared_support_ratio)
+                    safe_min_cluster_size = int(
+                        effective_kmerge_config.safe_min_cluster_size_for_merge
+                    )
+                    safe_min_shared_support = float(
+                        effective_kmerge_config.safe_min_shared_support_ratio
+                    )
                     safe_max_union_ratio = float(effective_kmerge_config.safe_max_union_ratio)
-                    safe_max_amo_easy_fraction = float(effective_kmerge_config.safe_max_amo_easy_fraction)
-                    safe_min_mean_term_len_floor = float(effective_kmerge_config.safe_min_mean_term_len_floor)
+                    safe_max_amo_easy_fraction = float(
+                        effective_kmerge_config.safe_max_amo_easy_fraction
+                    )
+                    safe_min_mean_term_len_floor = float(
+                        effective_kmerge_config.safe_min_mean_term_len_floor
+                    )
 
                     cluster_items = [comp_items[p_idx] for p_idx in part]
                     cluster_size = len(cluster_items)
                     if cluster_size < safe_min_cluster_size:
                         continue
-                    cluster_mean_term_len = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
+                    cluster_mean_term_len = sum(len(it.lits) for it in cluster_items) / float(
+                        cluster_size
+                    )
                     if cluster_mean_term_len < max(
                         float(effective_kmerge_config.min_mean_term_len_for_merge),
                         safe_min_mean_term_len_floor,
                     ):
                         continue
-                    cluster_mean_size = sum(len(it.lits) for it in cluster_items) / float(cluster_size)
+                    cluster_mean_size = sum(len(it.lits) for it in cluster_items) / float(
+                        cluster_size
+                    )
                     union_ratio = float(len(core)) / max(cluster_mean_size, 1.0)
                     if union_ratio > safe_max_union_ratio:
                         continue
@@ -287,7 +350,9 @@ class PBCompiler:
                         baseline_top = max(baseline_top, int(sub.nv))
                     baseline_clauses = sum(len(cnf.clauses) for cnf in baseline_cnfs)
                     merged_clauses = len(cluster_cnf.clauses)
-                    baseline_max_nv = max([int(current_top)] + [int(cnf.nv) for cnf in baseline_cnfs])
+                    baseline_max_nv = max(
+                        [int(current_top)] + [int(cnf.nv) for cnf in baseline_cnfs]
+                    )
                     merged_max_nv = int(cluster_cnf.nv)
 
                     use_merged = (merged_clauses < baseline_clauses) or (
@@ -305,14 +370,16 @@ class PBCompiler:
 
         # 2. Sorting for remaining constraints
         remaining = [(idx, item) for idx, item in enumerate(items) if idx not in kmerge_indices]
-        
+
         def _priority(item):
             cmp_op = str(item.cmp_op)
             bound = int(item.bound)
             is_card = item.is_cardinality
             is_amo_eo = is_card and bound == 1 and cmp_op in {"<=", "=="}
-            if is_amo_eo: return 0
-            if is_card: return 1
+            if is_amo_eo:
+                return 0
+            if is_card:
+                return 1
             return 2
 
         sorted_remaining = sorted(remaining, key=lambda x: (_priority(x[1]), x[0]))
@@ -321,20 +388,25 @@ class PBCompiler:
 
         for idx, item in sorted_remaining:
             cnf = cls._compile_prepared(
-                item.lits, item.get_weights(), item.bound, item.cmp_op,
-                facts, current_top, local=local_facts,
+                item.lits,
+                item.get_weights(),
+                item.bound,
+                item.cmp_op,
+                facts,
+                current_top,
+                local=local_facts,
             )
 
             results.append(cnf)
             current_top = max(current_top, cnf.nv)
-            
+
             # EAGER LEARNING: Register if this was an AMO/EO
             if item.is_cardinality and item.bound == 1:
                 if item.cmp_op == "<=":
                     local_facts.amo.add(item.lits)
                 elif item.cmp_op == "==":
                     local_facts.eo.add(item.lits)
-            
+
         return results
 
     @staticmethod

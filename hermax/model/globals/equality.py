@@ -5,7 +5,15 @@ from numbers import Integral
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, _BooleanComposition
 from .all_different import _supported_intervals, _intersections, filter_domains
-from .common import _and_indicator, _defined, _excluded, _flatten, _group, _integer_items, _or_indicator
+from .common import (
+    _and_indicator,
+    _defined,
+    _excluded,
+    _flatten,
+    _group,
+    _integer_items,
+    _or_indicator,
+)
 from .counting import _prefer_value_columns, nvalue
 
 
@@ -17,8 +25,11 @@ def all_equal(model, items):
     if lo > hi:
         return _group(model, (False,))
     original = _group(model, (a == b for a, b in zip(items, items[1:])))
-    if (len(items) < 3 or len({id(x) for x in items}) != len(items)
-            or any(x._binary_primary or x._is_view for x in items)):
+    if (
+        len(items) < 3
+        or len({id(x) for x in items}) != len(items)
+        or any(x._binary_primary or x._is_view for x in items)
+    ):
         return original
     bounds = sum(int(x.lb < lo) + int(x.ub > hi) for x in items)
     if not bounds:
@@ -39,15 +50,16 @@ def all_equal(model, items):
                 rows.append((ids[lo - x.lb - 1],))
             if x.ub > hi:
                 rows.append((-ids[hi - x.lb],))
-            current = ids[lo - x.lb:hi - x.lb]
+            current = ids[lo - x.lb : hi - x.lb]
             if previous is not None:
                 for a, b in zip(previous, current):
                     rows.extend(((-a, b), (a, -b)))
             previous = current
         return ClauseGroup._from_dimacs_trusted(model, rows)
 
-    return _BooleanComposition(model, positive, lambda: _flatten(model, [~original]),
-                               iff_builder=original.iff)
+    return _BooleanComposition(
+        model, positive, lambda: _flatten(model, [~original]), iff_builder=original.iff
+    )
 
 
 def inverse(model, forward, reverse):
@@ -57,8 +69,10 @@ def inverse(model, forward, reverse):
         raise ValueError("Inverse arrays must have the same length.")
     size = len(forward)
     # Only mutually possible edges can participate in a permutation.
-    rows = [[j for j in range(max(0, x.lb), min(size, x.ub + 1))
-             if reverse[j].lb <= i <= reverse[j].ub] for i, x in enumerate(forward)]
+    rows = [
+        [j for j in range(max(0, x.lb), min(size, x.ub + 1)) if reverse[j].lb <= i <= reverse[j].ub]
+        for i, x in enumerate(forward)
+    ]
     supported = filter_domains(rows)
     if supported is None:
         return _group(model, [False])
@@ -103,7 +117,9 @@ def inverse(model, forward, reverse):
         return Clause(model, bad)
 
     return _BooleanComposition(
-        model, positive, lambda: model._as_clausegroup(violation()),
+        model,
+        positive,
+        lambda: model._as_clausegroup(violation()),
         iff_builder=lambda flag: violation().iff(~flag),
     )
 
@@ -112,7 +128,7 @@ def all_different_except(model, items, excluded=(0,)):
     items = _integer_items(model, items)
     excluded = tuple(excluded)
     if any(not isinstance(v, Integral) for v in excluded):
-        raise TypeError('Excluded values must be integers.')
+        raise TypeError("Excluded values must be integers.")
     excluded = set(map(int, excluded))
     parts = []
     unique = {}
@@ -133,12 +149,17 @@ def all_different_except(model, items, excluded=(0,)):
     for x, runs in zip(items, supported):
         if runs != [(x.lb, x.ub)]:
             parts.append(x._allowed_runs(runs))
-    if any(x._binary_primary for x in items) or sum(x.ub-x.lb+1 for x in items) > 4*len(items)**2:
+    if (
+        any(x._binary_primary for x in items)
+        or sum(x.ub - x.lb + 1 for x in items) > 4 * len(items) ** 2
+    ):
         for i, x in enumerate(items[:-1]):
             guard = None
             for j in range(i + 1, len(items)):
-                if not any(b - a + 1 > len(excluded) or any(v not in excluded for v in range(a, b + 1))
-                           for a, b in _intersections(supported[i], supported[j])):
+                if not any(
+                    b - a + 1 > len(excluded) or any(v not in excluded for v in range(a, b + 1))
+                    for a, b in _intersections(supported[i], supported[j])
+                ):
                     continue
                 if guard is None:
                     guard = ~_excluded(model, x, excluded)
@@ -150,7 +171,9 @@ def all_different_except(model, items, excluded=(0,)):
                 for value in range(lo, hi + 1):
                     if value not in excluded:
                         columns.setdefault(value, []).append(x)
-        parts.extend(sum(x == v for x in owners) <= 1 for v, owners in columns.items() if len(owners)>1)
+        parts.extend(
+            sum(x == v for x in owners) <= 1 for v, owners in columns.items() if len(owners) > 1
+        )
     return _group(model, parts)
 
 
@@ -158,7 +181,7 @@ def all_equal_except(model, items, excluded=(0,)):
     items = _integer_items(model, items)
     excluded = tuple(excluded)
     if any(not isinstance(v, Integral) for v in excluded):
-        raise TypeError('Excluded values must be integers.')
+        raise TypeError("Excluded values must be integers.")
     if len(items) < 2:
         return ClauseGroup(model, [])
     excluded_values = set(map(int, excluded))
@@ -168,14 +191,21 @@ def all_equal_except(model, items, excluded=(0,)):
     # A representative is cheap for hard enforcement. Build it only if
     # needed, since exact occurrence columns can encode both polarities.
     def positive():
-        representative = model.int(model._reserve_name(None),
-                                   min(x.lb for x in items), max(x.ub for x in items))
+        representative = model.int(
+            model._reserve_name(None), min(x.lb for x in items), max(x.ub for x in items)
+        )
         parts = []
         for x in items:
             matches = [x == v for v in excluded_values if x.lb <= v <= x.ub]
-            if (len(matches) == 1 and not x._binary_primary and not representative._binary_primary
-                    and x.lb == representative.lb and x.ub == representative.ub and x.lb < x.ub
-                    and (x.lb in excluded_values or x.ub in excluded_values)):
+            if (
+                len(matches) == 1
+                and not x._binary_primary
+                and not representative._binary_primary
+                and x.lb == representative.lb
+                and x.ub == representative.ub
+                and x.lb < x.ub
+                and (x.lb in excluded_values or x.ub in excluded_values)
+            ):
                 # For an excluded endpoint the opposite order implication
                 # holds unconditionally. The endpoint bit is the guard.
                 if x.lb in excluded_values:
@@ -190,18 +220,24 @@ def all_equal_except(model, items, excluded=(0,)):
         return _flatten(model, parts)
 
     if _prefer_value_columns(items):
+
         def count():
             return nvalue(model, items, excluded_values)
 
         return _BooleanComposition(
-            model, positive, lambda: (count() >= 2).clauses(),
+            model,
+            positive,
+            lambda: (count() >= 2).clauses(),
             iff_builder=lambda flag: (count() <= 1).iff(flag),
         )
 
     if len(items) >= 5 and all(x._binary_primary and x.lb == items[0].lb for x in items):
+
         def anchor(flag=None):
             # A violation has both an included match and an included mismatch.
-            representative = model.int(model._reserve_name(None), items[0].lb, max(x.ub for x in items))
+            representative = model.int(
+                model._reserve_name(None), items[0].lb, max(x.ub for x in items)
+            )
             matches, differences = [], []
             for x in items:
                 same = _defined(model, x == representative)
@@ -218,8 +254,12 @@ def all_equal_except(model, items, excluded=(0,)):
 
     def negative():
         witnesses = []
-        included = [~_excluded(model, x, excluded_values)
-                    if any(x.lb <= v <= x.ub for v in excluded_values) else None for x in items]
+        included = [
+            ~_excluded(model, x, excluded_values)
+            if any(x.lb <= v <= x.ub for v in excluded_values)
+            else None
+            for x in items
+        ]
         for i, x in enumerate(items):
             for j in range(i + 1, len(items)):
                 different = _defined(model, x != items[j])
@@ -227,7 +267,10 @@ def all_equal_except(model, items, excluded=(0,)):
                 if left is not None and right is not None:
                     different = _defined(model, left & right & different)
                 elif left is not None or right is not None:
-                    different = _and_indicator(model, left if left is not None else right, different)
+                    different = _and_indicator(
+                        model, left if left is not None else right, different
+                    )
                 witnesses.append(different)
         return _flatten(model, [Clause(model, witnesses)])
+
     return _BooleanComposition(model, positive, negative)

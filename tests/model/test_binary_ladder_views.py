@@ -9,10 +9,16 @@ from hermax.model.integer.binary import ladder_cost, ladder_ready, materialize_l
 from hermax.model.compilation.semantic_compare import ShiftedOrderPlan, plan_comparison
 
 
-@pytest.mark.parametrize("size,values,selected", [
-    (64, 64, True), (100, 100, True), (32, 64, False),
-    (10, 10**6, False), (260, 260, False),
-])
+@pytest.mark.parametrize(
+    "size,values,selected",
+    [
+        (64, 64, True),
+        (100, 100, True),
+        (32, 64, False),
+        (10, 10**6, False),
+        (260, 260, False),
+    ],
+)
 def test_binary_all_different_cost_policy(size, values, selected):
     m = Model()
     xs = m.int_vector("x", size, 0, values - 1)
@@ -77,8 +83,9 @@ def test_existing_ladder_can_change_cost_decision_without_changing_primary_bits(
     assert all((x >= 32) is lit for x, lit in zip(xs, predicates))
 
 
-@pytest.mark.parametrize("op", [operator.eq, operator.ne, operator.lt, operator.le,
-                                operator.gt, operator.ge])
+@pytest.mark.parametrize(
+    "op", [operator.eq, operator.ne, operator.lt, operator.le, operator.gt, operator.ge]
+)
 @pytest.mark.parametrize("target", [-9, 0, 1, 9])
 def test_ready_shifted_comparisons_reified_with_guard(op, target):
     m = Model()
@@ -90,9 +97,8 @@ def test_ready_shifted_comparisons_reified_with_guard(op, target):
     c = op(x - y, target)
     assert isinstance(plan_comparison(m, c._lhs, c._op, c._rhs), ShiftedOrderPlan)
     m &= c.only_if(guard).iff(truth)
-    for a, b, g in itertools.product(range(x.lb, x.ub + 1),
-                                     range(y.lb, y.ub + 1), (False, True)):
-        expected = not g or op(a-b, target)
+    for a, b, g in itertools.product(range(x.lb, x.ub + 1), range(y.lb, y.ub + 1), (False, True)):
+        expected = not g or op(a - b, target)
         assumptions = [x == a, y == b, guard if g else ~guard]
         r = m.solve(assumptions=[*assumptions, truth if expected else ~truth])
         assert r.ok and (r[x], r[y]) == (a, b)
@@ -158,10 +164,10 @@ def test_hard_ladder_difference_skips_a_certified_two_edge_path():
     m = Model()
     m.set_integer_binary_threshold(None)
     x, y, z = m.int_vector("v", 3, 0, 9)
-    m &= x-y < 0
-    m &= z-y >= 1
+    m &= x - y < 0
+    m &= z - y >= 1
     before = len(m.to_cnf().clauses)
-    m &= x-z <= -2
+    m &= x - z <= -2
     assert len(m.to_cnf().clauses) == before
     assert not m.solve(assumptions=[x >= 5, z <= 6]).ok
 
@@ -171,7 +177,7 @@ def test_guarded_ladder_difference_cannot_certify_hard_relation():
     m.set_integer_binary_threshold(None)
     x, y, z = m.int_vector("v", 3, 0, 9)
     guard = m.bool()
-    m &= (x-y <= -1).only_if(guard)
-    m &= y-z <= -1
-    m &= x-z <= -2
+    m &= (x - y <= -1).only_if(guard)
+    m &= y - z <= -1
+    m &= x - z <= -2
     assert not m.solve(assumptions=[~guard, x >= 5, z <= 6]).ok

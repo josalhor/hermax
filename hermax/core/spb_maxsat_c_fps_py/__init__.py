@@ -5,4 +5,3 @@ try:
     from ..spb_maxsat_c_fps import SPBMaxSATCFPS  # native module class
 except ImportError:
     pass
-

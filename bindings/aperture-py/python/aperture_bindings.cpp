@@ -9,26 +9,26 @@
 
 namespace {
 typedef struct {
-    PyObject_HEAD ApertureBackend *backend;
+    PyObject_HEAD ApertureBackend* backend;
 } PyAperture;
 static PyTypeObject ApertureType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate_exception() {
     try {
         throw;
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static int32_t as_literal(PyObject *o) {
+static int32_t as_literal(PyObject* o) {
     long x = PyLong_AsLong(o);
     if (x == -1 && PyErr_Occurred())
         return 0;
@@ -42,30 +42,30 @@ static int32_t as_literal(PyObject *o) {
     }
     return (int32_t)x;
 }
-static PyObject *ap_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* ap_new(PyTypeObject* type, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
 
-    auto *self = reinterpret_cast<PyAperture *>(type->tp_alloc(type, 0));
+    auto* self = reinterpret_cast<PyAperture*>(type->tp_alloc(type, 0));
     if (!self)
         return nullptr;
     self->backend = nullptr;
     try {
         self->backend = new ApertureBackend();
     } catch (...) {
-        Py_DECREF(reinterpret_cast<PyObject *>(self));
+        Py_DECREF(reinterpret_cast<PyObject*>(self));
         translate_exception();
         return nullptr;
     }
-    return reinterpret_cast<PyObject *>(self);
+    return reinterpret_cast<PyObject*>(self);
 }
-static void ap_dealloc(PyAperture *self) {
+static void ap_dealloc(PyAperture* self) {
     delete self->backend;
     self->backend = nullptr;
-    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject *>(self));
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
-static PyObject *ap_newvar(PyAperture *self, PyObject *) {
+static PyObject* ap_newvar(PyAperture* self, PyObject*) {
     try {
         return PyLong_FromLong(self->backend->new_var());
     } catch (...) {
@@ -73,8 +73,8 @@ static PyObject *ap_newvar(PyAperture *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *ap_add_clause(PyAperture *self, PyObject *arg) {
-    PyObject *seq = PySequence_Fast(arg, "clause must be an iterable of integers");
+static PyObject* ap_add_clause(PyAperture* self, PyObject* arg) {
+    PyObject* seq = PySequence_Fast(arg, "clause must be an iterable of integers");
     if (!seq)
         return nullptr;
     std::vector<int32_t> clause;
@@ -99,7 +99,7 @@ static PyObject *ap_add_clause(PyAperture *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *ap_set_soft(PyAperture *self, PyObject *args) {
+static PyObject* ap_set_soft(PyAperture* self, PyObject* args) {
     PyObject *lit_obj, *weight_obj;
     if (!PyArg_ParseTuple(args, "OO:set_soft", &lit_obj, &weight_obj))
         return nullptr;
@@ -117,7 +117,7 @@ static PyObject *ap_set_soft(PyAperture *self, PyObject *args) {
         return nullptr;
     }
 }
-static PyObject *ap_assume(PyAperture *self, PyObject *arg) {
+static PyObject* ap_assume(PyAperture* self, PyObject* arg) {
     int32_t lit = as_literal(arg);
     if (PyErr_Occurred())
         return nullptr;
@@ -129,7 +129,7 @@ static PyObject *ap_assume(PyAperture *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *ap_solve(PyAperture *self, PyObject *) {
+static PyObject* ap_solve(PyAperture* self, PyObject*) {
     try {
         int r = 0;
         std::exception_ptr e;
@@ -143,7 +143,7 @@ static PyObject *ap_solve(PyAperture *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *ap_cost(PyAperture *self, PyObject *) {
+static PyObject* ap_cost(PyAperture* self, PyObject*) {
     try {
         return PyLong_FromUnsignedLongLong(self->backend->objective_value());
     } catch (...) {
@@ -151,7 +151,7 @@ static PyObject *ap_cost(PyAperture *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *ap_value(PyAperture *self, PyObject *arg) {
+static PyObject* ap_value(PyAperture* self, PyObject* arg) {
     int32_t lit = as_literal(arg);
     if (PyErr_Occurred())
         return nullptr;
@@ -162,7 +162,7 @@ static PyObject *ap_value(PyAperture *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *ap_signature(PyAperture *self, PyObject *) {
+static PyObject* ap_signature(PyAperture* self, PyObject*) {
     try {
         return PyUnicode_FromString(self->backend->signature());
     } catch (...) {
@@ -192,11 +192,11 @@ PyMODINIT_FUNC PyInit__aperture_native(void) {
     ApertureType.tp_methods = ap_methods;
     if (PyType_Ready(&ApertureType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&ap_module);
+    PyObject* m = PyModule_Create(&ap_module);
     if (!m)
         return nullptr;
     Py_INCREF(&ApertureType);
-    if (PyModule_AddObject(m, "Aperture", (PyObject *)&ApertureType) < 0) {
+    if (PyModule_AddObject(m, "Aperture", (PyObject*)&ApertureType) < 0) {
         Py_DECREF(&ApertureType);
         Py_DECREF(m);
         return nullptr;

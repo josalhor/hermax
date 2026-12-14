@@ -26,7 +26,12 @@ class _FakeIP(IPAMIRSolver):
     def add_soft_unit(self, lit: int, weight: int) -> None:
         self.set_soft(lit, weight)
 
-    def solve(self, assumptions: Optional[list[int]] = None, raise_on_abnormal: bool = False, time_limit=None) -> bool:
+    def solve(
+        self,
+        assumptions: Optional[list[int]] = None,
+        raise_on_abnormal: bool = False,
+        time_limit=None,
+    ) -> bool:
         return True
 
     def get_status(self) -> SolveStatus:
@@ -207,7 +212,7 @@ def test_obj_set_rejects_pbconstraint_for_now():
     a = m.bool("a")
     b = m.bool("b")
     with pytest.raises(TypeError):
-        m.obj = (a + b <= 1)
+        m.obj = a + b <= 1
 
 
 def test_obj_property_setter_does_not_break_iadd_rebinding_path():

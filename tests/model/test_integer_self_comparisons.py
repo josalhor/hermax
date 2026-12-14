@@ -6,9 +6,12 @@ from hermax.model import Model
 
 
 COMPARISONS = [
-    (operator.eq, True), (operator.ne, False),
-    (operator.le, True), (operator.ge, True),
-    (operator.lt, False), (operator.gt, False),
+    (operator.eq, True),
+    (operator.ne, False),
+    (operator.le, True),
+    (operator.ge, True),
+    (operator.lt, False),
+    (operator.gt, False),
 ]
 
 

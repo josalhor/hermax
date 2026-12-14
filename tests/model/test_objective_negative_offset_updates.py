@@ -16,7 +16,7 @@ def test_obj_replace_negative_then_positive_expression_no_stale_state():
     a = m.bool("a")
 
     # Minimize -a -> best is a=True with cost -1.
-    m.obj = (-1 * a)
+    m.obj = -1 * a
     r1 = _solve_ok(m)
     assert r1[a] is True
     assert r1.cost == -1
@@ -150,7 +150,7 @@ def test_disallow_negative_offset_policy_blocks_negative_objective_replacement()
     m.set_objective_offset_policy(allow_negative=False)
 
     with pytest.raises(ValueError, match="Negative objective offsets are not supported"):
-        m.obj = (-1 * a)
+        m.obj = -1 * a
 
 
 def test_disallow_negative_offset_policy_allows_non_negative_objective():
@@ -179,5 +179,3 @@ def test_obj_clear_after_weighted_intvar_clears_constant_soundness():
     r2 = _solve_ok(m)
     assert r2[y] is False
     assert r2.cost == 0
-
-

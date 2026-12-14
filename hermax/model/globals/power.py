@@ -1,4 +1,5 @@
 """Exact integer preimages of constant power comparisons."""
+
 from itertools import groupby
 from math import isqrt
 from operator import eq, ge, gt, le, lt, ne
@@ -14,8 +15,13 @@ def materialize_power(source, exponent, lo, hi):
     model = source._model
     threshold = model._binary_min_domain
     width = (hi - lo).bit_length()
-    if (exponent < 3 or threshold is None or hi - lo + 1 < threshold
-            or source.ub - source.lb >= 32 or width > 96):
+    if (
+        exponent < 3
+        or threshold is None
+        or hi - lo + 1 < threshold
+        or source.ub - source.lb >= 32
+        or width > 96
+    ):
         return None
 
     values = [value**exponent - lo for value in range(source.lb, source.ub + 1)]

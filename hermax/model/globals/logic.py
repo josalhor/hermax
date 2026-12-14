@@ -19,20 +19,29 @@ def parity(model, literals):
                 inputs = inputs[-1:]
             else:
                 inputs = [prefix, inputs[-1]]
+
     def build(odd):
-        return ClauseGroup._from_dimacs_trusted(model, (
-            tuple(-model._lit_to_dimacs(lit) if value else model._lit_to_dimacs(lit)
-                  for lit, value in zip(inputs, assignment))
-            for assignment in product((False, True), repeat=len(inputs))
-            if ((sum(assignment) % 2 == 1) ^ flip) != odd
-        ))
+        return ClauseGroup._from_dimacs_trusted(
+            model,
+            (
+                tuple(
+                    -model._lit_to_dimacs(lit) if value else model._lit_to_dimacs(lit)
+                    for lit, value in zip(inputs, assignment)
+                )
+                for assignment in product((False, True), repeat=len(inputs))
+                if ((sum(assignment) % 2 == 1) ^ flip) != odd
+            ),
+        )
+
     return _BooleanComposition(model, lambda: build(True), lambda: build(False))
 
 
 def if_then_else(model, condition, if_true, if_false):
     _boolean_inputs(model, (condition, if_true, if_false))
+
     def negate(x):
         return not x if isinstance(x, bool) else ~x
+
     def build(positive):
         then = if_true if positive else negate(if_true)
         otherwise = if_false if positive else negate(if_false)
@@ -47,13 +56,24 @@ def if_then_else(model, condition, if_true, if_false):
                 continue
             rows.append(tuple(sorted(dims)))
         return ClauseGroup._from_dimacs_trusted(model, rows)
+
     def equivalence(flag):
         parts = [build(True).only_if(flag), build(False).only_if(~flag)]
         # Consensus clauses propagate the output when both arms agree.
-        if (isinstance(if_true, Literal) and isinstance(if_false, Literal)
-                and if_true.id != if_false.id and isinstance(condition, Literal)):
-            parts.extend((Clause(model, [~if_true, ~if_false, flag]),
-                          Clause(model, [if_true, if_false, ~flag])))
+        if (
+            isinstance(if_true, Literal)
+            and isinstance(if_false, Literal)
+            and if_true.id != if_false.id
+            and isinstance(condition, Literal)
+        ):
+            parts.extend(
+                (
+                    Clause(model, [~if_true, ~if_false, flag]),
+                    Clause(model, [if_true, if_false, ~flag]),
+                )
+            )
         return _flatten(model, parts)
-    return _BooleanComposition(model, lambda: build(True), lambda: build(False),
-                               iff_builder=equivalence)
+
+    return _BooleanComposition(
+        model, lambda: build(True), lambda: build(False), iff_builder=equivalence
+    )

@@ -4,21 +4,22 @@ from hermax.model import Model
 from hermax.model.expressions import PBExpr, sum_expr
 
 
-@pytest.mark.parametrize('coefficient', [-3, 2])
+@pytest.mark.parametrize("coefficient", [-3, 2])
 def test_realize_integer_terms_batches_without_merges(monkeypatch, coefficient):
     m = Model()
-    x = m.int('x', -4, 4)
-    b = m.bool('b')
+    x = m.int("x", -4, 4)
+    b = m.bool("b")
     expression = sum_expr([b, coefficient * (x // 2), x // 2, 7])
 
-    expression = PBExpr(m, expression.terms, expression.constant,
-                        int_terms=[*expression.int_terms, (2, x)])
+    expression = PBExpr(
+        m, expression.terms, expression.constant, int_terms=[*expression.int_terms, (2, x)]
+    )
 
     def forbidden(*args, **kwargs):
-        raise AssertionError('integer realization repeatedly merges expressions')
+        raise AssertionError("integer realization repeatedly merges expressions")
 
     with monkeypatch.context() as patch:
-        patch.setattr(PBExpr, '_merge', forbidden)
+        patch.setattr(PBExpr, "_merge", forbidden)
         lowered = expression._realize_int_terms(m)
     assert not lowered.int_terms
     assert expression.int_terms  # The source expression remains reusable.
@@ -30,5 +31,5 @@ def test_realize_integer_terms_batches_without_merges(monkeypatch, coefficient):
 
 def test_expression_without_integer_terms_needs_no_realization():
     m = Model()
-    expression = sum_expr([m.bool('b'), 5])
+    expression = sum_expr([m.bool("b"), 5])
     assert expression._realize_int_terms(m) is expression

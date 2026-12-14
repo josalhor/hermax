@@ -15,7 +15,6 @@ from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_
 
 
 class NativeIncrementalSolverBase(IPAMIRStateMixin, IPAMIRSolver, InterruptRecovery, abc.ABC):
-
     def __init__(self, formula: Optional[WCNF] = None, *args, **kwargs):
         formula = normalize_wcnf_formula(formula)
         super().__init__(formula, *args, **kwargs)
@@ -120,9 +119,7 @@ class NativeIncrementalSolverBase(IPAMIRStateMixin, IPAMIRSolver, InterruptRecov
 
     def _replay_nonunit_soft(self, clause: List[int], weight: int) -> None:
         """Replay stored non-unit soft clauses when a native wrapper supports them."""
-        raise NotImplementedError(
-            "This native solver cannot replay stored non-unit soft clauses."
-        )
+        raise NotImplementedError("This native solver cannot replay stored non-unit soft clauses.")
 
     def _record_hard_clause(self, clause: List[int]) -> None:
         if not self._replaying_journal:

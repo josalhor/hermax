@@ -1,4 +1,3 @@
-
 import pytest
 
 from pysat.examples.rc2 import RC2
@@ -30,7 +29,7 @@ def test_to_cnf_hard_only_roundtrip_solver_semantics():
 
     # a and (~a or b) force b. c remains free.
     m &= a
-    m &= (~a | b)
+    m &= ~a | b
 
     cnf = m.to_cnf()
     sat, raw = _solve_cnf(cnf)
@@ -52,8 +51,8 @@ def test_to_cnf_basic_clause_translation_and_variable_ids_are_exact():
     assert (a.id, b.id, c.id) == (1, 2, 3)
 
     m &= a
-    m &= (~a | b)
-    m &= (b | ~c)
+    m &= ~a | b
+    m &= b | ~c
 
     cnf = m.to_cnf()
     assert cnf.clauses == [[1], [-1, 2], [2, -3]]
@@ -235,9 +234,9 @@ def test_int_instantiation_emits_ladder_domain_clauses_in_expected_shape():
     cnf = m.to_cnf()
     hard = {tuple(cl) for cl in cnf.clauses}
     expected = {
-        (-ts[1].id, ts[0].id),   # t1 -> t0
-        (-ts[2].id, ts[1].id),   # t2 -> t1
-        (-ts[3].id, ts[2].id),   # t3 -> t2
+        (-ts[1].id, ts[0].id),  # t1 -> t0
+        (-ts[2].id, ts[1].id),  # t2 -> t1
+        (-ts[3].id, ts[2].id),  # t3 -> t2
     }
     assert hard == expected
 
@@ -245,9 +244,9 @@ def test_int_instantiation_emits_ladder_domain_clauses_in_expected_shape():
 def test_mixed_container_instantiation_allocates_monotonic_noncolliding_ids():
     m = Model()
     bv = m.bool_vector("bv", length=3)
-    iv = m.int_vector("iv", length=2, lb=0, ub=5)          # 2 * 5 threshold lits
+    iv = m.int_vector("iv", length=2, lb=0, ub=5)  # 2 * 5 threshold lits
     ev = m.enum_vector("ev", length=2, choices=["r", "g"])  # 2 * 2 choice lits
-    mat = m.int_matrix("mat", rows=2, cols=2, lb=0, ub=3)    # 4 * 3 threshold lits
+    mat = m.int_matrix("mat", rows=2, cols=2, lb=0, ub=3)  # 4 * 3 threshold lits
 
     ids = []
     ids.extend([lit.id for lit in bv])  # 3
@@ -270,7 +269,7 @@ def test_export_is_stable_across_repeated_calls_without_mutation():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.obj += 3 * ~a
 
     w1 = m.to_wcnf()
@@ -292,8 +291,8 @@ def test_export_after_encoder_generated_aux_variables_remains_solveable():
     xs = [m.bool(f"x{i}") for i in range(4)]
 
     # Force encoder-generated aux vars via cardinality and PB paths.
-    m &= (xs[0] + xs[1] + xs[2] <= 1)
-    m &= (2 * xs[1] + 3 * xs[3] >= 2)
+    m &= xs[0] + xs[1] + xs[2] <= 1
+    m &= 2 * xs[1] + 3 * xs[3] >= 2
     m &= xs[0]
 
     w = m.to_wcnf()

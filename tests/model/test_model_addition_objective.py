@@ -1,4 +1,3 @@
-
 import pytest
 
 from hermax.model import ClauseGroup, Model
@@ -20,9 +19,9 @@ def test_model_iand_accepts_literal_clause_and_clausegroup_end_to_end():
     b = m.bool("b")
     c = m.bool("c")
 
-    m &= a                   # unit hard
-    m &= (~a | b)            # clause hard, forces b
-    m &= a.implies(c)        # ClauseGroup hard, with a=true forces c
+    m &= a  # unit hard
+    m &= ~a | b  # clause hard, forces b
+    m &= a.implies(c)  # ClauseGroup hard, with a=true forces c
 
     r = _solve_ok(m)
     assert r.status == "sat"
@@ -86,8 +85,8 @@ def test_objective_repeated_weight_bucket_accumulates_multiple_soft_clauses():
     m &= ~a
     m &= b
 
-    m.obj.add(~a, weight=3)     # violated because a=false => +3
-    m.obj.add(b, weight=3)    # violated because b=true  => +3
+    m.obj.add(~a, weight=3)  # violated because a=false => +3
+    m.obj.add(b, weight=3)  # violated because b=true  => +3
 
     r = _solve_ok(m)
     assert r.status == "optimum"
@@ -145,7 +144,7 @@ def test_objective_true_is_noop_and_false_adds_unavoidable_cost():
 
     m &= a
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
-        m.obj.add_soft(True, 4)   # no-op
+        m.obj.add_soft(True, 4)  # no-op
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
         m.obj.add_soft(False, 9)  # always violated => unavoidable cost
 
@@ -181,7 +180,7 @@ def test_internal_hard_soft_storage_invariants_preserve_clause_shapes_and_weight
 
     # Hard additions through all accepted public entry shapes.
     m &= a
-    m &= (~a | b)
+    m &= ~a | b
     cg = (a | b).implies(c | b)  # public ClauseGroup producer
     m &= cg
 
@@ -225,7 +224,7 @@ def test_soft_pbconstraint_requires_targeted_relaxation_single_penalty():
     b = m.bool("b")
     c = m.bool("c")
 
-    pb = (a + b + c <= 1)
+    pb = a + b + c <= 1
     compiled = pb.clauses()
     assert len(compiled._clauses) >= 1
 
@@ -281,13 +280,13 @@ def test_objective_intvar_negative_lower_bound_is_minimized():
 def test_objective_intvar_and_manual_threshold_soft_encoding_agree_on_argmin_and_cost():
     m1 = Model()
     x1 = m1.int("x", lb=1, ub=6)
-    m1 &= (x1 >= 3)
+    m1 &= x1 >= 3
     m1.obj += 4 * x1
     r1 = _solve_ok(m1)
 
     m2 = Model()
     x2 = m2.int("x", lb=1, ub=6)
-    m2 &= (x2 >= 3)
+    m2 &= x2 >= 3
     # Manual equivalent: constant offset + weighted threshold penalties.
     for t in x2._threshold_lits:
         m2.obj.add(t, weight=4)

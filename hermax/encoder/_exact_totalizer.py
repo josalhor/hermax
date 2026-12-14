@@ -124,9 +124,11 @@ class ExactTotalizer:
             plan, outputs, clauses, first, top, deps = hermax_pycard._exact_prepare(*args)
             values = iter(outputs)
             delta = ExactTotalizerDelta(
-                tuple(True if k <= 0 else False if k > self.size else next(values)
-                      for k in ranks),
-                ClauseStorage._wrap(clauses), first, top, deps,
+                tuple(True if k <= 0 else False if k > self.size else next(values) for k in ranks),
+                ClauseStorage._wrap(clauses),
+                first,
+                top,
+                deps,
             )
             if publish is not None:
                 publish(delta)

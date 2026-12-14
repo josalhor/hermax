@@ -6,7 +6,8 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-sys.path.insert(0, os.path.abspath('..'))
+
+sys.path.insert(0, os.path.abspath(".."))
 
 
 def _read_setup_metadata():
@@ -28,58 +29,60 @@ _SETUP_META = _read_setup_metadata()
 
 # -- Project information -----------------------------------------------------
 project = _SETUP_META["name"]
-copyright = f'{datetime.now().year}, Josep Maria Salvia Hornos'
-author = 'Josep Maria Salvia Hornos'
+copyright = f"{datetime.now().year}, Josep Maria Salvia Hornos"
+author = "Josep Maria Salvia Hornos"
 version = _SETUP_META["version"]
 release = _SETUP_META["version"]
 
 # -- General configuration ---------------------------------------------------
 extensions = [
-    'sphinx.ext.autodoc',
-    'sphinx.ext.autosummary',
-    'sphinx.ext.napoleon',
-    'sphinx_copybutton',
-    'myst_parser',
-    'sphinx_sitemap',
-    'sphinxext.opengraph',
+    "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.napoleon",
+    "sphinx_copybutton",
+    "myst_parser",
+    "sphinx_sitemap",
+    "sphinxext.opengraph",
 ]
 
 # Allow API docs to render even when native solver extensions are unavailable
 # in the doc build environment.
 autodoc_mock_imports = [
-    'hermax.core.urmaxsat_py',
-    'hermax.core.urmaxsat_comp_py',
-    'hermax.core.cashwmaxsat',
-    'hermax.core.openwbo',
-    'hermax.core.openwbo_inc',
-    'hermax.core.spb_maxsat_c_fps',
-    'hermax.core.nuwls_c_ibr',
-    'hermax.core.loandra',
-    'hermax.internal._clauses',
-    'hermax.internal._integer_sum_native',
-    'hermax.internal._pblib',
-    'hermax.internal._pbamo',
-    'hermax_pycard',
-    'fast_wcnf_loader_capi',
+    "hermax.core.urmaxsat_py",
+    "hermax.core.urmaxsat_comp_py",
+    "hermax.core.cashwmaxsat",
+    "hermax.core.openwbo",
+    "hermax.core.openwbo_inc",
+    "hermax.core.spb_maxsat_c_fps",
+    "hermax.core.nuwls_c_ibr",
+    "hermax.core.loandra",
+    "hermax.internal._clauses",
+    "hermax.internal._integer_sum_native",
+    "hermax.internal._pblib",
+    "hermax.internal._pbamo",
+    "hermax_pycard",
+    "fast_wcnf_loader_capi",
 ]
 
-templates_path = ['_templates']
-exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
-language = 'en'
+templates_path = ["_templates"]
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+language = "en"
 
 # -- Options for HTML output -------------------------------------------------
-html_theme = 'pydata_sphinx_theme'
-html_static_path = ['_static']
-html_css_files = ['custom.css']
+html_theme = "pydata_sphinx_theme"
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_logo = "../images/banner.png"
 html_favicon = "../images/favicon.png"
 html_show_sourcelink = False
-html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "https://hermax.readthedocs.io/en/latest/")
+html_baseurl = os.environ.get(
+    "READTHEDOCS_CANONICAL_URL", "https://hermax.readthedocs.io/en/latest/"
+)
 html_search_language = "en"
 
 html_theme_options = {
     "logo": {
-        "text": "", # No text, just logo
+        "text": "",  # No text, just logo
     },
     "icon_links": [
         {
@@ -124,15 +127,15 @@ latex_elements = {
 
 # Ensure methods are documented
 autodoc_default_options = {
-    'members': True,
-    'member-order': 'bysource',
-    'undoc-members': True,
-    'exclude-members': '__weakref__'
+    "members": True,
+    "member-order": "bysource",
+    "undoc-members": True,
+    "exclude-members": "__weakref__",
 }
 
 autosummary_generate = True
-autodoc_class_signature = 'separated'
-autodoc_typehints = 'description'
+autodoc_class_signature = "separated"
+autodoc_typehints = "description"
 
 # Code block UX
 copybutton_prompt_text = ""
@@ -158,7 +161,8 @@ def setup(app):
         source = root / "hermax" / Path(*module.split(".")) / "__init__.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
         exports = next(
-            ast.literal_eval(node.value) for node in tree.body
+            ast.literal_eval(node.value)
+            for node in tree.body
             if isinstance(node, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
         )

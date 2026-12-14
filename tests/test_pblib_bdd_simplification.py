@@ -68,9 +68,14 @@ def test_bdd_reduced_terminal_and_root_size(method, clauses, aux):
 def test_bdd_unguarded_root_chain_folding(encoder):
     # The original root assertion forces a private node true. Its
     # unconditional definitions can be emitted without that variable.
-    kw = dict(wlits=[(1, 2), (2, 3), (3, 4), (4, 5)],
-              comparator=_pblib.LEQ, bound=7, top_id=8,
-              pb_encoder=encoder, conditionals=[])
+    kw = dict(
+        wlits=[(1, 2), (2, 3), (3, 4), (4, 5)],
+        comparator=_pblib.LEQ,
+        bound=7,
+        top_id=8,
+        pb_encoder=encoder,
+        conditionals=[],
+    )
     clauses, top = _pblib.encode_pb(**kw)
     assert len(clauses) == 5 and top == 10
     if encoder != _pblib.PB_BOUNDED:  # The integer binding has no bounded selector.

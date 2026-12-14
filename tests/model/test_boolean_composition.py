@@ -52,16 +52,9 @@ def _check(m, variables, formula, predicate, mode):
             a, b, c, f, x, y = values
             truth = predicate(a, b, c, x, y)
             expected = (
-                truth == f
-                if mode == "iff"
-                else (not f or truth)
-                if mode == "only_if"
-                else truth
+                truth == f if mode == "iff" else (not f or truth) if mode == "only_if" else truth
             )
-            fixed = [
-                m._lit_to_dimacs(v if value else ~v)
-                for v, value in zip(variables, values)
-            ]
+            fixed = [m._lit_to_dimacs(v if value else ~v) for v, value in zip(variables, values)]
             assert solver.solve(assumptions=fixed) is bool(expected), values
 
 
@@ -90,9 +83,7 @@ def test_pb_conjunction_requires_separate_posting(left, right):
     assert (m._next_id, len(m._hard)) == (top, hard)
 
 
-@pytest.mark.parametrize(
-    "kind", ["pb", "gated_pb"]
-)
+@pytest.mark.parametrize("kind", ["pb", "gated_pb"])
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("mode", ["post", "only_if", "iff"])
 def test_disjunction_with_a_literal_truth_table(kind, reverse, mode):
@@ -101,9 +92,7 @@ def test_disjunction_with_a_literal_truth_table(kind, reverse, mode):
     top, hard = m._next_id, len(m._hard)
     formula = literal | formulas[kind] if reverse else formulas[kind] | literal
     assert m._next_id == top and len(m._hard) == hard
-    _check(
-        m, variables, formula, lambda *values: _truth(kind, *values) or values[0], mode
-    )
+    _check(m, variables, formula, lambda *values: _truth(kind, *values) or values[0], mode)
 
 
 def test_committed_integer_composition_reification_is_preserved():
@@ -122,9 +111,7 @@ def test_committed_integer_composition_reification_is_preserved():
             assert solver.solve(assumptions=fixed) is (fv == (xv <= yv <= zv))
 
 
-@pytest.mark.parametrize(
-    "kind", ["pb", "gated_pb"]
-)
+@pytest.mark.parametrize("kind", ["pb", "gated_pb"])
 def test_or_literal_has_the_same_size_as_explicit_gating(kind):
     results = []
     for combined in (False, True):
@@ -150,8 +137,6 @@ def test_general_disjunction_remains_explicit(kind):
     _, _, formulas = _setup()
     with pytest.raises(TypeError):
         _ = formulas[kind] | formulas["other_pb"]
-
-
 
 
 @pytest.mark.parametrize("kind", ["group", "relation", "true", "false"])

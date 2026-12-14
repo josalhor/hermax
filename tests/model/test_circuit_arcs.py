@@ -37,9 +37,13 @@ def test_circuit_arcs_projects_exactly_one_tour(conditional):
         nonloops = [i for i in range(len(edges)) if i not in loop_positions]
         for selected in product((False, True), repeat=len(nonloops)):
             tour = _is_tour(nodes, [edges[i] for i, value in zip(nonloops, selected) if value])
-            assumptions = [choices[i].id if value else -choices[i].id for i, value in zip(nonloops, selected)]
+            assumptions = [
+                choices[i].id if value else -choices[i].id for i, value in zip(nonloops, selected)
+            ]
             assumptions.extend(-choices[i].id for i in loop_positions)
-            assert solver.solve(assumptions=assumptions + ([guard.id] if conditional else [])) is tour
+            assert (
+                solver.solve(assumptions=assumptions + ([guard.id] if conditional else [])) is tour
+            )
             if conditional:
                 assert solver.solve(assumptions=[*assumptions, -guard.id])
         assert not solver.solve(assumptions=[choices[0].id] + ([guard.id] if conditional else []))
@@ -95,8 +99,12 @@ def test_circuit_arcs_entry_and_exit_distances_shrink_rank_domains():
 def test_circuit_arcs_matching_disables_arcs_into_reserved_destinations():
     model = Model()
     # Tails 0 and 1 already need both destinations 2 and 3.
-    edges = {(u, v): model.bool() for u in range(6) for v in range(6)
-             if v != u and (u >= 2 or v in (2, 3))}
+    edges = {
+        (u, v): model.bool()
+        for u in range(6)
+        for v in range(6)
+        if v != u and (u >= 2 or v in (2, 3))
+    }
     model &= model.circuit_arcs((u, v, lit) for (u, v), lit in edges.items())
     assert (-edges[4, 2].id,) in {tuple(row) for row in model.to_cnf().clauses}
     assert model.solve().ok
@@ -107,8 +115,12 @@ def test_circuit_arcs_impossible_matching_is_conditional():
     guard = model.bool()
     # Every node has an incoming and outgoing candidate, but three tails
     # compete for just two destinations.
-    arcs = [(u, v, model.bool()) for u in range(6) for v in range(6)
-            if v != u and (u >= 3 or v in (3, 4))]
+    arcs = [
+        (u, v, model.bool())
+        for u in range(6)
+        for v in range(6)
+        if v != u and (u >= 3 or v in (3, 4))
+    ]
     model &= model.circuit_arcs(arcs).only_if(guard)
     assert list(map(list, model.to_cnf().clauses)) == [[-guard.id]]
 
@@ -117,8 +129,9 @@ def test_circuit_arcs_can_choose_a_root_that_splits_large_components():
     model = Model()
     # Node 0 joins two dense blocks. Start with an arc inside a block
     # so the first node in the input is a poor choice of root.
-    edges = [(u, v) for block in (range(1, 11), range(11, 21))
-             for u in block for v in block if u != v]
+    edges = [
+        (u, v) for block in (range(1, 11), range(11, 21)) for u in block for v in block if u != v
+    ]
     edges.extend([(u, 0) for u in range(1, 21)] + [(0, u) for u in range(1, 21)])
     edges.append((10, 11))
     model &= model.circuit_arcs((u, v, model.bool()) for u, v in edges)
@@ -130,25 +143,33 @@ def test_circuit_arcs_unary_ranks_detect_selected_subtour_by_propagation():
     model = Model()
     model.set_integer_binary_threshold(2)
     edges = {(u, v): model.bool() for u in range(6) for v in range(6) if u != v}
-    model &= circuit_arcs(model, ((u, v, arc) for (u, v), arc in edges.items()),
-                          subtour_strategy="unary")
+    model &= circuit_arcs(
+        model, ((u, v, arc) for (u, v), arc in edges.items()), subtour_strategy="unary"
+    )
     with Solver(name="g4", bootstrap_with=model.to_cnf().clauses) as solver:
         consistent, propagated = solver.propagate(assumptions=[edges[1, 2].id])
         assert consistent and -edges[2, 1].id in propagated
         assert solver.propagate(assumptions=[edges[1, 2].id, edges[2, 1].id])[0] is False
-        assert solver.propagate(assumptions=[edges[1, 2].id, edges[2, 3].id, edges[3, 1].id])[0] is False
+        assert (
+            solver.propagate(assumptions=[edges[1, 2].id, edges[2, 3].id, edges[3, 1].id])[0]
+            is False
+        )
 
 
 def test_circuit_arcs_public_default_matches_balanced_auto():
     def encode(strategy=None, preprocess="degree_contract"):
         model = Model()
-        arcs = [(u, v, True if (u, v) == (0, 1) else model.bool())
-                for u, v in product(range(6), repeat=2) if u != v]
+        arcs = [
+            (u, v, True if (u, v) == (0, 1) else model.bool())
+            for u, v in product(range(6), repeat=2)
+            if u != v
+        ]
         if strategy is None:
             model &= model.circuit_arcs(arcs)
         else:
-            model &= circuit_arcs(model, arcs, preprocess_strategy=preprocess,
-                                  subtour_strategy=strategy)
+            model &= circuit_arcs(
+                model, arcs, preprocess_strategy=preprocess, subtour_strategy=strategy
+            )
         return tuple(model.to_cnf().clauses)
 
     automatic = encode("auto")
@@ -161,7 +182,11 @@ def test_degree_contract_reuses_an_unchanged_graph():
     model = Model()
     edges = {(u, v): model.bool() for u, v in product(range(4), repeat=2) if u != v}
     size, reduced, units, stats = prepare_circuit(
-        model, 4, edges, filter_domains=filter_domains, strategy="degree_contract",
+        model,
+        4,
+        edges,
+        filter_domains=filter_domains,
+        strategy="degree_contract",
     )
     assert size == 4 and reduced is edges and not units
     assert stats["vertices_removed"] == 0
@@ -173,7 +198,11 @@ def test_degree_contract_keeps_edge_reductions_without_contracting():
     excluded = edges[0, 1]
     edges[0, 0] = excluded
     size, reduced, units, stats = prepare_circuit(
-        model, 4, edges, filter_domains=filter_domains, strategy="degree_contract",
+        model,
+        4,
+        edges,
+        filter_domains=filter_domains,
+        strategy="degree_contract",
     )
     assert size == 4 and stats["contracted_forced_arcs"] == 0
     assert reduced == {edge: lit for edge, lit in edges.items() if lit is not excluded}
@@ -205,8 +234,14 @@ def test_circuit_arcs_retains_a_node_with_only_disabled_arcs():
 def test_circuit_arcs_registers_only_unguarded_degree_facts(conditional):
     model = Model()
     a, b = [model.bool() for _ in range(2)]
-    arcs = [(0, 1, a), (0, 2, b), (1, 2, model.bool()), (1, 0, model.bool()),
-            (2, 0, model.bool()), (2, 1, model.bool())]
+    arcs = [
+        (0, 1, a),
+        (0, 2, b),
+        (1, 2, model.bool()),
+        (1, 0, model.bool()),
+        (2, 0, model.bool()),
+        (2, 1, model.bool()),
+    ]
     circuit = model.circuit_arcs(arcs)
     model &= circuit.only_if(model.bool()) if conditional else circuit
     has_fact = any(set(group) == {a.id, b.id} for group in model._known_eo_groups)
@@ -269,11 +304,22 @@ def _permutation_witnesses(size, arcs, literal_ids):
     return expected
 
 
-@pytest.mark.parametrize("preprocess", [
-    "none", "degree", "bridges", "degree_contract", "bridges_contract",
-    "single_pass", "fixpoint_bounded", "fixpoint",
-])
-@pytest.mark.parametrize("subtours", ["unary", "binary", "binary_order", "vee", "hybrid", "cycles", "auto"])
+@pytest.mark.parametrize(
+    "preprocess",
+    [
+        "none",
+        "degree",
+        "bridges",
+        "degree_contract",
+        "bridges_contract",
+        "single_pass",
+        "fixpoint_bounded",
+        "fixpoint",
+    ],
+)
+@pytest.mark.parametrize(
+    "subtours", ["unary", "binary", "binary_order", "vee", "hybrid", "cycles", "auto"]
+)
 def test_eager_circuit_strategies_match_permutation_oracle(preprocess, subtours, monkeypatch):
     model = Model()
     # Deliberately alias one arc with the negation of another, preserving both variables
@@ -281,8 +327,11 @@ def test_eager_circuit_strategies_match_permutation_oracle(preprocess, subtours,
     selector = model.bool()
     guard = model.bool()
     aliases = {(0, 1): selector, (1, 0): ~selector}
-    arcs = [(u, v, aliases[u, v] if (u, v) in aliases else model.bool())
-            for u, v in product(range(5), repeat=2) if u != v]
+    arcs = [
+        (u, v, aliases[u, v] if (u, v) in aliases else model.bool())
+        for u, v in product(range(5), repeat=2)
+        if u != v
+    ]
     arcs.append((4, 4, False))
     literal_ids = sorted({lit.id for _, _, lit in arcs if not isinstance(lit, bool)})
     expected = _permutation_witnesses(5, arcs, literal_ids)
@@ -295,8 +344,9 @@ def test_eager_circuit_strategies_match_permutation_oracle(preprocess, subtours,
         patch.setattr(Model, "solve", unexpected_solve)
         patch.setattr(Solver, "solve", unexpected_solve)
         patch.setattr(Solver, "solve_limited", unexpected_solve)
-        group = circuit_arcs(model, arcs, preprocess_strategy=preprocess,
-                             subtour_strategy=subtours, stats=stats)
+        group = circuit_arcs(
+            model, arcs, preprocess_strategy=preprocess, subtour_strategy=subtours, stats=stats
+        )
         model &= group.only_if(guard)
         cnf = model.to_cnf()
     assert cnf.nv == model._top_id()
@@ -338,8 +388,9 @@ def test_residual_two_vertex_tour_can_select_both_reciprocal_arcs(monkeypatch):
         return 2, {(0, 1): a, (1, 0): b}, [(forced.id,)], {}
 
     monkeypatch.setattr(encoding, "prepare_circuit", contracted)
-    model &= circuit_arcs(model, arcs, preprocess_strategy="degree_contract",
-                         subtour_strategy="auto").only_if(guard)
+    model &= circuit_arcs(
+        model, arcs, preprocess_strategy="degree_contract", subtour_strategy="auto"
+    ).only_if(guard)
     assert model.solve(assumptions=[guard, a, b, forced]).ok
     assert model.solve(assumptions=[guard, ~forced]).status == "unsat"
     assert model.solve(assumptions=[~guard, ~forced, ~a, ~b]).ok

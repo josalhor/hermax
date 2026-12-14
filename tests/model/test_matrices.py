@@ -81,8 +81,12 @@ def test_numpy_like_matrix_indexing_returns_cells_vectors_and_submatrix_views():
     flat = sub.flatten()
     assert isinstance(flat, IntVector)
     assert [x for x in flat] == [
-        im._grid[1][1], im._grid[1][2], im._grid[1][3],
-        im._grid[2][1], im._grid[2][2], im._grid[2][3],
+        im._grid[1][1],
+        im._grid[1][2],
+        im._grid[1][3],
+        im._grid[2][1],
+        im._grid[2][2],
+        im._grid[2][3],
     ]
     # Chained indexing should match tuple indexing.
     assert im[1][2] is im[1, 2]
@@ -155,10 +159,10 @@ def test_matrix_decode_via_assignment_view_end_to_end():
     mat = m.int_matrix("m", rows=2, cols=2, lb=0, ub=4)
 
     # Use exact Int==int literals to pin values.
-    m &= (mat._grid[0][0] == 0)
-    m &= (mat._grid[0][1] == 1)
-    m &= (mat._grid[1][0] == 2)
-    m &= (mat._grid[1][1] == 3)
+    m &= mat._grid[0][0] == 0
+    m &= mat._grid[0][1] == 1
+    m &= mat._grid[1][0] == 2
+    m &= mat._grid[1][1] == 3
 
     r = _solve_ok(m)
     assert r[mat] == [[0, 1], [2, 3]]
@@ -180,10 +184,10 @@ def test_bool_and_enum_matrix_decode_end_to_end():
     m &= ~bm._grid[1][0]
     m &= bm._grid[1][1]
 
-    m &= (em._grid[0][0] == "r")
-    m &= (em._grid[0][1] == "g")
-    m &= (em._grid[1][0] == "g")
-    m &= (em._grid[1][1] == "r")
+    m &= em._grid[0][0] == "r"
+    m &= em._grid[0][1] == "g"
+    m &= em._grid[1][0] == "g"
+    m &= em._grid[1][1] == "r"
 
     r = _solve_ok(m)
     assert r[bm] == [[True, False], [False, True]]
@@ -203,10 +207,10 @@ def test_matrix_cells_participate_in_vector_constraints_end_to_end():
 
     # Pin a concrete satisfying assignment:
     # row0 = [0,1], row1 = [1,2]
-    m &= (mat._grid[0][0] == 0)
-    m &= (mat._grid[0][1] == 1)
-    m &= (mat._grid[1][0] == 1)
-    m &= (mat._grid[1][1] == 2)
+    m &= mat._grid[0][0] == 0
+    m &= mat._grid[0][1] == 1
+    m &= mat._grid[1][0] == 1
+    m &= mat._grid[1][1] == 2
 
     r = _solve_ok(m)
     assert r[mat] == [[0, 1], [1, 2]]
@@ -222,8 +226,8 @@ def test_arbitrary_subset_intvector_view_from_matrix_cells_supports_all_differen
     m &= region.all_different()
 
     # Force duplicate values in the subset -> UNSAT.
-    m &= (grid._grid[0][0] == 1)
-    m &= (grid._grid[0][1] == 1)
+    m &= grid._grid[0][0] == 1
+    m &= grid._grid[0][1] == 1
     r = m.solve()
     assert r.status == "unsat"
 
@@ -235,10 +239,10 @@ def test_submatrix_flatten_supports_sudoku_style_box_constraints():
     # NumPy-like submatrix slicing plus flatten().
     box = grid[0:2, 0:2].flatten()
     m &= box.all_different()
-    m &= (grid[0, 0] == 1)
-    m &= (grid[0, 1] == 2)
-    m &= (grid[1, 0] == 3)
-    m &= (grid[1, 1] == 4)
+    m &= grid[0, 0] == 1
+    m &= grid[0, 1] == 2
+    m &= grid[1, 0] == 3
+    m &= grid[1, 1] == 4
 
     r = _solve_ok(m)
     assert sorted(r[box]) == [1, 2, 3, 4]
@@ -249,10 +253,10 @@ def test_matrix_subvector_is_in_table_constraint_reads_cleanly():
     grid = m.int_matrix("g", rows=2, cols=2, lb=0, ub=5)
     spec = grid[:, :].flatten()
     m &= spec.is_in([(1, 2, 3, 4), (4, 3, 2, 1)])
-    m &= (grid[0, 0] == 4)
-    m &= (grid[0, 1] == 3)
-    m &= (grid[1, 0] == 2)
-    m &= (grid[1, 1] == 1)
+    m &= grid[0, 0] == 4
+    m &= grid[0, 1] == 3
+    m &= grid[1, 0] == 2
+    m &= grid[1, 1] == 1
     r = _solve_ok(m)
     assert r[spec] == [4, 3, 2, 1]
 
@@ -312,7 +316,9 @@ def test_int_matrix_invalid_bounds_propagate_from_int_cells():
 
 def test_matrix_declaration_emits_cell_domain_constraints_in_export():
     m = Model()
-    mat = m.int_matrix("m", rows=2, cols=2, lb=0, ub=3)  # each cell contributes 3 threshold lits + 2 clauses
+    mat = m.int_matrix(
+        "m", rows=2, cols=2, lb=0, ub=3
+    )  # each cell contributes 3 threshold lits + 2 clauses
 
     # IDs should be contiguous across the 4 cells * 3 threshold lits.
     ids = [lit.id for row in mat._grid for cell in row for lit in cell._threshold_lits]
@@ -336,8 +342,10 @@ def test_bool_matrix_declaration_emits_no_domain_constraints_but_enum_matrix_doe
     e01r = em._grid[0][1]._choice_lits["r"].id
     e01g = em._grid[0][1]._choice_lits["g"].id
     expected = {
-        (-e00r, -e00g), (e00r, e00g),
-        (-e01r, -e01g), (e01r, e01g),
+        (-e00r, -e00g),
+        (e00r, e00g),
+        (-e01r, -e01g),
+        (e01r, e01g),
     }
     assert hard == expected
 

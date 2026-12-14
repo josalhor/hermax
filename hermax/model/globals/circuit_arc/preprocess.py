@@ -5,6 +5,7 @@ simplified selectors and the implied original-literal units. None = impossible.
 No solver calls. 'degree' is linear (amortized union-find for forced paths);
 'bridges' adds one forward/reverse dominator pass, then propagates again.
 """
+
 from collections import defaultdict, deque
 
 from .root import _dfs, _tree, choose_root, components_without_root
@@ -30,26 +31,25 @@ def strong_bridges(out, inc, *, dominators=_dominators):
         d = dominators(reverse, parent, order)
         _, _, pos, size = _tree(d)
         for v in range(1, n):
-            entering = [u for u in reverse[v]
-                        if not pos[v] <= pos[u] < pos[v] + size[v]]
+            entering = [u for u in reverse[v] if not pos[v] <= pos[u] < pos[v] + size[v]]
             if len(entering) == 1:
                 u = entering[0]
                 result.add((v, u) if flipped else (u, v))
     return result
 
 
-def preprocess(n, edges, *, strategy='degree', forbidden=()):
+def preprocess(n, edges, *, strategy="degree", forbidden=()):
     """Return (simplified_edges, unit_literals, stats), or None if UNSAT.
 
     Strategies: degree = degree + alias + forced-path propagation; bridges
     = degree plus one strong-bridge pass. Original selectors are never lost:
     emitted units bind them whenever the circuit constraint is enabled.
     """
-    if strategy not in {'degree', 'bridges'}:
-        raise ValueError(f'Unknown preprocessing strategy: {strategy}')
+    if strategy not in {"degree", "bridges"}:
+        raise ValueError(f"Unknown preprocessing strategy: {strategy}")
     keys = list(edges)
     selectors = list(edges.values())
-    index = {e:i for i,e in enumerate(keys)}
+    index = {e: i for i, e in enumerate(keys)}
     outgoing = [set() for _ in range(n)]
     incoming = [set() for _ in range(n)]
     occurrences = defaultdict(list)
@@ -70,7 +70,7 @@ def preprocess(n, edges, *, strategy='degree', forbidden=()):
             v = parent[v]
         return v
 
-    for i, ((u,v), x) in enumerate(zip(keys, selectors)):
+    for i, ((u, v), x) in enumerate(zip(keys, selectors)):
         outgoing[u].add(i)
         incoming[v].add(i)
         if isinstance(x, bool):
@@ -91,7 +91,7 @@ def preprocess(n, edges, *, strategy='degree', forbidden=()):
         if state[i] != -1:
             return state[i] == value
         state[i] = int(value)
-        u,v = keys[i]
+        u, v = keys[i]
         if not value:
             outgoing[u].remove(i)
             incoming[v].remove(i)
@@ -105,29 +105,29 @@ def preprocess(n, edges, *, strategy='degree', forbidden=()):
         for j in incoming[v]:
             if j != i:
                 queue.append((j, False))
-        a,b = find(u),find(v)
+        a, b = find(u), find(v)
         if a == b:
             return size[a] == n
         # Distinct forced paths join end-to-start. The next closing edge
         # would make a forbidden subtour unless this path spans all nodes.
-        first,last = start[a],end[b]
+        first, last = start[a], end[b]
         if size[a] < size[b]:
-            a,b = b,a
+            a, b = b, a
         parent[b] = a
         size[a] += size[b]
-        start[a],end[a] = first,last
+        start[a], end[a] = first, last
         if size[a] < n:
-            j = index.get((last,first))
+            j = index.get((last, first))
             if j is not None:
                 queue.append((j, False))
         return True
 
     def drain():
         while queue:
-            i,value = queue.popleft()
+            i, value = queue.popleft()
             x = selectors[i]
-            if isinstance(x,bool):
-                if x != value or not apply(i,value):
+            if isinstance(x, bool):
+                if x != value or not apply(i, value):
                     return False
             else:
                 var = abs(x)
@@ -150,7 +150,7 @@ def preprocess(n, edges, *, strategy='degree', forbidden=()):
             return None
     if not drain():
         return None
-    if strategy == 'bridges':
+    if strategy == "bridges":
         out = [[keys[i][1] for i in g] for g in outgoing]
         inc = [[keys[i][0] for i in g] for g in incoming]
         bridges = strong_bridges(out, inc)
@@ -164,24 +164,33 @@ def preprocess(n, edges, *, strategy='degree', forbidden=()):
     # Without assignments, the only fixed states came from input constants.
     simplified = edges
     if assignments:
-        simplified = {e: x if s == -1 else bool(s)
-                      for e,x,s in zip(keys, selectors, state)}
-    units = tuple(var if val else -var for var,val in assignments.items())
-    return simplified, units, dict(forced_literals=len(units),
-        fixed_true=state.count(1), fixed_false=state.count(0), strong_bridges=bridge_count)
+        simplified = {e: x if s == -1 else bool(s) for e, x, s in zip(keys, selectors, state)}
+    units = tuple(var if val else -var for var, val in assignments.items())
+    return (
+        simplified,
+        units,
+        dict(
+            forced_literals=len(units),
+            fixed_true=state.count(1),
+            fixed_false=state.count(0),
+            strong_bridges=bridge_count,
+        ),
+    )
 
 
 def preprocess_model(model, n, edges, *, strategy):
-    dims = {e: x if isinstance(x,bool) else model._lit_to_dimacs(x)
-            for e,x in edges.items()}
-    result = preprocess(n,dims,strategy=strategy)
+    dims = {e: x if isinstance(x, bool) else model._lit_to_dimacs(x) for e, x in edges.items()}
+    result = preprocess(n, dims, strategy=strategy)
     if result is None:
         return None
     reduced, units, stats = result
     if reduced is dims:
         return edges, [], stats
-    return ({e: x if isinstance(x,bool) else edges[e] for e,x in reduced.items()},
-            [(x,) for x in units], stats)
+    return (
+        {e: x if isinstance(x, bool) else edges[e] for e, x in reduced.items()},
+        [(x,) for x in units],
+        stats,
+    )
 
 
 def contract_forced_paths(n, edges, *, origins=None):
@@ -204,10 +213,15 @@ def contract_forced_paths(n, edges, *, origins=None):
     forced = len(fixed)
 
     def stats(new_n, new_m, solved=False):
-        return dict(original_vertices=n, contracted_vertices=new_n,
-                    vertices_removed=n-new_n, original_available_arcs=available,
-                    contracted_arcs=new_m, contracted_forced_arcs=forced,
-                    fully_forced=solved)
+        return dict(
+            original_vertices=n,
+            contracted_vertices=new_n,
+            vertices_removed=n - new_n,
+            original_available_arcs=available,
+            contracted_arcs=new_m,
+            contracted_forced_arcs=forced,
+            fully_forced=solved,
+        )
 
     if not forced:
         if available == len(edges):
@@ -223,7 +237,7 @@ def contract_forced_paths(n, edges, *, origins=None):
     pred = [-1] * n
     for u, v in fixed:
         if succ[u] != -1 or pred[v] != -1 or u == v:
-            raise ValueError('Contraction requires consistent forced degrees')
+            raise ValueError("Contraction requires consistent forced degrees")
         succ[u], pred[v] = v, u
 
     component = [-1] * n
@@ -237,7 +251,7 @@ def contract_forced_paths(n, edges, *, origins=None):
         while succ[last] != -1:
             last = succ[last]
             if component[last] != -1:
-                raise ValueError('Forced paths overlap')
+                raise ValueError("Forced paths overlap")
             component[last] = k
         paths.append((first, last))
 
@@ -245,19 +259,21 @@ def contract_forced_paths(n, edges, *, origins=None):
         # Degree propagation should have rejected all proper forced cycles.
         # Check explicitly so misuse cannot silently accept several cycles.
         if forced != n:
-            raise ValueError('Incomplete forced cycle')
+            raise ValueError("Incomplete forced cycle")
         u = succ[0]
         count = 1
         while u != 0 and count < n:
             u = succ[u]
             count += 1
         if u != 0 or count != n or any(x is not True and x is not False for x in edges.values()):
-            raise ValueError('Contraction requires a fully propagated Hamiltonian cycle')
+            raise ValueError("Contraction requires a fully propagated Hamiltonian cycle")
         if origins is not None:
             origins.clear()
         return 0, {}, stats(0, 0, True)
     if -1 in component or len(paths) < 2:
-        raise ValueError('Contraction requires propagation of closing arcs and rejection of proper cycles')
+        raise ValueError(
+            "Contraction requires propagation of closing arcs and rejection of proper cycles"
+        )
 
     reduced = {}
     new_origins = {} if origins is not None else None
@@ -268,9 +284,9 @@ def contract_forced_paths(n, edges, *, origins=None):
         # All other arcs are false by degree/path propagation. There is
         # exactly one possible original endpoint pair for any superedge.
         if a == b or u != paths[a][1] or v != paths[b][0]:
-            raise ValueError('Unpropagated residual arc in forced-path contraction')
+            raise ValueError("Unpropagated residual arc in forced-path contraction")
         if (a, b) in reduced:
-            raise ValueError('Parallel contracted arcs are unexpected')
+            raise ValueError("Parallel contracted arcs are unexpected")
         reduced[a, b] = x
         if origins is not None:
             new_origins[a, b] = origins[u, v]
@@ -311,11 +327,12 @@ def _scc_pruning(n, edges):
     return forbidden if all(boundaries) else None
 
 
-FIXPOINT_MODES = ('single_pass', 'fixpoint_bounded', 'fixpoint')
+FIXPOINT_MODES = ("single_pass", "fixpoint_bounded", "fixpoint")
 
 
-def preprocess_fixpoint(n, edges, *, strategy='fixpoint', max_rounds=4,
-                        filter_domains, _origins=None):
+def preprocess_fixpoint(
+    n, edges, *, strategy="fixpoint", max_rounds=4, filter_domains, _origins=None
+):
     """Return (n, residual_edges, original_units, stats), or None if UNSAT.
 
     All modes run the same round: degree/alias/path propagation + strong
@@ -325,12 +342,14 @@ def preprocess_fixpoint(n, edges, *, strategy='fixpoint', max_rounds=4,
     No SAT calls. n == 0 denotes an entirely forced tour.
     """
     if strategy not in FIXPOINT_MODES:
-        raise ValueError(f'Unknown fixpoint strategy: {strategy}')
+        raise ValueError(f"Unknown fixpoint strategy: {strategy}")
     if not isinstance(max_rounds, int) or isinstance(max_rounds, bool) or max_rounds < 1:
-        raise ValueError('max_rounds must be a positive integer')
-    limit = 1 if strategy == 'single_pass' else max_rounds if strategy == 'fixpoint_bounded' else None
+        raise ValueError("max_rounds must be a positive integer")
+    limit = (
+        1 if strategy == "single_pass" else max_rounds if strategy == "fixpoint_bounded" else None
+    )
     if n < 2:
-        raise ValueError('Fixpoint preprocessing requires at least two vertices')
+        raise ValueError("Fixpoint preprocessing requires at least two vertices")
     units = {}
     history = []
     original_n, original_m = n, len(edges)
@@ -343,14 +362,14 @@ def preprocess_fixpoint(n, edges, *, strategy='fixpoint', max_rounds=4,
         reduced, new_units, stats = result
         for x in new_units:
             if -x in units:
-                raise AssertionError('Conflicting inferred original selectors')
+                raise AssertionError("Conflicting inferred original selectors")
             units[x] = None
         return reduced, stats
 
     while True:
         before_n, before_m = n, sum(x is not False for x in edges.values())
         before_units = len(units)
-        result = apply_result(preprocess(n, edges, strategy='bridges'))
+        result = apply_result(preprocess(n, edges, strategy="bridges"))
         if result is None:
             return None
         edges, bridge_stats = result
@@ -376,13 +395,19 @@ def preprocess_fixpoint(n, edges, *, strategy='fixpoint', max_rounds=4,
                 return None
             edges, _ = result
         n, edges, _ = contract_forced_paths(n, edges, origins=_origins)
-        history.append(dict(round=len(history)+1, vertices_before=before_n,
-                            arcs_before=before_m, vertices_after=n,
-                            arcs_after=len(edges),
-                            matching_pruned=len(matching_forbidden),
-                            scc_pruned=len(scc_forbidden),
-                            strong_bridges=bridge_stats['strong_bridges'],
-                            new_units=len(units)-before_units))
+        history.append(
+            dict(
+                round=len(history) + 1,
+                vertices_before=before_n,
+                arcs_before=before_m,
+                vertices_after=n,
+                arcs_after=len(edges),
+                matching_pruned=len(matching_forbidden),
+                scc_pruned=len(scc_forbidden),
+                strong_bridges=bridge_stats["strong_bridges"],
+                new_units=len(units) - before_units,
+            )
+        )
         # Every nonterminal changing round reduces vertex count or available
         # arcs. Contraction never creates new edges. No unknown selector
         # can become fixed without removing a competing arc or a vertex.
@@ -391,17 +416,28 @@ def preprocess_fixpoint(n, edges, *, strategy='fixpoint', max_rounds=4,
             break
         if limit is not None and len(history) >= limit:
             break
-    return n, edges, tuple(units), dict(
-        rounds=len(history), converged=converged, original_vertices=original_n,
-        original_arcs=original_m, residual_vertices=n, residual_arcs=len(edges),
-        forced_literals=len(units), matching_pruned=sum(h['matching_pruned'] for h in history),
-        scc_pruned=sum(h['scc_pruned'] for h in history), history=history)
+    return (
+        n,
+        edges,
+        tuple(units),
+        dict(
+            rounds=len(history),
+            converged=converged,
+            original_vertices=original_n,
+            original_arcs=original_m,
+            residual_vertices=n,
+            residual_arcs=len(edges),
+            forced_literals=len(units),
+            matching_pruned=sum(h["matching_pruned"] for h in history),
+            scc_pruned=sum(h["scc_pruned"] for h in history),
+            history=history,
+        ),
+    )
 
 
 def preprocess_fixpoint_model(model, n, edges, **kwargs):
     """Model adapter: preserve actual Literal objects even after contraction."""
-    dims = {e: x if isinstance(x, bool) else model._lit_to_dimacs(x)
-            for e, x in edges.items()}
+    dims = {e: x if isinstance(x, bool) else model._lit_to_dimacs(x) for e, x in edges.items()}
     origins = {e: e for e in edges}
     result = preprocess_fixpoint(n, dims, _origins=origins, **kwargs)
     if result is None:
@@ -410,7 +446,14 @@ def preprocess_fixpoint_model(model, n, edges, **kwargs):
     return k, {e: edges[origins[e]] for e in reduced}, [(x,) for x in units], stats
 
 
-PREPROCESS_MODES = ("none", "degree", "bridges", "degree_contract", "bridges_contract", *FIXPOINT_MODES)
+PREPROCESS_MODES = (
+    "none",
+    "degree",
+    "bridges",
+    "degree_contract",
+    "bridges_contract",
+    *FIXPOINT_MODES,
+)
 
 
 def prepare_circuit(model, n, edges, *, filter_domains, strategy="fixpoint_bounded", max_rounds=4):
@@ -427,10 +470,13 @@ def prepare_circuit(model, n, edges, *, filter_domains, strategy="fixpoint_bound
     if strategy == "none":
         return n, edges, [], {"converged": False, "rounds": 0}
     if strategy in FIXPOINT_MODES:
-        return preprocess_fixpoint_model(model, n, edges, strategy=strategy,
-            max_rounds=max_rounds, filter_domains=filter_domains)
+        return preprocess_fixpoint_model(
+            model, n, edges, strategy=strategy, max_rounds=max_rounds, filter_domains=filter_domains
+        )
     contract = strategy.endswith("_contract")
-    result = preprocess_model(model, n, edges, strategy=strategy.removesuffix("_contract") if contract else strategy)
+    result = preprocess_model(
+        model, n, edges, strategy=strategy.removesuffix("_contract") if contract else strategy
+    )
     if result is None:
         return None
     reduced, rows, stats = result

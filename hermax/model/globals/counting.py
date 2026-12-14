@@ -13,10 +13,12 @@ from .common import _defined, _group, _integer_items, _values
 
 
 def count_equal(model, items, value):
-    target, = _integer_items(model, (value,))
+    (target,) = _integer_items(model, (value,))
     terms = []
     # Range predicates can cost more than existing equality channels.
-    group_fixed = not (target._binary_primary or target._eq_lits or target._encoding_owner()._eq_lits)
+    group_fixed = not (
+        target._binary_primary or target._eq_lits or target._encoding_owner()._eq_lits
+    )
     fixed = Counter()
     for item in _integer_items(model, items):
         if item is target:
@@ -32,8 +34,11 @@ def count_equal(model, items, value):
                 terms.append(target == item.lb)
         else:
             key = ("count_equal", frozenset((_Identity(item), _Identity(target))))
-            terms.append(model.canonical_internal_bool(
-                key, definition=lambda flag: (item == target).iff(flag)))
+            terms.append(
+                model.canonical_internal_bool(
+                    key, definition=lambda flag: (item == target).iff(flag)
+                )
+            )
     if fixed:
         # Values with the same frequency contribute the same weight.
         groups = {}
@@ -68,7 +73,9 @@ def among(model, items, values, *, backend):
             if bounds not in domains:
                 start = bisect_left(ends, item.lb)
                 stop = bisect_left(runs, (item.ub + 1,), lo=start)
-                domains[bounds] = [(max(lo, item.lb), min(hi, item.ub)) for lo, hi in runs[start:stop]]
+                domains[bounds] = [
+                    (max(lo, item.lb), min(hi, item.ub)) for lo, hi in runs[start:stop]
+                ]
             clipped = domains[bounds]
             if not clipped:
                 continue
@@ -79,7 +86,9 @@ def among(model, items, values, *, backend):
                 terms.append(item.piecewise(base_value=0, steps=steps))
             else:
                 terms.append(circuit.or_many(item.in_range(lo, hi) for lo, hi in clipped))
-    return sum_expr((int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, []))
+    return sum_expr(
+        (int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, [])
+    )
 
 
 def gcc(model, items, values, occurrences, *, closed):
@@ -102,13 +111,16 @@ def gcc(model, items, values, occurrences, *, closed):
     size = len(items)
     if any(count.ub < 0 or count.lb > size for count in occurrences):
         return _group(model, [False])
-    if closed and not (sum(max(0, count.lb) for count in occurrences) <= size
-                       <= sum(min(size, count.ub) for count in occurrences)):
+    if closed and not (
+        sum(max(0, count.lb) for count in occurrences)
+        <= size
+        <= sum(min(size, count.ub) for count in occurrences)
+    ):
         return _group(model, [False])
     # An unrestricted escape column represents all uncounted values in open GCC.
     rows = []
     for x in items:
-        row = domain[bisect_left(domain, x.lb):bisect_right(domain, x.ub)]
+        row = domain[bisect_left(domain, x.lb) : bisect_right(domain, x.ub)]
         if not closed and len(row) < x.ub - x.lb + 1:
             row.append(None)
         rows.append(row)
@@ -137,7 +149,9 @@ def gcc(model, items, values, occurrences, *, closed):
 
 def _prefer_value_columns(items):
     count = len(items)
-    return count >= 4 and sum(x.ub - x.lb + 1 for x in items) <= max(4 * count, count * (count - 1) // 2)
+    return count >= 4 and sum(x.ub - x.lb + 1 for x in items) <= max(
+        4 * count, count * (count - 1) // 2
+    )
 
 
 def nvalue_bounds(items, excluded):
@@ -182,18 +196,25 @@ def nvalue(model, items, excluded):
             for item in items:
                 for value in range(item.lb, item.ub + 1):
                     if value not in excluded:
-                        columns.setdefault(value, []).append(True if item.lb == item.ub else item == value)
+                        columns.setdefault(value, []).append(
+                            True if item.lb == item.ub else item == value
+                        )
             terms.extend(circuit.or_many(column) for column in columns.values())
         else:
             distinct = []
             for item in items:
                 matches = [item == value for value in excluded if item.lb <= value <= item.ub]
-                matches.extend(_defined(model, item == other) for other in distinct
-                               if other.lb <= item.ub and item.lb <= other.ub)
+                matches.extend(
+                    _defined(model, item == other)
+                    for other in distinct
+                    if other.lb <= item.ub and item.lb <= other.ub
+                )
                 appeared = circuit.or_many(matches)
                 terms.append(not appeared if isinstance(appeared, bool) else ~appeared)
                 distinct.append(item)
-    return sum_expr((int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, []))
+    return sum_expr(
+        (int(term) if isinstance(term, bool) else term for term in terms), PBExpr(model, [])
+    )
 
 
 def missing_value(model, items, lower):

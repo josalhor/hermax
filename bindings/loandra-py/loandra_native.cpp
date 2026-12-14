@@ -28,8 +28,8 @@ class OLLEx : public OLL {
 };
 class Solver::Impl {
   public:
-    MaxSATFormula *formula = new MaxSATFormula();
-    OLLEx *solver = new OLLEx(0, 1);
+    MaxSATFormula* formula = new MaxSATFormula();
+    OLLEx* solver = new OLLEx(0, 1);
     bool transferred = false;
     ~Impl() {
         if (!transferred && formula)
@@ -43,7 +43,7 @@ int Solver::new_var() {
     impl_->formula->newVar();
     return impl_->formula->nVars();
 }
-void Solver::add_clause(const std::vector<int> &clause, bool has_weight, long long weight) {
+void Solver::add_clause(const std::vector<int>& clause, bool has_weight, long long weight) {
     if (impl_->transferred)
         throw std::runtime_error("Cannot add clauses after solve");
     for (int lit : clause)

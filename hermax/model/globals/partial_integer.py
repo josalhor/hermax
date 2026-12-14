@@ -1,4 +1,5 @@
 """Total values and definedness for partial integer functions."""
+
 from itertools import product
 from operator import eq, ge, gt, le, lt, ne
 
@@ -47,9 +48,14 @@ class PartialInt:
             return model.as_int(default)
         if default == 0 or self.defined is model._const_lits.get(True):
             return self.value
-        return _defined_value(model, model._get_bool_constant_literal(True), (
-            (self.defined, self.value), (~self.defined, model.as_int(default)),
-        ))
+        return _defined_value(
+            model,
+            model._get_bool_constant_literal(True),
+            (
+                (self.defined, self.value),
+                (~self.defined, model.as_int(default)),
+            ),
+        )
 
     def __bool__(self):
         raise TypeError("Compare the partial integer explicitly or use .defined.")
@@ -184,6 +190,7 @@ def variable_trunc(model, dividend, divisor, *, remainder):
         return _defined_value(model, defined, cases())
 
     if wide:
+
         def compare(op, rhs):
             if type(rhs) is not int:
                 return NotImplemented
@@ -212,8 +219,11 @@ def variable_trunc(model, dividend, divisor, *, remainder):
                     parts.append(source.in_range(lo, hi).only_if(divisor == d))
             # Binary case selectors also give reverse support when the
             # dividend rules out all but one quotient interval.
-            domain = (Clause(model, [divisor == d for d in feasible])
-                      if divisor._binary_primary else divisor.is_in(feasible))
+            domain = (
+                Clause(model, [divisor == d for d in feasible])
+                if divisor._binary_primary
+                else divisor.is_in(feasible)
+            )
             return _group(model, [domain, *parts])
 
         # r has the dividend's sign and |r| < |d|. Use the existing
@@ -321,8 +331,11 @@ def nd_element(model, array, indices):
                             for v in labels:
                                 if v not in selectors:
                                     selectors[v] = index == v
-                            match = (selectors[labels[0]] if len(labels) == 1 else
-                                     circuit.or_many(selectors[v] for v in labels))
+                            match = (
+                                selectors[labels[0]]
+                                if len(labels) == 1
+                                else circuit.or_many(selectors[v] for v in labels)
+                            )
                         following.setdefault(child, []).append(circuit.and2(prefix, match))
                 incoming = following
             cases = []
@@ -341,10 +354,10 @@ def nd_element(model, array, indices):
         if not fixed:
             # One selected entry must match. A disabled lookup needs no
             # unconditional equality or extra integer for the selected value.
-            index, = indices
-            return _group(model, [defined, *(
-                (entry_at((i,)) == rhs).only_if(index == i) for i in ranges[0]
-            )])
+            (index,) = indices
+            return _group(
+                model, [defined, *((entry_at((i,)) == rhs).only_if(index == i) for i in ranges[0])]
+            )
 
         # A constant lookup is an extensional relation. The coordinate
         # columns themselves enforce definedness, including under negation.

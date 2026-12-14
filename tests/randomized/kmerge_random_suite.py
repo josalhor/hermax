@@ -18,7 +18,9 @@ class Scenario:
     bounds: tuple[int, ...]
 
 
-def _make_overlap_masks(rng: random.Random, n_vars: int, n_constraints: int, active: int, overlap: float) -> list[list[int]]:
+def _make_overlap_masks(
+    rng: random.Random, n_vars: int, n_constraints: int, active: int, overlap: float
+) -> list[list[int]]:
     shared = list(range(min(n_vars, max(2, int(active * overlap)))))
     masks: list[list[int]] = []
     for idx in range(n_constraints):
@@ -62,8 +64,7 @@ def build_random_scenarios(seed: int, per_family: int) -> list[Scenario]:
 
         masks = _make_overlap_masks(rng, n_vars, n_constraints, active, overlap=0.65)
         weights = tuple(
-            _build_weight_row(n_vars, mask, lambda _j: 6 + rng.randint(0, 5))
-            for mask in masks
+            _build_weight_row(n_vars, mask, lambda _j: 6 + rng.randint(0, 5)) for mask in masks
         )
         bounds = tuple(_sat_bound(row, hidden, slack=5 + idx % 5) for row in weights)
         scenarios.append(Scenario(f"correlated_{idx}", "correlated", n_vars, weights, bounds))
@@ -85,7 +86,9 @@ def build_random_scenarios(seed: int, per_family: int) -> list[Scenario]:
                 if col not in masks[mask_pos]:
                     row[col] = 0
             if mask_pos == n_constraints - 1:
-                extra_idx = next((col for col in masks[mask_pos] if row[col] == 0), masks[mask_pos][0])
+                extra_idx = next(
+                    (col for col in masks[mask_pos] if row[col] == 0), masks[mask_pos][0]
+                )
                 row[extra_idx] = 11
             weights_list.append(tuple(row))
         weights = tuple(weights_list)
@@ -98,12 +101,7 @@ def build_random_scenarios(seed: int, per_family: int) -> list[Scenario]:
         anchor = _build_weight_row(n_vars, masks[0], lambda _j: 8 + rng.randint(0, 4))
         weights_list = [anchor]
         for scale in range(1, n_constraints):
-            weights_list.append(
-                tuple(
-                    int(value * (1 + scale)) if value else 0
-                    for value in anchor
-                )
-            )
+            weights_list.append(tuple(int(value * (1 + scale)) if value else 0 for value in anchor))
         weights = tuple(weights_list)
         bounds = tuple(_sat_bound(row, hidden, slack=6 + idx % 4) for row in weights)
         scenarios.append(Scenario(f"delta_{idx}", "delta", n_vars, weights, bounds))
@@ -123,7 +121,9 @@ def build_random_scenarios(seed: int, per_family: int) -> list[Scenario]:
     return scenarios
 
 
-def run_case(scenario: Scenario, preset_name: str, merge_enabled: bool, config: KMergeConfig, repeats: int) -> dict[str, float | int | str]:
+def run_case(
+    scenario: Scenario, preset_name: str, merge_enabled: bool, config: KMergeConfig, repeats: int
+) -> dict[str, float | int | str]:
     commit_ms_values = []
     solve_ms_values = []
     clause_counts = []
@@ -165,7 +165,9 @@ def run_case(scenario: Scenario, preset_name: str, merge_enabled: bool, config: 
     }
 
 
-def family_metric_matrix(rows: list[dict[str, float | int | str]], presets: list[str], metric: str) -> dict[str, dict[str, float]]:
+def family_metric_matrix(
+    rows: list[dict[str, float | int | str]], presets: list[str], metric: str
+) -> dict[str, dict[str, float]]:
     grouped: dict[str, dict[str, list[float]]] = {}
     for row in rows:
         family = str(row["family"])

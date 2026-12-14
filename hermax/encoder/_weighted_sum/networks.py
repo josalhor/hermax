@@ -1,4 +1,5 @@
 """Shared exact sorting gates and implication-based simplification."""
+
 from collections.abc import Sequence
 
 from .common import CNFBuilder, Signal, negate
@@ -73,7 +74,9 @@ class ComparatorNetwork:
                 for i in range(start + stride, start + length - stride, step):
                     outputs[i], outputs[i + stride] = self.compare(outputs[i], outputs[i + stride])
             else:
-                outputs[start], outputs[start + stride] = self.compare(outputs[start], outputs[start + stride])
+                outputs[start], outputs[start + stride] = self.compare(
+                    outputs[start], outputs[start + stride]
+                )
 
         length = 2
         while length <= width:
@@ -81,4 +84,3 @@ class ComparatorNetwork:
                 merge(start, length, 1)
             length *= 2
         return outputs[:size]
-

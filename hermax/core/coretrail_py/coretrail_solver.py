@@ -24,7 +24,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
 
     @classmethod
     def version(cls):
-        return '1.1'
+        return "1.1"
 
     supports_float_weights = True
 
@@ -45,8 +45,15 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
     def _create_backend():
         backend = importlib.import_module("hermax.core.coretrail_native")
         return backend.CoreTrail(
-            WCNF(), solver="g4", adapt=True, exhaust=True, minz=False,
-            blo="div", trim=0, full_stratified=True, nohard=True,
+            WCNF(),
+            solver="g4",
+            adapt=True,
+            exhaust=True,
+            minz=False,
+            blo="div",
+            trim=0,
+            full_stratified=True,
+            nohard=True,
         )
 
     @property
@@ -102,7 +109,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
 
     def _load_initial_formula(self, formula: WCNF) -> None:
         data = extract_wcnf_data(formula)
-        bulk_hards = getattr(self.solver, '_add_hard_packed', None)
+        bulk_hards = getattr(self.solver, "_add_hard_packed", None)
         native_hards = isinstance(data.hard, ClauseStorage) and callable(bulk_hards)
         max_var = max(data.num_vars, data.hard.max_var if native_hards else 0)
         hards_to_validate = () if native_hards else data.hard
@@ -134,7 +141,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
 
     def add_clauses(self, clauses) -> None:
         self._require_open()
-        bulk = getattr(self.solver, '_add_hard_packed', None)
+        bulk = getattr(self.solver, "_add_hard_packed", None)
         if isinstance(clauses, ClauseStorage) and callable(bulk):
             max_var = clauses.max_var
             if max_var > _MAX_I32:

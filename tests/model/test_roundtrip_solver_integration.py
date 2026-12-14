@@ -36,7 +36,7 @@ def _add_sudoku9_constraints(m: Model, grid):
     # 3x3 subgrids via NumPy-like slicing + flatten().
     for br in (0, 3, 6):
         for bc in (0, 3, 6):
-            m &= grid[br:br + 3, bc:bc + 3].flatten().all_different()
+            m &= grid[br : br + 3, bc : bc + 3].flatten().all_different()
 
 
 def test_sudoku9_end_to_end_with_arbitrary_subgrid_views_single_clue():
@@ -46,7 +46,7 @@ def test_sudoku9_end_to_end_with_arbitrary_subgrid_views_single_clue():
 
     # Example-style single clue: enough to exercise typed matrices + arbitrary subgrid views.
     clue = (4, 4, 5)
-    m &= (grid[clue[0], clue[1]] == clue[2])
+    m &= grid[clue[0], clue[1]] == clue[2]
 
     r = _solve_ok(m)
     sol = r[grid]
@@ -70,8 +70,8 @@ def test_sudoku9_detects_inconsistent_givens_unsat():
     _add_sudoku9_constraints(m, grid)
 
     # Contradict a row with duplicate givens.
-    m &= (grid[0, 0] == 1)
-    m &= (grid[0, 1] == 1)
+    m &= grid[0, 0] == 1
+    m &= grid[0, 1] == 1
 
     r = m.solve()
     assert r.status == "unsat"
@@ -84,7 +84,7 @@ def test_roundtrip_hard_only_cardinality_cnf_and_model_solve_agree():
     c = m.bool("c")
 
     # Cardinality-only constraints (unit coefficients) -> CardEnc path.
-    m &= (a + b + c == 1)
+    m &= a + b + c == 1
     m &= a
 
     r_model = _solve_ok(m)
@@ -108,8 +108,8 @@ def test_roundtrip_weighted_pb_maxsat_matches_direct_rc2_cost_and_model_checks()
     c = m.bool("c")
 
     # Weighted PB hard constraints -> PBEnc path.
-    m &= (2 * a + 3 * b + c >= 3)
-    m &= (a + b + c <= 2)
+    m &= 2 * a + 3 * b + c >= 3
+    m &= a + b + c <= 2
 
     # Mixed softs: literals + cardinality ClauseGroup + weighted PB ClauseGroup.
     m.obj += 4 * a
@@ -131,7 +131,9 @@ def test_roundtrip_weighted_pb_maxsat_matches_direct_rc2_cost_and_model_checks()
     r_direct = m.decode_model(raw_direct)
 
     # Hard satisfiability for both models on exported WCNF hard clauses.
-    chk_model = check_model(r_model.raw_model or [], wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), r_model.cost)
+    chk_model = check_model(
+        r_model.raw_model or [], wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), r_model.cost
+    )
     chk_direct = check_model(raw_direct, wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), cost_direct)
     assert chk_model.hards_ok is True
     assert chk_direct.hards_ok is True
@@ -154,11 +156,11 @@ def test_roundtrip_mixed_typed_model_wcnf_export_manual_rc2_and_decode_agree():
     boost = m.bool("boost")
 
     # Hard typed constraints compiled to literals / clause groups.
-    m &= (speed >= 2)
-    m &= (speed <= 4)
-    m &= (color != "blue")
-    m &= (boost.implies(speed >= 3))
-    m &= ((color == "red").implies(~boost))
+    m &= speed >= 2
+    m &= speed <= 4
+    m &= color != "blue"
+    m &= boost.implies(speed >= 3)
+    m &= (color == "red").implies(~boost)
 
     # Soft preferences over typed views and booleans.
     penalty_satisfied = m.bool()
@@ -179,7 +181,9 @@ def test_roundtrip_mixed_typed_model_wcnf_export_manual_rc2_and_decode_agree():
     assert raw_direct is not None
     assert cost_direct is not None
 
-    chk_model = check_model(r_model.raw_model or [], wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), r_model.cost)
+    chk_model = check_model(
+        r_model.raw_model or [], wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), r_model.cost
+    )
     chk_direct = check_model(raw_direct, wcnf.hard, list(zip(wcnf.soft, wcnf.wght)), cost_direct)
     assert chk_model.hards_ok is True
     assert chk_direct.hards_ok is True

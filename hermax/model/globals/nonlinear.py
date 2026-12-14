@@ -1,7 +1,17 @@
 """Exact bounded nonlinear operations, compiled to clauses and linear PB sums."""
 
 from hermax.internal.operation_cache import _Identity
-from ..expressions import AbsExpr, PBExpr, PBConstraint, Term, Literal, Clause, ClauseGroup, _LazyIntExpr, _ensure_model
+from ..expressions import (
+    AbsExpr,
+    PBExpr,
+    PBConstraint,
+    Term,
+    Literal,
+    Clause,
+    ClauseGroup,
+    _LazyIntExpr,
+    _ensure_model,
+)
 from ..variables import IntVar
 from ..integer.binary import compile_pb
 
@@ -51,8 +61,8 @@ def expression_bounds(value):
         lazy[key] = (source, c + (old[1] if old else 0))
     for source, c in lazy.values():
         a, b = source.lb, source.ub
-        lo += min(c*a, c*b)
-        hi += max(c*a, c*b)
+        lo += min(c * a, c * b)
+        hi += max(c * a, c * b)
     return lo, hi
 
 
@@ -83,7 +93,7 @@ def _linear_integer(model, value):
 
     def build():
         out = model.int(model._reserve_name(None), lo, hi)
-        out._register_value_definition(model._compile_pb_compare(PBExpr.from_item(out), '==', expr))
+        out._register_value_definition(model._compile_pb_compare(PBExpr.from_item(out), "==", expr))
         return out
 
     return model._operation_cache.get_or_create((_linear_integer, key), build)
@@ -97,6 +107,7 @@ def _named(result, name):
 
 def _and(model, a, b):
     from ..compilation.circuit import ExactCircuit
+
     with ExactCircuit(model, shared=True) as circuit:
         result = circuit.and2(model._dimacs_to_lit(a), model._dimacs_to_lit(b))
     return None if result is False else result
@@ -106,7 +117,7 @@ def _mask(model, control, source):
     out = model.int(model._reserve_name(None), min(0, source.lb), max(0, source.ub))
     clauses = []
     if not out._binary_primary and not source._binary_primary:
-        for k in range(out.lb+1, out.ub+1):
+        for k in range(out.lb + 1, out.ub + 1):
             y = out >= k
             if k <= source.lb:
                 clauses.extend(model._equiv_literals_group(y, control)._enforcement_rows())
@@ -115,17 +126,32 @@ def _mask(model, control, source):
             else:
                 x = source >= k
                 if k > 0:
-                    clauses.extend([Clause(model, [~y, control]), Clause(model, [~y, x]),
-                                    Clause(model, [y, ~control, ~x])])
+                    clauses.extend(
+                        [
+                            Clause(model, [~y, control]),
+                            Clause(model, [~y, x]),
+                            Clause(model, [y, ~control, ~x]),
+                        ]
+                    )
                 else:
-                    clauses.extend([Clause(model, [control, y]), Clause(model, [~x, y]),
-                                    Clause(model, [~y, ~control, x])])
+                    clauses.extend(
+                        [
+                            Clause(model, [control, y]),
+                            Clause(model, [~x, y]),
+                            Clause(model, [~y, ~control, x]),
+                        ]
+                    )
         out._register_value_definition(ClauseGroup(model, clauses))
     elif source.lb == 0 and out._binary_primary:
         for yi, xi in zip(out._get_binary_view(), source._get_binary_view()):
             y, x = model._dimacs_to_lit(yi), model._dimacs_to_lit(xi)
-            clauses.extend([Clause(model, [~y, control]), Clause(model, [~y, x]),
-                            Clause(model, [y, ~control, ~x])])
+            clauses.extend(
+                [
+                    Clause(model, [~y, control]),
+                    Clause(model, [~y, x]),
+                    Clause(model, [y, ~control, ~x]),
+                ]
+            )
         out._register_value_definition(ClauseGroup(model, clauses))
     else:
         terms = [source.lb * control]
@@ -135,7 +161,10 @@ def _mask(model, control, source):
             if gate is not None:
                 terms.append((1 << i) * gate)
         from ..expressions import sum_expr
-        out._register_value_definition(compile_pb(model, PBExpr.from_item(out), '==', sum_expr(terms)))
+
+        out._register_value_definition(
+            compile_pb(model, PBExpr.from_item(out), "==", sum_expr(terms))
+        )
     return out
 
 
@@ -161,10 +190,10 @@ def product(model, left, right, name=None):
         if b.lb == 0 and b.ub == 1:
             return _mask(model, model._dimacs_to_lit(b._get_binary_view()[0]), a)
         square = a._encoding_owner() is b._encoding_owner() and a.lb == b.lb
-        corners = [x*y for x in (a.lb, a.ub) for y in (b.lb, b.ub)]
+        corners = [x * y for x in (a.lb, a.ub) for y in (b.lb, b.ub)]
         lo, hi = min(corners), max(corners)
         if square:
-            lo = 0 if a.lb <= 0 <= a.ub else min(a.lb*a.lb, a.ub*a.ub)
+            lo = 0 if a.lb <= 0 <= a.ub else min(a.lb * a.lb, a.ub * a.ub)
         if not square:
             return _Product(a, b, lo, hi, model._reserve_name(None))
         out = model.int(model._reserve_name(None), lo, hi)
@@ -175,22 +204,26 @@ def product(model, left, right, name=None):
 
 
 def _define_product(model, out, a, b, square=False):
-    if square and a.ub-a.lb+1 <= _SQUARE_TABLE_VALUES:
-        definition = model.table([a, out], allowed=[(v, v*v) for v in range(a.lb, a.ub+1)])
-    elif (a.ub-a.lb+1)*(b.ub-b.lb+1) <= _PRODUCT_TABLE_PAIRS:
-        definition = model.table([a, b, out], allowed=[(x,y,x*y) for x in range(a.lb,a.ub+1) for y in range(b.lb,b.ub+1)])
+    if square and a.ub - a.lb + 1 <= _SQUARE_TABLE_VALUES:
+        definition = model.table([a, out], allowed=[(v, v * v) for v in range(a.lb, a.ub + 1)])
+    elif (a.ub - a.lb + 1) * (b.ub - b.lb + 1) <= _PRODUCT_TABLE_PAIRS:
+        definition = model.table(
+            [a, b, out],
+            allowed=[(x, y, x * y) for x in range(a.lb, a.ub + 1) for y in range(b.lb, b.ub + 1)],
+        )
     else:
         from ..expressions import sum_expr
+
         ax, by = a._get_binary_view(), b._get_binary_view()
-        terms = [a.lb*b.lb]
-        terms.extend((b.lb << i)*model._dimacs_to_lit(bit) for i,bit in enumerate(ax) if b.lb)
-        terms.extend((a.lb << j)*model._dimacs_to_lit(bit) for j,bit in enumerate(by) if a.lb)
+        terms = [a.lb * b.lb]
+        terms.extend((b.lb << i) * model._dimacs_to_lit(bit) for i, bit in enumerate(ax) if b.lb)
+        terms.extend((a.lb << j) * model._dimacs_to_lit(bit) for j, bit in enumerate(by) if a.lb)
         for i, x in enumerate(ax):
             for j, y in enumerate(by):
                 gate = _and(model, x, y)
                 if gate is not None:
-                    terms.append((1 << (i+j))*gate)
-        definition = compile_pb(model, PBExpr.from_item(out), '==', sum_expr(terms))
+                    terms.append((1 << (i + j)) * gate)
+        definition = compile_pb(model, PBExpr.from_item(out), "==", sum_expr(terms))
     out._register_value_definition(definition)
 
 
@@ -252,7 +285,9 @@ class _Product(IntVar):
             if self._ready or not _project_le(self, k, signal):
                 self._materialize()
                 above = super()._cmp_lit(">=", k + 1)
-                model._hard.extend((Clause(model, [above, signal]), Clause(model, [~above, ~signal])))
+                model._hard.extend(
+                    (Clause(model, [above, signal]), Clause(model, [~above, ~signal]))
+                )
             else:
                 for other, previous in self._cuts.items():
                     if other == k:
@@ -267,7 +302,9 @@ class _Product(IntVar):
         k = value - int(tag in ("<", ">="))
         if k not in self._cuts and not self._ready:
             if k < self.lb or k >= self.ub:
-                return self._model._get_bool_constant_literal((k >= self.ub) == (tag in ("<", "<=")))
+                return self._model._get_bool_constant_literal(
+                    (k >= self.ub) == (tag in ("<", "<="))
+                )
             if len(self._cuts) >= _PRODUCT_MAX_CUTS:
                 self._materialize()
                 return super()._cmp_lit(tag, value)
@@ -284,6 +321,7 @@ class _Product(IntVar):
                 return self._source == value
             if not self._ready:
                 from .common import _and_indicator
+
                 return _and_indicator(self._model, self >= value, self <= value)
         return super().__eq__(value)
 
@@ -331,8 +369,9 @@ def _project_le(out, k, signal):
             if cut > yl:
                 ybit = threshold(y, sy, cut)
                 row.append(-ybit)
-                rows.append((-event, ybit, threshold(x, sx, end + 1))
-                            if end < hi else (-event, ybit))
+                rows.append(
+                    (-event, ybit, threshold(x, sx, end + 1)) if end < hi else (-event, ybit)
+                )
             rows.append(tuple(row))
         events.append(event)
     if len(events) > 1:
@@ -348,9 +387,15 @@ def hard_abs_upper_bound(constraint):
     if op in (">=", ">"):
         lhs, rhs = rhs, lhs
         op = "<=" if op == ">=" else "<"
-    if (op not in ("<=", "<") or lhs.terms or rhs.terms or rhs.int_terms
-            or len(lhs.int_terms) != 1 or lhs.constant != 0
-            or type(rhs.constant) is not int):
+    if (
+        op not in ("<=", "<")
+        or lhs.terms
+        or rhs.terms
+        or rhs.int_terms
+        or len(lhs.int_terms) != 1
+        or lhs.constant != 0
+        or type(rhs.constant) is not int
+    ):
         return None
     coefficient, magnitude = lhs.int_terms[0]
     if type(coefficient) is not int or coefficient != 1 or not isinstance(magnitude, AbsExpr):
@@ -397,7 +442,9 @@ def absolute(model, source, name=None):
             return model.as_int(lower)
         out = model.int(model._reserve_name(None), lower, upper)
         if lo >= 0 or hi <= 0:
-            definition = model._compile_pb_compare(PBExpr.from_item(out), '==', expr if lo >= 0 else -expr)
+            definition = model._compile_pb_compare(
+                PBExpr.from_item(out), "==", expr if lo >= 0 else -expr
+            )
         elif isinstance(source, IntVar) and not source._binary_primary and not out._binary_primary:
             # |x| >= k iff x >= k or x <= -k.
             clauses = []
@@ -415,8 +462,16 @@ def absolute(model, source, name=None):
             sign = source >= 0 if isinstance(source, IntVar) else model.fresh_internal_bool()
             parts = [] if isinstance(source, IntVar) else [(expr >= 0).iff(sign)]
             parts.extend([(out == expr).only_if(sign), (out == -expr).only_if(~sign)])
-            definition = ClauseGroup(model, [clause for part in parts
-                                             for clause in (part.clauses() if isinstance(part, PBConstraint) else part)._enforcement_rows()])
+            definition = ClauseGroup(
+                model,
+                [
+                    clause
+                    for part in parts
+                    for clause in (
+                        part.clauses() if isinstance(part, PBConstraint) else part
+                    )._enforcement_rows()
+                ],
+            )
         out._register_value_definition(definition)
         return out
 

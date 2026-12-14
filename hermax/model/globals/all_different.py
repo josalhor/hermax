@@ -143,24 +143,31 @@ def integer_pairwise_rows(model, items):
             if left.ub < right.lb or right.ub < left.lb:
                 continue
             common = _intersections(supported[i], supported[j])
-            if (left._binary_primary or right._binary_primary
-                    or left._threshold_lits is right._threshold_lits):
+            if (
+                left._binary_primary
+                or right._binary_primary
+                or left._threshold_lits is right._threshold_lits
+            ):
                 if next(common, None) is not None:
                     rows.extend((left != right)._enforcement_rows())
                 continue
             # Keep the original ladder boundaries even at a pruned endpoint.
             for lo, hi in common:
                 for value in range(lo, hi + 1):
-                    rows.append(tuple(-model._lit_to_dimacs(atom) for x in (left, right)
-                                      for atom in x._exact_value_atoms(value)))
+                    rows.append(
+                        tuple(
+                            -model._lit_to_dimacs(atom)
+                            for x in (left, right)
+                            for atom in x._exact_value_atoms(value)
+                        )
+                    )
     return rows
 
 
 def _supported_intervals(items, excluded=()):
     """Match blocks of interchangeable values without expanding integer domains."""
     bounds = [(x.lb, x.ub) for x in items]
-    if all(hi - lo + 1 >= len(items) or any(lo <= v <= hi for v in excluded)
-           for lo, hi in bounds):
+    if all(hi - lo + 1 >= len(items) or any(lo <= v <= hi for v in excluded) for lo, hi in bounds):
         return [[pair] for pair in bounds]
     if all(pair == bounds[0] for pair in bounds):
         return None
@@ -313,8 +320,11 @@ def _matching_filter(domains, capacities=None, minimum=None):
 
     supported = []
     for x, row in enumerate(rows):
-        kept = [values[v] for v in row if match[x] == v or n + v in reachable
-                or component[x] == component[n + v]]
+        kept = [
+            values[v]
+            for v in row
+            if match[x] == v or n + v in reachable or component[x] == component[n + v]
+        ]
         supported.append(domains[x] if len(kept) == len(row) else kept)
     if minimum is not None:
         return supported, None

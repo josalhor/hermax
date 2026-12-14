@@ -4,6 +4,7 @@ This registry owns clauses and identities, not encoder policy or facts.
 Some registered groups constrain domains or witness choices; only callers
 with an exact output contract may use them as reusable arithmetic signals.
 """
+
 from typing import Iterable, Sequence
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -89,7 +90,9 @@ class LiteralDefinitions:
         if existing is group:
             return
         # Merge repeated registrations conservatively (should be rare).
-        self.pending[lit.id] = ClauseGroup(model, [*existing._enforcement_rows(), *group._enforcement_rows()])
+        self.pending[lit.id] = ClauseGroup(
+            model, [*existing._enforcement_rows(), *group._enforcement_rows()]
+        )
 
     def realize(self, model, lit: Literal) -> None:
         self.realize_id(model, lit.id)
@@ -155,7 +158,11 @@ class LiteralDefinitions:
         realized_defs = self.realized
         ensure_realized = self.realize_id
         rows = group._enforcement_rows() if isinstance(group, ClauseGroup) else group
-        if type(rows) is ClauseStorage and type(pending_defs) is dict and type(realized_defs) is set:
+        if (
+            type(rows) is ClauseStorage
+            and type(pending_defs) is dict
+            and type(realized_defs) is set
+        ):
             if rows:
                 rows.realize_pending(pending_defs, realized_defs, ensure_realized, model)
             return
@@ -167,4 +174,3 @@ class LiteralDefinitions:
                 if realized_contains(lit_id) or not pending_contains(lit_id):
                     continue
                 ensure_realized(model, lit_id)
-

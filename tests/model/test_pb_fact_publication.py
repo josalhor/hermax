@@ -1,4 +1,3 @@
-
 import pytest
 from hermax.model import Model
 
@@ -12,8 +11,10 @@ def test_failed_pb_post_does_not_publish_inferred_fact(monkeypatch, equality, ex
         m &= u + v <= 1
     old_amo = dict(m._known_amo_groups)
     old_eo = dict(m._known_eo_groups)
+
     def fail(*args, **kwargs):
         raise MemoryError("injected preparation failure")
+
     with monkeypatch.context() as patch:
         patch.setattr(Model, "_prepare_pb_constraint", fail)
         with pytest.raises(MemoryError):
@@ -23,5 +24,5 @@ def test_failed_pb_post_does_not_publish_inferred_fact(monkeypatch, equality, ex
     m &= a
     m &= b
     m &= c
-    m &= 2*a + 3*b + c <= 5
+    m &= 2 * a + 3 * b + c <= 5
     assert m.solve(backend="sat").status == "unsat"

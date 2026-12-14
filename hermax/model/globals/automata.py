@@ -38,7 +38,7 @@ def precedence(model, items, values):
     items = _integer_items(model, items)
     values = tuple(values)
     if any(not isinstance(v, Integral) for v in values):
-        raise TypeError('Precedence values must be integers.')
+        raise TypeError("Precedence values must be integers.")
 
     values = tuple(map(int, values))
     parts = []
@@ -86,10 +86,12 @@ def _quotient(layers, boundary):
             return None
         # A label can lead to several classes in a nondeterministic automaton.
         ids = {}
-        classes = {src: ids.setdefault(frozenset(edges), len(ids))
-                   for src, edges in signatures.items()}
-        result.append([(child, label, parent) for edges, parent in ids.items()
-                       for label, child in edges])
+        classes = {
+            src: ids.setdefault(frozenset(edges), len(ids)) for src, edges in signatures.items()
+        }
+        result.append(
+            [(child, label, parent) for edges, parent in ids.items() for label, child in edges]
+        )
     return result
 
 
@@ -160,7 +162,7 @@ def regular(model, items, transitions, start, accepting):
     transitions = tuple(tuple(row) for row in transitions)
     for _, value, _ in transitions:
         if not isinstance(value, Integral):
-            raise TypeError('Transition labels must be integers.')
+            raise TypeError("Transition labels must be integers.")
     transitions = frozenset(transitions)
     accepting = frozenset(accepting)
     key = (regular, tuple(map(_Identity, items)), transitions, start, accepting)
@@ -174,11 +176,11 @@ def regular(model, items, transitions, start, accepting):
 
     def equivalent(flag):
         guard = circuit._dim(flag)
-        return circuit.enforce([*((-guard, lit) for lit in ids),
-                                (guard, *(-lit for lit in ids))])
+        return circuit.enforce([*((-guard, lit) for lit in ids), (guard, *(-lit for lit in ids))])
 
     return _BooleanComposition(
-        model, lambda: circuit.enforce((lit,) for lit in ids),
+        model,
+        lambda: circuit.enforce((lit,) for lit in ids),
         lambda: circuit.enforce([tuple(-lit for lit in ids)]),
         iff_builder=equivalent,
     )
@@ -198,8 +200,12 @@ def _regular_roots(model, items, transitions, start, accepting):
     frontier = {start}
     layers = []
     for x in items:
-        layer = [(src, label, dst) for src in frontier for label, dst in outgoing.get(src, ())
-                 if x.lb <= label <= x.ub]
+        layer = [
+            (src, label, dst)
+            for src in frontier
+            for label, dst in outgoing.get(src, ())
+            if x.lb <= label <= x.ub
+        ]
         if not layer:
             return (False,)
         layers.append(layer)
@@ -250,39 +256,40 @@ def _regular_roots(model, items, transitions, start, accepting):
         parts.append(previous[0])
     return tuple(parts)
 
+
 def mdd(model, items, transitions, start):
     items = _integer_items(model, items)
     edges = {}
-    for a,v,b in transitions:
+    for a, v, b in transitions:
         if not isinstance(v, Integral):
-            raise TypeError('Transition labels must be integers.')
+            raise TypeError("Transition labels must be integers.")
         if v in edges.setdefault(a, {}):
-            raise ValueError('MDD transitions must be deterministic.')
+            raise ValueError("MDD transitions must be deterministic.")
         edges[a][int(v)] = b
-    levels = {start:0}
+    levels = {start: 0}
     frontier = {start}
     for level in range(len(items)):
         nxt = set()
         for node in frontier:
             for child in edges.get(node, {}).values():
-                if child in levels and levels[child] != level+1:
-                    raise ValueError('MDD must be acyclic and layered.')
-                levels[child] = level+1
+                if child in levels and levels[child] != level + 1:
+                    raise ValueError("MDD must be acyclic and layered.")
+                levels[child] = level + 1
                 nxt.add(child)
         frontier = nxt
     if len(frontier) != 1 or any(edges.get(n) for n in frontier):
-        raise ValueError('MDD requires one terminal at the final layer.')
+        raise ValueError("MDD requires one terminal at the final layer.")
     terminal = next(iter(frontier))
     if not items:
         return ClauseGroup(model, [])
     repeated = len({id(x) for x in items}) != len(items)
     parts, signals = [], {}
-    for node,level in sorted(levels.items(), key=lambda p:p[1], reverse=True):
+    for node, level in sorted(levels.items(), key=lambda p: p[1], reverse=True):
         if node == terminal:
             continue
         item = items[level]
         by_child = {}
-        for value,child in edges.get(node, {}).items():
+        for value, child in edges.get(node, {}).items():
             if item.lb <= value <= item.ub:
                 by_child.setdefault(child, []).append(value)
         terms = []

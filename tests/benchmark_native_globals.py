@@ -3,6 +3,7 @@
 Run with the local CPMpy checkout on PYTHONPATH. --source-checkout allows the
 adapter to inspect a Hermax source tree whose installed metadata is older.
 """
+
 import argparse
 from collections import defaultdict
 import csv

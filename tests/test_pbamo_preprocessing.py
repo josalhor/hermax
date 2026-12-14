@@ -82,7 +82,10 @@ def test_isolated_literals_skip_impossible_group_searches(monkeypatch, pbamo_mod
 
     monkeypatch.setattr(pbamo_module, "_group_is_compatible", checked)
     pbamo_module.choose_overlap_partition(
-        list(range(1, 13)), [2] * 12, amo_groups=[[1, 2, 3]], policy=policy,
+        list(range(1, 13)),
+        [2] * 12,
+        amo_groups=[[1, 2, 3]],
+        policy=policy,
     )
 
     assert isolated_attempts == [], "A literal with no mutex neighbors must stay alone."
@@ -100,13 +103,16 @@ def test_encoding_does_not_mutate_caller_inputs(pbamo_module, operation, unit_we
 
 
 @pytest.mark.parametrize(
-    "record", _records("pbamo_preprocessing_cnf.jsonl"), ids=lambda row: row["name"],
+    "record",
+    _records("pbamo_preprocessing_cnf.jsonl"),
+    ids=lambda row: row["name"],
 )
 def test_preprocessing_preserves_exact_existing_cnf(pbamo_module, record):
     # Fix the structured encoder choice so snapshots capture preprocessing
     # and cardinality routing independently of the structured selector.
     cnf = getattr(pbamo_module.PBAMOEnc, record["operation"])(
-        **record["input"], structured_encoding=pbamo_module.EncType.rggt,
+        **record["input"],
+        structured_encoding=pbamo_module.EncType.rggt,
     )
     # Snapshot the clause contents independently of their storage representation.
     serialized = json.dumps(list(cnf.clauses), separators=(",", ":")).encode()
@@ -117,7 +123,9 @@ def test_preprocessing_preserves_exact_existing_cnf(pbamo_module, record):
 
 
 @pytest.mark.parametrize(
-    "record", _records("pbamo_preprocessing_cnf.jsonl"), ids=lambda row: row["name"],
+    "record",
+    _records("pbamo_preprocessing_cnf.jsonl"),
+    ids=lambda row: row["name"],
 )
 def test_snapshot_formulas_match_arithmetic(pbamo_module, sat_solver_name, record):
     args = record["input"]
@@ -126,7 +134,8 @@ def test_snapshot_formulas_match_arithmetic(pbamo_module, sat_solver_name, recor
     amo_groups = explicit_groups + args.get("amo_groups", [])
     eo_groups = args.get("eo_groups", [])
     cnf = getattr(pbamo_module.PBAMOEnc, record["operation"])(
-        **args, structured_encoding=pbamo_module.EncType.rggt,
+        **args,
+        structured_encoding=pbamo_module.EncType.rggt,
     )
     # Explicit partitions describe AMOs already enforced by the caller.
     external = [[-a, -b] for group in explicit_groups for a, b in itertools.combinations(group, 2)]
@@ -145,7 +154,11 @@ def test_snapshot_formulas_match_arithmetic(pbamo_module, sat_solver_name, recor
 @pytest.mark.parametrize("unit_weights", [False, True])
 @pytest.mark.parametrize("signed", [False, True])
 def test_original_group_constraints_survive_partition_reuse(
-    pbamo_module, sat_solver_name, operation, unit_weights, signed,
+    pbamo_module,
+    sat_solver_name,
+    operation,
+    unit_weights,
+    signed,
 ):
     # These overlapping candidates cannot all be retained in one partition.
     # Both AMO and EO must still be enforced, and EO must not be reused on
@@ -156,7 +169,11 @@ def test_original_group_constraints_survive_partition_reuse(
     eo = [[lits[1], lits[3], lits[4]]]
     bound = 1 if unit_weights else 5
     cnf = getattr(pbamo_module.PBAMOEnc, operation)(
-        lits=lits, weights=weights, bound=bound, amo_groups=amo, eo_groups=eo,
+        lits=lits,
+        weights=weights,
+        bound=bound,
+        amo_groups=amo,
+        eo_groups=eo,
         top_id=20,
     )
 

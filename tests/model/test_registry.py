@@ -21,7 +21,7 @@ def test_bool_named_and_anonymous_variables_register_uniquely():
     assert a.id == 1
     assert b.id == 2
     assert c.id == 3
-    m &= (a | b | c)
+    m &= a | b | c
     r = _solve_ok(m)
     assert r[a] or r[b] or r[c]
 
@@ -46,7 +46,7 @@ def test_container_name_collision_with_existing_var_rejected():
 def test_variable_name_collision_with_existing_container_rejected():
     m = Model()
     v = m.bool_vector("v", length=3)
-    m &= (v[0] | v[1] | v[2])
+    m &= v[0] | v[1] | v[2]
     r = _solve_ok(m)
     assert any(r[x] for x in v)
     with pytest.raises(ValueError, match="already registered"):
@@ -57,8 +57,8 @@ def test_container_name_collision_with_existing_container_rejected():
     m = Model()
     v = m.int_vector("v", length=2, lb=0, ub=3)
     # Use generated comparison literals so decode path is exercised after solve.
-    m &= (v[0] <= 1)
-    m &= (v[1] >= 0)
+    m &= v[0] <= 1
+    m &= v[1] >= 0
     _solve_ok(m)
     with pytest.raises(ValueError, match="already registered"):
         m.enum_vector("v", length=2, choices=["A", "B"])
@@ -100,7 +100,7 @@ def test_auxiliary_variables_generated_by_encoders_do_not_break_future_user_ids(
     c = m.bool("c")
 
     # Force encoder-generated auxiliary variables.
-    m &= (a + b + c <= 1)
+    m &= a + b + c <= 1
 
     x = m.bool("x")
     assert x.id >= 4
@@ -118,9 +118,9 @@ def test_registry_integrity_survives_multiple_encoder_calls():
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(6)]
 
-    m &= (xs[0] + xs[1] + xs[2] <= 1)
-    m &= (2 * xs[3] + 3 * xs[4] + xs[5] >= 2)
-    m &= (xs[0] + xs[5] == 1)
+    m &= xs[0] + xs[1] + xs[2] <= 1
+    m &= 2 * xs[3] + 3 * xs[4] + xs[5] >= 2
+    m &= xs[0] + xs[5] == 1
 
     z = m.bool("z")
     assert isinstance(z.id, int)

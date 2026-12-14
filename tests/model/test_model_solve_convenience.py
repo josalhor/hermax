@@ -10,7 +10,7 @@ def test_model_solve_hard_only_uses_sat_backend_and_returns_sat():
     a = m.bool("a")
     b = m.bool("b")
     m &= a
-    m &= (~a | b)
+    m &= ~a | b
 
     r = m.solve()
     assert r.status == "sat"

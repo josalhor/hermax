@@ -40,8 +40,15 @@ def _change(m, action, flags, term):
 
 @pytest.mark.parametrize(
     "action,expected",
-    [("add", 17), ("replace", 1), ("clear", 0), ("precision", 8),
-     ("update", 11), ("add_new", 17), ("replace_new", 2)],
+    [
+        ("add", 17),
+        ("replace", 1),
+        ("clear", 0),
+        ("precision", 8),
+        ("update", 11),
+        ("add_new", 17),
+        ("replace_new", 2),
+    ],
 )
 @pytest.mark.parametrize("fail_at", [1, 2])
 @pytest.mark.parametrize("fail_after_write", [False, True])
@@ -104,9 +111,7 @@ def test_failed_objective_change_preserves_negative_offset_and_handle(action):
 
 @pytest.mark.parametrize("activate_handle", [False, True])
 @pytest.mark.parametrize("fail_at", [1, 2])
-def test_failed_integer_objective_change_can_reuse_its_binary_definitions(
-    activate_handle, fail_at
-):
+def test_failed_integer_objective_change_can_reuse_its_binary_definitions(activate_handle, fail_at):
     m = Model()
     a = m.bool("a")
     x = m.int("x", 0, 40)

@@ -1,4 +1,5 @@
 """Regression tests for the internal adaptive table compiler."""
+
 import itertools
 import random
 
@@ -10,8 +11,7 @@ from hermax.model.globals import table as _table, table_mdd as _table_mdd
 
 
 def _parity_rows(width):
-    return [(*row, sum(row) % 2)
-            for row in itertools.product((0, 1), repeat=width - 1)]
+    return [(*row, sum(row) % 2) for row in itertools.product((0, 1), repeat=width - 1)]
 
 
 def test_large_structured_table_uses_fewer_clauses_and_selectors():
@@ -33,8 +33,7 @@ def test_negative_table_merges_full_domain_columns_without_selectors():
     m = Model()
     xs = m.int_vector("x", 12, 0, 1)
     flag = m.bool("flag")
-    rows = [(bit, bit, *tail) for bit in (0, 1)
-            for tail in itertools.product((0, 1), repeat=10)]
+    rows = [(bit, bit, *tail) for bit in (0, 1) for tail in itertools.product((0, 1), repeat=10)]
     top = m._top_id()
     m &= m.table(xs, allowed=iter(rows)).implies(flag)
     cnf = m.to_cnf()
@@ -59,9 +58,7 @@ def test_random_table_keeps_direct_selector_encoding():
     m = Model()
     xs = m.int_vector("x", 24, 0, 1)
     rng = random.Random(215)
-    rows = list(dict.fromkeys(
-        tuple(rng.randrange(2) for _ in xs) for _ in range(256)
-    ))
+    rows = list(dict.fromkeys(tuple(rng.randrange(2) for _ in xs) for _ in range(256)))
     top = m._top_id()
     m &= m.table(xs, allowed=rows)
     cnf = m.to_cnf()
@@ -80,22 +77,27 @@ def test_adaptive_table_truth_and_deferred_compilation(kind, mode):
         variables = [x, e, *b]
         items = [x, e, ~b[0], *b[1:]]
         domains = [(-1, 0, 1), ("a", "b", None)] + [(False, True)] * 7
+
         def row(values):
             return (*values[:2], not values[2], *values[3:])
+
         def allowed(values):
             return (values[0] + ("a" == values[1]) + sum(values[2:])) % 2 == 0
     else:
         variables = list(m.int_vector("x", 9, 0, 1))
         domains = [(0, 1)] * len(variables)
         items = variables if kind != "aliases" else [*variables, variables[0]]
+
         def row(values):
             return (*values, values[0]) if kind == "aliases" else values
+
         def allowed(values):
             if kind == "cubes":
                 return values[0] == values[1]
             if kind == "one_hole":
                 return values != (1,) * len(items)
             return sum(values) % 2 == 0
+
     rows = [row(values) for values in itertools.product(*domains) if allowed(row(values))]
     truth = set(rows)
     # A contradictory repeated-column row is semantically impossible.
@@ -121,8 +123,9 @@ def test_adaptive_table_truth_and_deferred_compilation(kind, mode):
     else:
         m &= condition.implies(guard)
         m &= condition.iff(flag)
-    atoms = [[_table._value_atom(v, value) for value in domain]
-             for v, domain in zip(variables, domains)]
+    atoms = [
+        [_table._value_atom(v, value) for value in domain] for v, domain in zip(variables, domains)
+    ]
     # Ensure atom definitions also exist when the encoder removed a column.
     for column in atoms:
         for lit in column:
@@ -140,12 +143,19 @@ def test_adaptive_table_truth_and_deferred_compilation(kind, mode):
                     "guarded": (not g or matches) == f,
                     "negative_first": (not matches or g) and matches == f,
                 }[mode]
-                assert solver.solve(assumptions=[*fixed, flag.id if f else -flag.id,
-                                                  guard.id if g else -guard.id]) is expected
+                assert (
+                    solver.solve(
+                        assumptions=[
+                            *fixed,
+                            flag.id if f else -flag.id,
+                            guard.id if g else -guard.id,
+                        ]
+                    )
+                    is expected
+                )
 
 
 def test_budget_rejection_preserves_ordered_direct_cnf(monkeypatch):
-
     def build():
         m = Model()
         xs = m.int_vector("x", 10, 0, 1)
@@ -165,7 +175,6 @@ def test_budget_rejection_preserves_ordered_direct_cnf(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["repeated", "bool_view", "threshold", "enum_choice", "anchor"])
 def test_known_aliases_and_anchors_bypass_compression(monkeypatch, kind):
-
     m = Model()
     xs = list(m.int_vector("x", 8, 0, 1))
     if kind == "repeated":
@@ -186,9 +195,11 @@ def test_known_aliases_and_anchors_bypass_compression(monkeypatch, kind):
         items = [*xs, m.int("anchor", 0, 255)]
         values = [range(2)] * len(xs)
     # Avoid the full-product shortcut so the test exercises eligibility.
-    rows = ([(*row, i) for i, row in enumerate(itertools.product(*values))]
-            if kind == "anchor" else
-            [row for i, row in enumerate(itertools.product(*values)) if i % 3])
+    rows = (
+        [(*row, i) for i, row in enumerate(itertools.product(*values))]
+        if kind == "anchor"
+        else [row for i, row in enumerate(itertools.product(*values)) if i % 3]
+    )
     if kind != "anchor":
         assert not _table._independent_columns(_table._TableRows(m, items, rows))
 
@@ -201,7 +212,6 @@ def test_known_aliases_and_anchors_bypass_compression(monkeypatch, kind):
 
 
 def test_negative_only_parity_avoids_diagram_construction(monkeypatch):
-
     m = Model()
     xs = m.int_vector("x", 10, 0, 1)
     flag = m.bool("flag")
@@ -224,8 +234,7 @@ def test_decision_diagram_cost_bounds_exact_circuit(size, width):
 
     m = Model()
     xs = m.int_vector("x", width, 0, size - 1)
-    rows = [(*row, sum(row) % size)
-            for row in itertools.product(range(size), repeat=width - 1)]
+    rows = [(*row, sum(row) % size) for row in itertools.product(range(size), repeat=width - 1)]
     table = _TableRows(m, xs, rows)
     atoms = _ValueAtoms(table)
     for i in range(width):

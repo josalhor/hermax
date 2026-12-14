@@ -1,4 +1,5 @@
 """Unposted compiler templates, independent of generic clause operations."""
+
 from dataclasses import dataclass
 
 from ..expressions import ClauseGroup, _ensure_same_model_pair_fast
@@ -32,7 +33,6 @@ class CompiledConstraint:
         rows = group._enforcement_rows()
         for condition in conditions:
             _ensure_same_model_pair_fast(group, condition)
-            rows = rows.with_literal(-model._lit_to_dimacs(condition),
-                                     rows=self.enforcement_rows)
+            rows = rows.with_literal(-model._lit_to_dimacs(condition), rows=self.enforcement_rows)
         # A guarded fragment publishes no unconditional structural facts.
         return ClauseGroup._from_dimacs_trusted(model, rows)

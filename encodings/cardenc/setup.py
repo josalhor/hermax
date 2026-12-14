@@ -14,10 +14,14 @@ class CardBuildExt(build_ext):
     def build_extensions(self):
         if self.debug:
             for ext in self.extensions:
-                ext.extra_compile_args = [flag for flag in ext.extra_compile_args
-                                          if flag not in {"-O3", "-DNDEBUG", "-flto", "/O2", "/GL"}]
-                ext.extra_compile_args += (["/Od", "/UNDEBUG"] if platform.system() == "Windows"
-                                           else ["-O0", "-UNDEBUG"])
+                ext.extra_compile_args = [
+                    flag
+                    for flag in ext.extra_compile_args
+                    if flag not in {"-O3", "-DNDEBUG", "-flto", "/O2", "/GL"}
+                ]
+                ext.extra_compile_args += (
+                    ["/Od", "/UNDEBUG"] if platform.system() == "Windows" else ["-O0", "-UNDEBUG"]
+                )
                 ext.extra_link_args = []
         super().build_extensions()
 
@@ -29,12 +33,22 @@ def _compile_args():
 
     if platform.system() == "Windows":
         # Conservative flags for MSVC.
-        flags = ["/O2", "/std:c++17", f"/DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if use_pyint_cache else 0}"]
+        flags = [
+            "/O2",
+            "/std:c++17",
+            f"/DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if use_pyint_cache else 0}",
+        ]
         if use_lto:
             flags.append("/GL")
         return flags
 
-    flags = ["-O3", "-Wall", "-std=c++17", "-DNDEBUG", f"-DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if use_pyint_cache else 0}"]
+    flags = [
+        "-O3",
+        "-Wall",
+        "-std=c++17",
+        "-DNDEBUG",
+        f"-DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if use_pyint_cache else 0}",
+    ]
     if use_native:
         flags.extend(["-march=native", "-mtune=native"])
     if use_lto:
@@ -64,7 +78,14 @@ setup(
             include_dirs=[
                 str(ROOT),
                 str(ROOT.parents[1] / "hermax" / "internal"),
-                *(p for p in [sysconfig.get_paths().get("include"), sysconfig.get_paths().get("platinclude")] if p),
+                *(
+                    p
+                    for p in [
+                        sysconfig.get_paths().get("include"),
+                        sysconfig.get_paths().get("platinclude"),
+                    ]
+                    if p
+                ),
             ],
             language="c++",
             extra_compile_args=_compile_args(),

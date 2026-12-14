@@ -52,7 +52,7 @@ int Solver::new_var(bool decision_var) {
     impl_->prepared = false;
     return v;
 }
-bool Solver::add_clause(const std::vector<int> &clause, bool has_weight, long long weight) {
+bool Solver::add_clause(const std::vector<int>& clause, bool has_weight, long long weight) {
     for (int lit : clause)
         if (lit == 0 || lit == INT_MIN)
             throw std::invalid_argument("literal must be nonzero and safely negatable");
@@ -95,7 +95,7 @@ void Solver::prepare() {
     impl_->solver.nbOrignalVars = impl_->n_input_vars;
     impl_->prepared = true;
 }
-bool Solver::solve(const std::vector<int> &assumptions, bool) {
+bool Solver::solve(const std::vector<int>& assumptions, bool) {
     Minisat::vec<Minisat::Lit> assumps;
     for (int lit : assumptions) {
         if (lit == 0 || lit == INT_MIN)

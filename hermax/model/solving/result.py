@@ -10,7 +10,16 @@ if TYPE_CHECKING:
 
 class SolveResult:
     """Convenience result object returned by :meth:`Model.solve`."""
-    __slots__ = ("status", "raw_model", "cost", "assignment", "backend", "tier_costs", "tier_models")
+
+    __slots__ = (
+        "status",
+        "raw_model",
+        "cost",
+        "assignment",
+        "backend",
+        "tier_costs",
+        "tier_models",
+    )
 
     def __init__(
         self,

@@ -114,11 +114,7 @@ def test_maximum_materializes_existing_lazy_integer_operations(kind):
     x = m.int("x", 0, 6)
     y = m.int("y", 0, 4)
     operation = (
-        x // 2
-        if kind == "division"
-        else x.scale(-1)
-        if kind == "scale"
-        else m.vector([x, y]).max()
+        x // 2 if kind == "division" else x.scale(-1) if kind == "scale" else m.vector([x, y]).max()
     )
     maximum = m.max([operation, y])
     assert m.max([operation, y]) is maximum

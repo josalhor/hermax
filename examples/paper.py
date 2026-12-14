@@ -11,8 +11,8 @@ rush = m.bool("rush")
 maintenance = m.bool("maintenance")
 
 # Context-gated hard constraints.
-m &= plan[2].only_if(rush)             # rush hour requires plan C
-m &= (~plan[2]).only_if(maintenance)   # maintenance forbids plan C
+m &= plan[2].only_if(rush)  # rush hour requires plan C
+m &= (~plan[2]).only_if(maintenance)  # maintenance forbids plan C
 
 # Incremental SAT usage via assumptions.
 r1 = m.solve(assumptions=[~rush, ~maintenance])

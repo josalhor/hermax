@@ -18,7 +18,9 @@ from tests.fuzzing.wcnfuzz import WCNFuzz
 STATUS_COLUMNS = ["PASS", "SKIP", "ERR", "CRASH", "TIMEOUT"]
 
 
-def _write_case(base_dir: Path, case_id: str, wcnf: WeightedCNF, kind: str = "case") -> tuple[Path, Path]:
+def _write_case(
+    base_dir: Path, case_id: str, wcnf: WeightedCNF, kind: str = "case"
+) -> tuple[Path, Path]:
     case_dir = base_dir / "cases"
     case_dir.mkdir(parents=True, exist_ok=True)
     json_path = case_dir / f"{case_id}.{kind}.json"
@@ -213,7 +215,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--iterations", type=int, default=200)
     p.add_argument("--forever", action="store_true", help="run without iteration limit")
     p.add_argument("--per-solver-timeout", type=float, default=20.0)
-    p.add_argument("--overall-timeout", type=float, default=3600.0, help="0 disables overall timeout")
+    p.add_argument(
+        "--overall-timeout", type=float, default=3600.0, help="0 disables overall timeout"
+    )
     p.add_argument("--solvers", default=",".join(solver_ids()))
     p.add_argument("--no-regression-first", action="store_true")
     p.add_argument("--reduce", action=argparse.BooleanOptionalAction, default=True)
@@ -365,17 +369,24 @@ def main() -> int:
                     reason = reason.splitlines()[0][:120]
                     skip_reason_counts[reason] = skip_reason_counts.get(reason, 0) + 1
 
-            case_faults = [r for r in summary["results"] if r.get("fault") and not str(r.get("fault")).startswith("SKIP_")]
+            case_faults = [
+                r
+                for r in summary["results"]
+                if r.get("fault") and not str(r.get("fault")).startswith("SKIP_")
+            ]
             total_faults += len(case_faults)
             last_case_id = case_id
             last_case_faults = len(case_faults)
 
             considered = [
-                r for r in summary["results"]
+                r
+                for r in summary["results"]
                 if r.get("solver") not in ignored_for_all_failed and _classify_cell(r) != "SKIP"
             ]
             considered_statuses = {_classify_cell(r) for r in considered}
-            all_failed = bool(considered) and considered_statuses.issubset({"ERR", "CRASH", "TIMEOUT"})
+            all_failed = bool(considered) and considered_statuses.issubset(
+                {"ERR", "CRASH", "TIMEOUT"}
+            )
             if all_failed:
                 fault_hist: dict[str, int] = {}
                 delta_by_solver: dict[str, int | None] = {}
@@ -397,7 +408,9 @@ def main() -> int:
                     "selected_solvers": selected_solvers,
                     "considered_solvers": [r.get("solver") for r in considered],
                     "considered_statuses": {r.get("solver"): _classify_cell(r) for r in considered},
-                    "considered_fault_histogram": dict(sorted(fault_hist.items(), key=lambda kv: (-kv[1], kv[0]))),
+                    "considered_fault_histogram": dict(
+                        sorted(fault_hist.items(), key=lambda kv: (-kv[1], kv[0]))
+                    ),
                     "considered_o_solver_minus_o_model": delta_by_solver,
                     "case_summary": summary,
                     "case_features": case_features,
@@ -454,7 +467,11 @@ def main() -> int:
 
             if args.reduce and case_faults and (deadline is None or time.monotonic() < deadline):
                 phase = "reduce"
-                reducer = DeltaReducer(comparator=comparator, solvers=selected_solvers, out_dir=out_dir / "reduction_tmp")
+                reducer = DeltaReducer(
+                    comparator=comparator,
+                    solvers=selected_solvers,
+                    out_dir=out_dir / "reduction_tmp",
+                )
                 for k, rec in enumerate(case_faults, start=1):
                     if deadline is not None and time.monotonic() >= deadline:
                         break
@@ -466,7 +483,9 @@ def main() -> int:
                     reduced = reducer.reduce(wcnf, target)
                     rid = f"{case_id}__reduced{k}__{target.solver_id}__{target.fault}"
                     red_json, _ = _write_case(out_dir, rid, reduced, kind="reduced")
-                    red_comp = WCNFCompare(out_dir=out_dir, per_solver_timeout_s=args.per_solver_timeout, run_id=rid)
+                    red_comp = WCNFCompare(
+                        out_dir=out_dir, per_solver_timeout_s=args.per_solver_timeout, run_id=rid
+                    )
                     _o2, red_summary = red_comp.compare_case(reduced, red_json, selected_solvers)
                     (summaries_dir / f"{rid}.summary.json").write_text(
                         json.dumps(red_summary, indent=2), encoding="utf-8"
@@ -493,8 +512,12 @@ def main() -> int:
         "seed": args.seed,
         "matrix": solver_status_counts,
         "fault_totals": fault_counts,
-        "feature_fault_totals": dict(sorted(feature_fault_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "skip_reason_totals": dict(sorted(skip_reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "feature_fault_totals": dict(
+            sorted(feature_fault_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
+        "skip_reason_totals": dict(
+            sorted(skip_reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
         "interrupted": interrupted,
     }
     (out_dir / "final_summary.json").write_text(json.dumps(final, indent=2), encoding="utf-8")
@@ -514,7 +537,9 @@ def main() -> int:
             phase=phase,
             solver_progress=solver_progress,
             iter_progress=(
-                f"{_progress_bar(i, args.iterations)} {i}/{args.iterations}" if not args.forever else f"{i} cases"
+                f"{_progress_bar(i, args.iterations)} {i}/{args.iterations}"
+                if not args.forever
+                else f"{i} cases"
             ),
             last_alert=last_alert,
             out_dir=out_dir,

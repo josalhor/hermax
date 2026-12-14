@@ -36,7 +36,7 @@ def test_debug_level_two_shows_normalized_pb_and_encoder_path():
     m.set_debug(2, stream=buf)
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     m._commit_pb()
     out = buf.getvalue()
     assert "pb_normalize" in out
@@ -49,8 +49,8 @@ def test_debug_level_two_shows_cache_hit_on_repeat_pb_compare():
     m.set_debug(2, stream=buf)
     a = m.bool("a")
     b = m.bool("b")
-    m &= (2 * a + 3 * b <= 3)
-    m &= (2 * a + 3 * b <= 3)
+    m &= 2 * a + 3 * b <= 3
+    m &= 2 * a + 3 * b <= 3
     m._commit_pb()
     out = buf.getvalue()
     assert "pb_cache miss" in out

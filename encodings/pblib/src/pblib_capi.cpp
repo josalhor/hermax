@@ -22,7 +22,7 @@
 
 typedef struct {
     int key;
-    PyObject* obj;  // cache-owned reference
+    PyObject* obj; // cache-owned reference
     unsigned char used;
 } PyIntCacheEntry;
 
@@ -49,7 +49,8 @@ static PyObject* pyint_cache_get_or_make(PyIntCache* cache, int v) {
     }
 
     PyObject* obj = PyLong_FromLong((long)v);
-    if (!obj) return nullptr;
+    if (!obj)
+        return nullptr;
 
     if (e->used) {
         Py_DECREF(e->obj);
@@ -60,7 +61,7 @@ static PyObject* pyint_cache_get_or_make(PyIntCache* cache, int v) {
     e->used = 1;
     e->key = v;
     e->obj = obj;
-    Py_INCREF(obj);  // caller ref
+    Py_INCREF(obj); // caller ref
     return obj;
 #endif
 }
@@ -87,7 +88,9 @@ struct PyIntCacheGuard {
     ~PyIntCacheGuard() { pyint_cache_clear(&cache); }
 };
 
-struct PythonDecref { void operator()(PyObject* value) const { Py_XDECREF(value); } };
+struct PythonDecref {
+    void operator()(PyObject* value) const { Py_XDECREF(value); }
+};
 using PythonRef = std::unique_ptr<PyObject, PythonDecref>;
 
 class PackedClauseDatabase final : public ClauseDatabase {
@@ -97,7 +100,8 @@ class PackedClauseDatabase final : public ClauseDatabase {
         if (api->append(output, clause.data(), clause.size()) < 0)
             throw std::runtime_error("Packed clause output failed.");
     }
-public:
+
+  public:
     PackedClauseDatabase(PBConfig config, const hermax::clauses::API* api, PyObject* output)
         : ClauseDatabase(config), api(api), output(output) {}
 };
@@ -123,9 +127,9 @@ static PyObject* python_clauses(const std::vector<std::vector<int32_t>>& clauses
                 Py_DECREF(py_clauses);
                 return nullptr;
             }
-            PyList_SET_ITEM(py_clause, j, lit);  // steals
+            PyList_SET_ITEM(py_clause, j, lit); // steals
         }
-        PyList_SET_ITEM(py_clauses, i, py_clause);  // steals
+        PyList_SET_ITEM(py_clauses, i, py_clause); // steals
     }
 
     return py_clauses;
@@ -139,21 +143,12 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
     int pb_encoder = 0;
     PyObject* conditionals_obj = nullptr;
 
-    static const char* kwlist[] = {
-        "wlits", "comparator", "bound", "top_id", "pb_encoder", "conditionals", nullptr
-    };
+    static const char* kwlist[] = {"wlits",      "comparator",   "bound", "top_id",
+                                   "pb_encoder", "conditionals", nullptr};
 
-    if (!PyArg_ParseTupleAndKeywords(
-            args,
-            kwargs,
-            "OiLiiO",
-            const_cast<char**>(kwlist),
-            &wlits_obj,
-            &comparator,
-            &bound,
-            &top_id,
-            &pb_encoder,
-            &conditionals_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OiLiiO", const_cast<char**>(kwlist), &wlits_obj,
+                                     &comparator, &bound, &top_id, &pb_encoder,
+                                     &conditionals_obj)) {
         return nullptr;
     }
 
@@ -187,10 +182,11 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
         wlits.reserve((size_t)PyList_GET_SIZE(wlits_obj));
 
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(wlits_obj); ++i) {
-            PyObject* item = PyList_GET_ITEM(wlits_obj, i);  // borrowed
+            PyObject* item = PyList_GET_ITEM(wlits_obj, i); // borrowed
             if (!PyTuple_Check(item) || PyTuple_GET_SIZE(item) != 2) {
                 Py_DECREF(conditionals_obj);
-                PyErr_SetString(PyExc_TypeError, "each weighted literal must be a tuple (lit, weight)");
+                PyErr_SetString(PyExc_TypeError,
+                                "each weighted literal must be a tuple (lit, weight)");
                 return nullptr;
             }
 
@@ -202,7 +198,9 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
             if (lit == 0 || lit < -static_cast<long long>(INT32_MAX) || lit > INT32_MAX ||
                 lit > top_id || lit < -static_cast<long long>(top_id)) {
                 Py_DECREF(conditionals_obj);
-                PyErr_SetString(PyExc_ValueError, "PB literal must be nonzero and within top_id and signed 32-bit range");
+                PyErr_SetString(
+                    PyExc_ValueError,
+                    "PB literal must be nonzero and within top_id and signed 32-bit range");
                 return nullptr;
             }
             long long weight = PyLong_AsLongLong(PyTuple_GET_ITEM(item, 1));
@@ -213,12 +211,13 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
             wlits.emplace_back((int32_t)lit, (int64_t)weight);
         }
 
-        PBLib::PBConstraint constr(wlits, static_cast<PBLib::Comparator>(comparator), (int64_t)bound);
+        PBLib::PBConstraint constr(wlits, static_cast<PBLib::Comparator>(comparator),
+                                   (int64_t)bound);
 
         std::vector<int32_t> conditionals;
         conditionals.reserve((size_t)PyList_GET_SIZE(conditionals_obj));
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(conditionals_obj); ++i) {
-            PyObject* lit_obj = PyList_GET_ITEM(conditionals_obj, i);  // borrowed
+            PyObject* lit_obj = PyList_GET_ITEM(conditionals_obj, i); // borrowed
             long long lit = PyLong_AsLongLong(lit_obj);
             if (PyErr_Occurred()) {
                 Py_DECREF(conditionals_obj);
@@ -227,7 +226,8 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
             if (lit == 0 || lit < -static_cast<long long>(INT32_MAX) || lit > INT32_MAX ||
                 lit > top_id || lit < -static_cast<long long>(top_id)) {
                 Py_DECREF(conditionals_obj);
-                PyErr_SetString(PyExc_ValueError, "conditional literal must be nonzero and within top_id and signed 32-bit range");
+                PyErr_SetString(PyExc_ValueError, "conditional literal must be nonzero and within "
+                                                  "top_id and signed 32-bit range");
                 return nullptr;
             }
             conditionals.push_back((int32_t)lit);
@@ -253,19 +253,24 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
         }
 
         const auto* api = packed ? hermax::clauses::import_api() : nullptr;
-        if (packed && !api) return nullptr;
+        if (packed && !api)
+            return nullptr;
         PythonRef output(packed ? api->create() : nullptr);
-        if (packed && !output) return nullptr;
-        std::unique_ptr<ClauseDatabase> result = packed
-            ? std::unique_ptr<ClauseDatabase>(new PackedClauseDatabase(config, api, output.get()))
-            : std::unique_ptr<ClauseDatabase>(new VectorClauseDatabase(config));
+        if (packed && !output)
+            return nullptr;
+        std::unique_ptr<ClauseDatabase> result =
+            packed ? std::unique_ptr<ClauseDatabase>(
+                         new PackedClauseDatabase(config, api, output.get()))
+                   : std::unique_ptr<ClauseDatabase>(new VectorClauseDatabase(config));
         AuxVarManager varmgr(static_cast<int64_t>(top_id) + 1);
         PB2CNF pb2cnf(config);
         pb2cnf.encode(constr, *result, varmgr);
 
-        PyObject* py_clauses = packed ? output.release()
-            : python_clauses(static_cast<VectorClauseDatabase&>(*result).getClauses());
-        if (!py_clauses) return nullptr;
+        PyObject* py_clauses =
+            packed ? output.release()
+                   : python_clauses(static_cast<VectorClauseDatabase&>(*result).getClauses());
+        if (!py_clauses)
+            return nullptr;
 
         PyObject* py_aux = PyLong_FromLong((long)varmgr.getBiggestReturnedAuxVar());
         if (!py_aux) {
@@ -279,18 +284,21 @@ static PyObject* encode_pb(PyObject* args, PyObject* kwargs, bool packed) {
             Py_DECREF(py_clauses);
             return nullptr;
         }
-        PyTuple_SET_ITEM(out, 0, py_clauses);  // steals
-        PyTuple_SET_ITEM(out, 1, py_aux);      // steals
+        PyTuple_SET_ITEM(out, 0, py_clauses); // steals
+        PyTuple_SET_ITEM(out, 1, py_aux);     // steals
         return out;
     } catch (const std::overflow_error& e) {
-        if (conditionals_obj) Py_DECREF(conditionals_obj);
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_OverflowError, e.what());
+        if (conditionals_obj)
+            Py_DECREF(conditionals_obj);
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_OverflowError, e.what());
         return nullptr;
     } catch (const std::exception& e) {
         if (conditionals_obj) {
             Py_DECREF(conditionals_obj);
         }
-        if (!PyErr_Occurred()) PyErr_SetString(PyExc_RuntimeError, e.what());
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_RuntimeError, e.what());
         return nullptr;
     } catch (...) {
         if (conditionals_obj) {
@@ -311,26 +319,19 @@ static PyObject* py_encode_pb_packed(PyObject*, PyObject* args, PyObject* kwargs
 static PyMethodDef module_methods[] = {
     {"_encode_pb_packed", reinterpret_cast<PyCFunction>(py_encode_pb_packed),
      METH_VARARGS | METH_KEYWORDS, nullptr},
-    {
-        "encode_pb",
-        reinterpret_cast<PyCFunction>(py_encode_pb),
-        METH_VARARGS | METH_KEYWORDS,
-        "Encode one PB constraint into CNF clauses."
-    },
-    {nullptr, nullptr, 0, nullptr}
-};
+    {"encode_pb", reinterpret_cast<PyCFunction>(py_encode_pb), METH_VARARGS | METH_KEYWORDS,
+     "Encode one PB constraint into CNF clauses."},
+    {nullptr, nullptr, 0, nullptr}};
 
-static struct PyModuleDef module_def = {
-    PyModuleDef_HEAD_INIT,
-    "_pblib",
-    "Raw CPython bindings for PBLib",
-    -1,
-    module_methods,
-    nullptr,
-    nullptr,
-    nullptr,
-    nullptr
-};
+static struct PyModuleDef module_def = {PyModuleDef_HEAD_INIT,
+                                        "_pblib",
+                                        "Raw CPython bindings for PBLib",
+                                        -1,
+                                        module_methods,
+                                        nullptr,
+                                        nullptr,
+                                        nullptr,
+                                        nullptr};
 
 PyMODINIT_FUNC PyInit__pblib(void) {
     PyObject* m = PyModule_Create(&module_def);
@@ -338,18 +339,31 @@ PyMODINIT_FUNC PyInit__pblib(void) {
         return nullptr;
     }
 
-    if (PyModule_AddIntConstant(m, "PB_BEST", (int)PB_ENCODER::PB2CNF_PB_Encoder::BEST) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_BDD", (int)PB_ENCODER::PB2CNF_PB_Encoder::BDD) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_SWC", (int)PB_ENCODER::PB2CNF_PB_Encoder::SWC) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_SORTINGNETWORKS", (int)PB_ENCODER::PB2CNF_PB_Encoder::SORTINGNETWORKS) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_ADDER", (int)PB_ENCODER::PB2CNF_PB_Encoder::ADDER) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_BINARY_MERGE", (int)PB_ENCODER::PB2CNF_PB_Encoder::BINARY_MERGE) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_LPW", 7) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "PB_BOUNDED", 8) < 0) return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_BEST", (int)PB_ENCODER::PB2CNF_PB_Encoder::BEST) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_BDD", (int)PB_ENCODER::PB2CNF_PB_Encoder::BDD) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_SWC", (int)PB_ENCODER::PB2CNF_PB_Encoder::SWC) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_SORTINGNETWORKS",
+                                (int)PB_ENCODER::PB2CNF_PB_Encoder::SORTINGNETWORKS) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_ADDER", (int)PB_ENCODER::PB2CNF_PB_Encoder::ADDER) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_BINARY_MERGE",
+                                (int)PB_ENCODER::PB2CNF_PB_Encoder::BINARY_MERGE) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_LPW", 7) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "PB_BOUNDED", 8) < 0)
+        return nullptr;
 
-    if (PyModule_AddIntConstant(m, "LEQ", (int)PBLib::Comparator::LEQ) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "GEQ", (int)PBLib::Comparator::GEQ) < 0) return nullptr;
-    if (PyModule_AddIntConstant(m, "BOTH", (int)PBLib::Comparator::BOTH) < 0) return nullptr;
+    if (PyModule_AddIntConstant(m, "LEQ", (int)PBLib::Comparator::LEQ) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "GEQ", (int)PBLib::Comparator::GEQ) < 0)
+        return nullptr;
+    if (PyModule_AddIntConstant(m, "BOTH", (int)PBLib::Comparator::BOTH) < 0)
+        return nullptr;
 
     return m;
 }

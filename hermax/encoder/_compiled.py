@@ -1,4 +1,5 @@
 """Internal packed encoding result, with optional selective enforcement."""
+
 from dataclasses import dataclass, field
 
 from hermax.internal._clause_storage import ClauseStorage

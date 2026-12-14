@@ -1,5 +1,5 @@
-
 """Essential monotone boundary cuts, independent of SAT representations."""
+
 from collections.abc import Callable, Iterator
 
 
@@ -26,9 +26,13 @@ def last_leq(value: Callable[[int], int], width: int, bound: int) -> int:
     return lo - 1
 
 
-def monotone_leq_cuts(width_x: int, value_x: Callable[[int], int],
-                      width_y: int, value_y: Callable[[int], int],
-                      bound: int) -> Iterator[tuple[int, int]]:
+def monotone_leq_cuts(
+    width_x: int,
+    value_x: Callable[[int], int],
+    width_y: int,
+    value_y: Callable[[int], int],
+    bound: int,
+) -> Iterator[tuple[int, int]]:
     """Same frontier as affine_leq_cuts, for arbitrary monotone rank values.
 
     Invert each function to skip plateaus and repeated consequent bounds.
@@ -42,6 +46,7 @@ def monotone_leq_cuts(width_x: int, value_x: Callable[[int], int],
             break
         k = last_leq(value_x, width_x, bound - value_y(limit)) + 1
 
+
 def complement_leq_cuts(width_x, width_y, cuts):
     """Essential cuts for the complementary relation in reversed ranks.
 
@@ -54,10 +59,10 @@ def complement_leq_cuts(width_x, width_y, cuts):
         return
     last = cuts[-1][1]
     if last >= 0:
-        yield 0, width_y-last-1
-    for j in range(len(cuts)-1, -1, -1):
+        yield 0, width_y - last - 1
+    for j in range(len(cuts) - 1, -1, -1):
         rank, _ = cuts[j]
         if rank == 0:
             break
-        previous = cuts[j-1][1] if j else width_y
-        yield width_x-rank+1, width_y-previous-1
+        previous = cuts[j - 1][1] if j else width_y
+        yield width_x - rank + 1, width_y - previous - 1

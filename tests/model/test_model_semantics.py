@@ -171,6 +171,32 @@ def test_int_accepts_fixed_domain_and_rejects_inverted_domain():
         model.int("y", lb=6, ub=5)
 
 
+def test_static_arithmetic_is_opt_in_and_preserves_incremental_compile():
+    baseline = Model()
+    baseline.set_integer_binary_threshold(None)
+    x = baseline.int("x", 0, 5)
+    y = baseline.int("y", 0, 5)
+    baseline &= x + 1 <= y
+    baseline.compile()
+    baseline_clauses = len(baseline.to_cnf().clauses)
+
+    adapted = Model()
+    adapted.set_integer_binary_threshold(None)
+    adapted.set_static_arithmetic(
+        extended=True,
+        simplify_suffix=True,
+        eager=False,
+    )
+    ax = adapted.int("x", 0, 5)
+    ay = adapted.int("y", 0, 5)
+    adapted &= ax + 1 <= ay
+    adapted.compile()
+    compiled = adapted.to_cnf()
+    assert len(compiled.clauses) <= baseline_clauses
+    adapted.compile()
+    assert len(adapted.to_cnf().clauses) == len(compiled.clauses)
+
+
 @pytest.mark.parametrize("value", [-1, 5])
 def test_int_out_of_domain_exact_equality_is_a_lazy_contradiction(value):
     model = Model()

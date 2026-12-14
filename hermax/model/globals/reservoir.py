@@ -24,8 +24,10 @@ def _jump_bounds(model, events):
                 constant += demand
                 demand = -demand
             weights[abs(lit)] += demand
-    return (constant + sum(min(0, w) for w in weights.values()),
-            constant + sum(max(0, w) for w in weights.values()))
+    return (
+        constant + sum(min(0, w) for w in weights.values()),
+        constant + sum(max(0, w) for w in weights.values()),
+    )
 
 
 def _profile(groups, sign):
@@ -92,7 +94,8 @@ def _checks(model, events, minimum, maximum):
         if latest - earliest + 1 <= len(events):
             for tick in range(earliest, latest + 1):
                 if peak(tick, tick) > limit and any(
-                        hi > 0 and t.lb <= tick <= t.ub for t, _, hi in jumps):
+                    hi > 0 and t.lb <= tick <= t.ub for t, _, hi in jumps
+                ):
                     checks[None, tick].append(sign)
             continue
 
@@ -105,8 +108,10 @@ def _checks(model, events, minimum, maximum):
                 if hi > 0 and peak(t.lb, t.ub) > limit:
                     forward.append((i, 0))
                 # Immediately before this time the anchor group is absent.
-                if lo < 0 and (peak(t.lb - 1, t.lb - 1) > limit or
-                               (t.lb < t.ub and peak(t.lb, t.ub - 1) - max(0, hi) > limit)):
+                if lo < 0 and (
+                    peak(t.lb - 1, t.lb - 1) > limit
+                    or (t.lb < t.ub and peak(t.lb, t.ub - 1) - max(0, hi) > limit)
+                ):
                     reverse.append((i, 1))
             after.extend(forward)
             before.extend(reverse)
@@ -139,8 +144,11 @@ def reservoir(model, times, demands, minimum, maximum, presence):
     _boolean_inputs(model, presence)
     if len(times) != len(demands) or len(times) != len(presence):
         raise ValueError("Reservoir requires one demand and presence flag per event.")
-    events = [(time, int(demand), present)
-              for time, demand, present in zip(times, demands, presence) if demand and present is not False]
+    events = [
+        (time, int(demand), present)
+        for time, demand, present in zip(times, demands, presence)
+        if demand and present is not False
+    ]
     if not events:
         return _group(model, ())
 

@@ -84,7 +84,7 @@ class OneCountRegion {
         }
     }
 
-public:
+  public:
     OneCountRegion(CnfFormula& cnf, VariableManager& variables, const OneCountRanks* ranks)
         : cnf(cnf), variables(variables), ranks(ranks), second(variables.new_var()) {}
 
@@ -105,12 +105,13 @@ public:
 
 // Fixed balanced ternary regions. Public rank literals are shared by the caller.
 inline ReifiedOneCount add_reified_one_count(const std::vector<int>& inputs, CnfFormula& cnf,
-                                              VariableManager& variables, bool first) {
+                                             VariableManager& variables, bool first) {
     constexpr int width = 9;
     ReifiedOneCount result;
     const auto merge = [&](const OneCountRanks* ranks, int size, bool need_first) {
-        return size == 1 ? ranks[0] :
-            OneCountRegion(cnf, variables, ranks).emit(size, need_first, result.root_support);
+        return size == 1 ? ranks[0]
+                         : OneCountRegion(cnf, variables, ranks)
+                               .emit(size, need_first, result.root_support);
     };
     const int size = static_cast<int>(inputs.size());
     const int groups = 1 + (size - 1) / width;

@@ -1,4 +1,5 @@
 """Compilation and solver loading are independent from search."""
+
 import pytest
 from hermax.model import Model
 from hermax.incremental import CoreTrail
@@ -100,10 +101,10 @@ def test_prepare_sat_reuses_binding_and_rejects_reconfiguration():
 @pytest.mark.parametrize("solver", [CoreTrail, RC2])
 def test_prepared_maxsat_reuses_solver_and_preserves_objective(solver):
     m = Model()
-    a,b = m.bool("a"),m.bool("b")
+    a, b = m.bool("a"), m.bool("b")
     m &= a | b
-    handle = m.obj.add(2*a)
-    m.obj += 3*b
+    handle = m.obj.add(2 * a)
+    m.obj += 3 * b
     m.prepare(solver=solver)
     s = m._inc_state.ip_solver
     assert s.get_status() == SolveStatus.UNKNOWN
@@ -141,7 +142,7 @@ def test_prepare_explicit_maxsat_for_hard_only_and_conflicting_selection():
 
 def test_prepare_sat_upgrade_and_strict_rejection():
     m = Model()
-    a,b = m.bool("a"),m.bool("b")
+    a, b = m.bool("a"), m.bool("b")
     m.prepare()
     first = m._inc_state.sat_solver
     m &= a | b
@@ -174,10 +175,14 @@ def test_invalid_prepare_does_not_compile_or_bind():
     m = Model()
     bits = [m.bool() for _ in range(8)]
     m &= sum(bits) <= 3
-    for kwargs in ({"backend":"bad"},{"sat_upgrade":"bad"},
-                   {"backend":"sat","solver":CoreTrail},
-                   {"maxsat_backend":"bad"},{"assumptions":[True]}):
-        with pytest.raises((ValueError,TypeError)):
+    for kwargs in (
+        {"backend": "bad"},
+        {"sat_upgrade": "bad"},
+        {"backend": "sat", "solver": CoreTrail},
+        {"maxsat_backend": "bad"},
+        {"assumptions": [True]},
+    ):
+        with pytest.raises((ValueError, TypeError)):
             m.prepare(**kwargs)
         assert not m._inc_state.bound
         assert m._pending_pb_constraints

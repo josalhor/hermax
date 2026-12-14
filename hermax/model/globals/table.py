@@ -1,4 +1,5 @@
 """Compact finite-domain tables and private, cost-based encoder selection."""
+
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
@@ -106,7 +107,9 @@ class _TableRows:
     Codes store offsets within domains; packing does not realize predicates.
     """
 
-    def __init__(self, model: Model, items: Sequence, allowed: Iterable[Sequence], *, wildcards=False):
+    def __init__(
+        self, model: Model, items: Sequence, allowed: Iterable[Sequence], *, wildcards=False
+    ):
         self.model = model
         self.items = tuple(items)
         self.width = len(self.items)
@@ -131,11 +134,12 @@ class _TableRows:
         # Plain binary integer rows can be packed in bulk. Keep general
         # validation for unusual cells (including bools and int subclasses).
         binary = self.width > 0 and all(
-            isinstance(item, IntVar) and item.lb == 0 and item.ub == 1
-            for item in self.items
+            isinstance(item, IntVar) and item.lb == 0 and item.ub == 1 for item in self.items
         )
         self.patterns = {}
-        self.rows = tuple(dict.fromkeys(self._codes(allowed, binary, wildcards, tuple(reversed(index_maps)))))
+        self.rows = tuple(
+            dict.fromkeys(self._codes(allowed, binary, wildcards, tuple(reversed(index_maps))))
+        )
 
     def _codes(self, allowed, binary, wildcards, index_maps):
         for raw in allowed:
@@ -161,8 +165,10 @@ class _TableRows:
                 code |= digit << column.shift
             else:
                 if partial:
-                    pattern = tuple(STAR if value is STAR else self.digit(code, i)
-                                    for i, value in enumerate(row))
+                    pattern = tuple(
+                        STAR if value is STAR else self.digit(code, i)
+                        for i, value in enumerate(row)
+                    )
                     self.patterns[pattern] = None
                 else:
                     yield code
@@ -176,9 +182,15 @@ class _TableRows:
         return self.width - bisect_right(self._ascending_shifts, (left ^ right).bit_length() - 1)
 
     def anchor(self) -> int | None:
-        return next((i for i, column in enumerate(self.columns)
-                     if column.size >= len(self.rows)
-                     and len({self.digit(code, i) for code in self.rows}) == len(self.rows)), None)
+        return next(
+            (
+                i
+                for i, column in enumerate(self.columns)
+                if column.size >= len(self.rows)
+                and len({self.digit(code, i) for code in self.rows}) == len(self.rows)
+            ),
+            None,
+        )
 
 
 class _ValueAtoms:
@@ -225,8 +237,10 @@ class _DirectTable:
         self._dims = dims
 
     def _row(self, code):
-        return tuple(dims[(code >> spec.shift) & spec.mask]
-                     for dims, spec in zip(self._dims, self.table.columns))
+        return tuple(
+            dims[(code >> spec.shift) & spec.mask]
+            for dims, spec in zip(self._dims, self.table.columns)
+        )
 
     def _binary_rows(self):
         # Bidirectional supports; key by values, not potentially shared IDs.
@@ -253,18 +267,24 @@ class _DirectTable:
             return ClauseGroup._from_dimacs_trusted(self.model, ())
         self._prepare()
         if width == 1:
-            return ClauseGroup._from_dimacs_trusted(self.model, [tuple(self._row(c)[0] for c in rows)])
+            return ClauseGroup._from_dimacs_trusted(
+                self.model, [tuple(self._row(c)[0] for c in rows)]
+            )
         if width == 2:
             return ClauseGroup._from_dimacs_trusted(self.model, self._binary_rows())
         if len(rows) == 1:
             return ClauseGroup._from_dimacs_trusted(self.model, ((a,) for a in self._row(rows[0])))
-        selectors = ([self.model.bool().id for _ in rows] if self.anchor is None
-                     else [self._dims[self.anchor][self.table.digit(c, self.anchor)] for c in rows])
+        selectors = (
+            [self.model.bool().id for _ in rows]
+            if self.anchor is None
+            else [self._dims[self.anchor][self.table.digit(c, self.anchor)] for c in rows]
+        )
         cnf = ClauseStorage()
         cnf.append(selectors)
         for selector, code in zip(selectors, rows):
-            cnf.extend((-selector, atom) for i, atom in enumerate(self._row(code))
-                       if i != self.anchor)
+            cnf.extend(
+                (-selector, atom) for i, atom in enumerate(self._row(code)) if i != self.anchor
+            )
         if supports:
             # Element lookups also propagate from the result back to coordinates.
             for i, item in enumerate(self.table.items):
@@ -331,8 +351,7 @@ def _full_domain(table: _TableRows) -> tuple[bool, int | None]:
         return False, None
     # In the complete product, each digit occurs size / domain_size times.
     # Recover the sole missing code without enumerating the product.
-    total = sum(((size // c.size) * (c.size * (c.size - 1) // 2)) << c.shift
-                for c in table.columns)
+    total = sum(((size // c.size) * (c.size * (c.size - 1) // 2)) << c.shift for c in table.columns)
     return True, total - sum(table.rows)
 
 
@@ -381,10 +400,12 @@ class _CircuitTable:
                     by_child: dict[int, list[Literal]] = {}
                     for digit, child in node.arcs:
                         by_child.setdefault(child, []).append(self.atoms.get(node.column, digit))
-                    signals.append(circuit.or_many(
-                        circuit.and2(signals[child], circuit.or_many(labels))
-                        for child, labels in by_child.items()
-                    ))
+                    signals.append(
+                        circuit.or_many(
+                            circuit.and2(signals[child], circuit.or_many(labels))
+                            for child, labels in by_child.items()
+                        )
+                    )
             self._signal = signals[self.diagram.root]
         return self._signal
 
@@ -441,7 +462,9 @@ class _AdaptiveTable:
     def _plan(self, ordered: list[int] | None = None) -> _Diagram | None:
         if not self._attempted:
             self._attempted = True
-            self._diagram = build_diagram(self.table, sorted(self.table.rows) if ordered is None else ordered)
+            self._diagram = build_diagram(
+                self.table, sorted(self.table.rows) if ordered is None else ordered
+            )
         return self._diagram
 
     def _patterns(self, diagram: _Diagram) -> _PatternTable | None:
@@ -455,8 +478,11 @@ class _AdaptiveTable:
                 self._positive_backend = self.direct
             else:
                 patterns = self._patterns(diagram) if diagram.prefer_paths() else None
-                self._positive_backend = (patterns if patterns is not None
-                                          else _CircuitTable(self.table, self.atoms, diagram))
+                self._positive_backend = (
+                    patterns
+                    if patterns is not None
+                    else _CircuitTable(self.table, self.atoms, diagram)
+                )
         return self._positive_backend.positive()
 
     def negative(self):
@@ -464,8 +490,10 @@ class _AdaptiveTable:
         # negative enforcement retains its zero-selector guarantee.
         if self._positive_backend is not None:
             return self._positive_backend.negative()
-        if not self._attempted and (_MIN_NEGATIVE_CELLS <= len(self.table.rows) * self.table.width
-                                    and len(self.table.rows) <= _MAX_NEGATIVE_ROWS):
+        if not self._attempted and (
+            _MIN_NEGATIVE_CELLS <= len(self.table.rows) * self.table.width
+            and len(self.table.rows) <= _MAX_NEGATIVE_ROWS
+        ):
             ordered = sorted(self.table.rows)
             if _likely_full_domain_paths(self.table, ordered):
                 self._plan(ordered)
@@ -477,17 +505,17 @@ class _AdaptiveTable:
 
 
 def _exact_rows(model, atoms, paths, flag):
-    matches = [
-        ~_or_indicator(model, (~atoms.get(i, digit) for i, digit in path))
-        for path in paths
-    ]
+    matches = [~_or_indicator(model, (~atoms.get(i, digit) for i, digit in path)) for path in paths]
     return Clause(model, matches).iff(flag)
 
 
 def table(model, items, allowed, *, wildcards=False, supports=False) -> ClauseGroup:
     items = [
-        model._get_bool_constant_literal(item) if isinstance(item, bool)
-        else model.as_int(int(item)) if isinstance(item, Integral) else item
+        model._get_bool_constant_literal(item)
+        if isinstance(item, bool)
+        else model.as_int(int(item))
+        if isinstance(item, Integral)
+        else item
         for item in items
     ]
     for item in items:
@@ -502,11 +530,15 @@ def table(model, items, allowed, *, wildcards=False, supports=False) -> ClauseGr
         # Share partial paths with the decision diagram, without expanding STAR.
         rows = list(table.patterns)
         rows.extend(tuple(table.digit(code, i) for i in range(table.width)) for code in table.rows)
-        paths = [tuple((i, d) for i, d in enumerate(row) if d is not STAR)
-                 for row in remove_subsumed_rows(rows, STAR)]
+        paths = [
+            tuple((i, d) for i, d in enumerate(row) if d is not STAR)
+            for row in remove_subsumed_rows(rows, STAR)
+        ]
         patterns = _PatternTable(table, atoms, paths)
         return _ReifiableClauseGroup(
-            model, patterns.positive, patterns.negative,
+            model,
+            patterns.positive,
+            patterns.negative,
             iff_builder=lambda flag: _exact_rows(model, atoms, paths, flag),
         )
 
@@ -516,27 +548,37 @@ def table(model, items, allowed, *, wildcards=False, supports=False) -> ClauseGr
     anchor = table.anchor() if table.width >= 3 and len(table.rows) > 1 else None
     direct = _DirectTable(table, atoms, anchor)
     if supports:
+
         def lookup_iff(flag):
-            paths = (tuple((i, table.digit(code, i)) for i in range(table.width))
-                     for code in table.rows)
+            paths = (
+                tuple((i, table.digit(code, i)) for i in range(table.width)) for code in table.rows
+            )
             return _exact_rows(model, atoms, paths, flag)
 
-        return _ReifiableClauseGroup(model, lambda: direct.positive(supports=True),
-                                      direct.negative, iff_builder=lookup_iff)
+        return _ReifiableClauseGroup(
+            model, lambda: direct.positive(supports=True), direct.negative, iff_builder=lookup_iff
+        )
 
     backend: _DirectTable | _AdaptiveTable = direct
-    if (anchor is None and table.width >= 3 and len(table.rows) > 1
-            and len(table.rows) * table.width >= _MIN_CELLS
-            and _independent_columns(table)):
+    if (
+        anchor is None
+        and table.width >= 3
+        and len(table.rows) > 1
+        and len(table.rows) * table.width >= _MIN_CELLS
+        and _independent_columns(table)
+    ):
         full, hole = _full_domain(table)
         if full:
             if hole is None:
-                return _ReifiableClauseGroup(model, lambda: ClauseGroup._from_dimacs_trusted(model, ()),
-                                             lambda: ClauseGroup._from_dimacs_trusted(model, [()]))
+                return _ReifiableClauseGroup(
+                    model,
+                    lambda: ClauseGroup._from_dimacs_trusted(model, ()),
+                    lambda: ClauseGroup._from_dimacs_trusted(model, [()]),
+                )
             # Swap the enforcement directions of the one missing row.
-            missing = _PatternTable(table, atoms, [tuple(
-                (i, table.digit(hole, i)) for i in range(table.width)
-            )])
+            missing = _PatternTable(
+                table, atoms, [tuple((i, table.digit(hole, i)) for i in range(table.width))]
+            )
             return _ReifiableClauseGroup(model, missing.negative, missing.positive)
         backend = _AdaptiveTable(table, atoms, direct)
     return _ReifiableClauseGroup(model, backend.positive, backend.negative)

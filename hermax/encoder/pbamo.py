@@ -186,8 +186,10 @@ def _nested_candidate_partition(lits, weights, amo_groups, eo_groups, policy):
     def priority(members):
         if policy == OverlapPolicy.baseline_paper:
             return min(positions[lit] for lit in members)
-        return min((-eo_degree[lit], -pair_degree[lit], 1-len(members), -weights[lit], lit)
-                   for lit in members)
+        return min(
+            (-eo_degree[lit], -pair_degree[lit], 1 - len(members), -weights[lit], lit)
+            for lit in members
+        )
 
     return [sorted(group) for group in sorted(maximal, key=priority)]
 
@@ -211,7 +213,10 @@ def _choose_overlap_partition_prepared(lits, weight_by_lit, amo_groups, eo_group
     if policy not in {OverlapPolicy.baseline_paper, OverlapPolicy.paper_best_fit_dynamic_future}:
         raise ValueError(f"Unknown overlap policy: {policy!r}")
     partition = _native_pbamo._overlap_partition(
-        lits, weight_by_lit, amo_groups, eo_groups,
+        lits,
+        weight_by_lit,
+        amo_groups,
+        eo_groups,
         policy == OverlapPolicy.baseline_paper,
     )
     if partition is not None:
@@ -231,7 +236,11 @@ def _choose_overlap_partition_reference(lits, weight_by_lit, amo_groups, eo_grou
     if policy == OverlapPolicy.baseline_paper:
         return _baseline_overlap_partition(lits, mutex_neighbors)
     return _DynamicOverlapPartition(
-        lits, weight_by_lit, pair_support, eo_pair_support, mutex_neighbors,
+        lits,
+        weight_by_lit,
+        pair_support,
+        eo_pair_support,
+        mutex_neighbors,
     ).partition()
 
 
@@ -275,15 +284,21 @@ class _DynamicOverlapPartition:
 
     def _support_degrees(self, support, counts):
         return {
-            lit: sum(_pair_score(support, lit, other) * counts[other] for other in self.neighbors[lit])
+            lit: sum(
+                _pair_score(support, lit, other) * counts[other] for other in self.neighbors[lit]
+            )
             for lit in self.remaining
         }
 
     def _priority(self, lit):
         compatible_count = self.compatible_counts[lit]
         return (
-            compatible_count, -self.eo_degrees[lit], -self.pair_degrees[lit],
-            -len(self.neighbors[lit]), -self.weights[lit], lit,
+            compatible_count,
+            -self.eo_degrees[lit],
+            -self.pair_degrees[lit],
+            -len(self.neighbors[lit]),
+            -self.weights[lit],
+            lit,
         )
 
     def _future_compatibility(self, lit, group):
@@ -387,7 +402,9 @@ def extract_cardinality_features(lits, groups, bound):
     mean_mutex_degree = (float(mutex_degree_sum) / float(n_terms)) if n_terms > 0 else 0.0
     amo_cap = float(len(groups)) if groups else 0.0
     amo_upper_bound_ratio = (float(bound) / amo_cap) if amo_cap > 0.0 else 0.0
-    card_structure_score = structured_coverage * (1.0 + mean_mutex_degree) * (amo_upper_bound_ratio ** 0.5)
+    card_structure_score = (
+        structured_coverage * (1.0 + mean_mutex_degree) * (amo_upper_bound_ratio**0.5)
+    )
     return {
         "n_terms": float(n_terms),
         "n_groups": float(len(groups)),
@@ -486,12 +503,16 @@ class _PreparedStructure:
 
     @property
     def is_flat(self) -> bool:
-        return not (self.amo_groups or self.eo_groups
-                    or any(len(group) > 1 for group in self.groups))
+        return not (
+            self.amo_groups or self.eo_groups or any(len(group) > 1 for group in self.groups)
+        )
 
     def append_candidate_clauses(self, cnf: CNFPlus) -> None:
-        candidates = [(group, equality) for groups, equality in
-                      ((self.amo_groups, False), (self.eo_groups, True)) for group in groups]
+        candidates = [
+            (group, equality)
+            for groups, equality in ((self.amo_groups, False), (self.eo_groups, True))
+            for group in groups
+        ]
         if len(candidates) <= 1:
             for group, equality in candidates:
                 _append_amo(cnf, sorted(set(group)), equality=equality)
@@ -551,11 +572,14 @@ class PBAMOEnc:
         if isinstance(bound, bool) or not isinstance(bound, int):
             raise ValueError("PB bound must be an integer.")
         for lit in lits:
-            if lit == 0 or (type(lit) is not int and
-                            (isinstance(lit, bool) or not isinstance(lit, int))):
+            if lit == 0 or (
+                type(lit) is not int and (isinstance(lit, bool) or not isinstance(lit, int))
+            ):
                 raise ValueError("PB literals must be non-zero integers.")
         for weight in weights:
-            if type(weight) is not int and (isinstance(weight, bool) or not isinstance(weight, int)):
+            if type(weight) is not int and (
+                isinstance(weight, bool) or not isinstance(weight, int)
+            ):
                 raise ValueError("PB weights must be integers.")
             if weight < 0:
                 raise ValueError("PB weights must be non-negative.")
@@ -568,18 +592,21 @@ class PBAMOEnc:
             if not group:
                 raise ValueError("PBAMO groups must be non-empty.")
             for lit in group:
-                if lit == 0 or (type(lit) is not int and
-                                (isinstance(lit, bool) or not isinstance(lit, int))):
+                if lit == 0 or (
+                    type(lit) is not int and (isinstance(lit, bool) or not isinstance(lit, int))
+                ):
                     raise ValueError("PBAMO group literals must be non-zero integers.")
                 seen.append(lit)
         members = set(seen)
         if len(seen) != len(lits) or len(members) != len(seen) or members != set(lits):
-            raise ValueError("PBAMO groups must form a duplicate-free partition of the PB literals.")
+            raise ValueError(
+                "PBAMO groups must form a duplicate-free partition of the PB literals."
+            )
 
     @classmethod
     def multi_leq(cls, lits, stubs, top_id, kmerge_config=None):
         """Encode multiple PB constraints using a shared basis sum.
-        
+
         Args:
             lits: The literal core (ordered dimacs IDs).
             stubs: List of PBConstraintStub (weights, bound, op).
@@ -589,10 +616,12 @@ class PBAMOEnc:
         for stub in stubs:
             cls._validate_pb_input(lits, stub.weights, stub.bound)
             if tuple(stub.lits) != tuple(lits):
-                raise ValueError("PB constraint stub literals must align with the shared literal core.")
+                raise ValueError(
+                    "PB constraint stub literals must align with the shared literal core."
+                )
             if stub.op not in ("<=", "=="):
                 raise ValueError(f"Unsupported PB comparison: {stub.op!r}")
-        
+
         cnf = cls._new_cnf()
         cnf.nv = cls._auto_top(lits, top_id)
 
@@ -618,11 +647,11 @@ class PBAMOEnc:
         stubs = active_stubs
         weights_list = [s.weights for s in basis_stubs]
         basis = get_basis(weights_list, config=kmerge_config)
-        
+
         # 1. Decompose basis into bit columns and encode with Totalizers
         max_b = max(basis)
         num_bits = max_b.bit_length()
-        
+
         # Column outputs: col_bits[bit_idx] = list of unary bits representing the count
         col_bits = []
         for b_idx in range(num_bits):
@@ -631,7 +660,7 @@ class PBAMOEnc:
             if not active_lits:
                 col_bits.append([])
                 continue
-                
+
             # Use Totalizer for the column
             tot = cls._totalizer(lits=active_lits, ubound=len(active_lits), top_id=cnf.nv)
             cnf.clauses.extend(tot.cnf.clauses)
@@ -642,8 +671,8 @@ class PBAMOEnc:
         # 2. Build a carry adder for the Basis Sum
         # Binary representation of basis sum: basis_out[idx] is bit with weight 2^idx
         basis_out = []
-        carry_bits = [] # bits to be added to the next column
-        
+        carry_bits = []  # bits to be added to the next column
+
         # Continue until every source column and every generated carry has
         # been consumed. A fixed overflow allowance is unsound for wide
         # unary columns.
@@ -654,25 +683,25 @@ class PBAMOEnc:
                 current_inputs.extend(col_bits[b_idx])
             current_inputs.extend(carry_bits)
             carry_bits = []
-            
+
             if not current_inputs:
                 basis_out.append(0)
                 b_idx += 1
                 continue
-            
+
             # Simple Full Adder reduction of current_inputs
             while len(current_inputs) > 2:
                 # FA(a, b, c) -> (sum, carry)
                 a, b, c = current_inputs.pop(), current_inputs.pop(), current_inputs.pop()
                 cnf.nv += 2
                 s_bit, c_bit = cnf.nv - 1, cnf.nv
-                
+
                 # FA Clauses:
                 # Sum bit: s <-> a^b^c
-                for combo in [(1,1,1), (1,-1,-1), (-1,1,-1), (-1,-1,1)]:
-                    cnf.clauses.append([-combo[0]*a, -combo[1]*b, -combo[2]*c, s_bit])
-                    cnf.clauses.append([combo[0]*a, combo[1]*b, combo[2]*c, -s_bit])
-                
+                for combo in [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)]:
+                    cnf.clauses.append([-combo[0] * a, -combo[1] * b, -combo[2] * c, s_bit])
+                    cnf.clauses.append([combo[0] * a, combo[1] * b, combo[2] * c, -s_bit])
+
                 # Carry bit: c_out <-> (a&b)|(b&c)|(a&c)
                 cnf.clauses.append([-a, -b, c_bit])
                 cnf.clauses.append([-a, -c, c_bit])
@@ -680,10 +709,10 @@ class PBAMOEnc:
                 cnf.clauses.append([a, b, -c_bit])
                 cnf.clauses.append([a, c, -c_bit])
                 cnf.clauses.append([b, c, -c_bit])
-                
+
                 current_inputs.append(s_bit)
                 carry_bits.append(c_bit)
-            
+
             if len(current_inputs) == 2:
                 # Half Adder: a+b -> (sum, carry)
                 a, b = current_inputs.pop(), current_inputs.pop()
@@ -698,7 +727,7 @@ class PBAMOEnc:
                 cnf.clauses.append([-a, -b, c_bit])
                 cnf.clauses.append([a, -c_bit])
                 cnf.clauses.append([b, -c_bit])
-                
+
                 basis_out.append(s_bit)
                 carry_bits.append(c_bit)
             elif len(current_inputs) == 1:
@@ -710,7 +739,7 @@ class PBAMOEnc:
 
         # 3. Encode each constraint's Delta part
         for stub in stubs:
-            delta_weights = [ stub.weights[i] - basis[i] for i in range(len(lits)) ]
+            delta_weights = [stub.weights[i] - basis[i] for i in range(len(lits))]
 
             if (
                 kmerge_config is not None
@@ -722,24 +751,26 @@ class PBAMOEnc:
                     conflict_depth = get_conflict_depth(basis, int(stub.bound))
                     abort_depth = int(kmerge_config.slack_conflict_depth_abort)
                     if conflict_depth is not None and conflict_depth < abort_depth:
-                        for subset in get_short_circuit_subsets(basis, int(stub.bound), conflict_depth):
+                        for subset in get_short_circuit_subsets(
+                            basis, int(stub.bound), conflict_depth
+                        ):
                             cnf.clauses.append([-int(lits[idx]) for idx in subset])
-            
+
             # Final sum = S_basis + S_delta
             # Inputs to final encoder: BasisBits (weights 2^j) + DeltaLits (weights delta_w_i)
             final_lits = []
             final_weights = []
-            
+
             for j, b_bit in enumerate(basis_out):
                 if b_bit != 0:
                     final_lits.append(b_bit)
                     final_weights.append(1 << j)
-            
+
             for i, d_w in enumerate(delta_weights):
                 if d_w > 0:
                     final_lits.append(lits[i])
                     final_weights.append(d_w)
-            
+
             # The shared basis circuit is a sound upper-bound encoding. An
             # equality additionally needs a lower bound, but encoding equality
             # directly over the shared binary sum is unsound. Keep the shared
@@ -747,35 +778,73 @@ class PBAMOEnc:
             if stub.op not in ("<=", "=="):
                 raise ValueError(f"Unsupported PB comparison: {stub.op!r}")
             sub_cnf = cls._encode_flat_pb(
-                final_lits, final_weights, stub.bound, '<', cnf.nv, PBEncType.adder,
+                final_lits,
+                final_weights,
+                stub.bound,
+                "<",
+                cnf.nv,
+                PBEncType.adder,
             )
-            
+
             cnf.clauses.extend(sub_cnf.clauses)
             cnf.nv = max(cnf.nv, sub_cnf.nv)
 
             if stub.op == "==":
                 lower_cnf = cls._encode_flat_pb(
-                    list(lits), list(stub.weights), stub.bound, '>', cnf.nv, PBEncType.adder,
+                    list(lits),
+                    list(stub.weights),
+                    stub.bound,
+                    ">",
+                    cnf.nv,
+                    PBEncType.adder,
                 )
                 cnf.clauses.extend(lower_cnf.clauses)
                 cnf.nv = max(cnf.nv, lower_cnf.nv)
-            
+
         return cnf
 
     @classmethod
-    def leq(cls, lits, weights, groups, bound, top_id=None, encoding=EncType.best, emit_amo=True, *, _conditions=(), _track_enforcement=False):
+    def leq(
+        cls,
+        lits,
+        weights,
+        groups,
+        bound,
+        top_id=None,
+        encoding=EncType.best,
+        emit_amo=True,
+        *,
+        _conditions=(),
+        _track_enforcement=False,
+    ):
         cls._validate_pb_input(lits, weights, bound)
         cls._validate_partition_groups(lits, groups)
         return cls._encode_grouped_leq(
-            list(map(int, lits)), list(map(int, weights)), _normalize_groups(groups),
-            bound, top_id, encoding, emit_amo,
-            _conditions=_conditions, _track_enforcement=_track_enforcement,
+            list(map(int, lits)),
+            list(map(int, weights)),
+            _normalize_groups(groups),
+            bound,
+            top_id,
+            encoding,
+            emit_amo,
+            _conditions=_conditions,
+            _track_enforcement=_track_enforcement,
         )
 
     @classmethod
-    def _encode_grouped_leq(cls, lits, weights, groups, bound, top_id=None,
-                            encoding=EncType.best, emit_amo=True, *,
-                            _conditions=(), _track_enforcement=False):
+    def _encode_grouped_leq(
+        cls,
+        lits,
+        weights,
+        groups,
+        bound,
+        top_id=None,
+        encoding=EncType.best,
+        emit_amo=True,
+        *,
+        _conditions=(),
+        _track_enforcement=False,
+    ):
         # Automatic partitions are either explicitly validated or constructed
         # from the inputs. Keep the legacy duplicate-input error; the native
         # encoder also checks the partition before use.
@@ -811,7 +880,9 @@ class PBAMOEnc:
         return cnf
 
     @classmethod
-    def equals(cls, lits, weights, groups, bound, top_id=None, encoding=EncType.rggt, emit_amo=True):
+    def equals(
+        cls, lits, weights, groups, bound, top_id=None, encoding=EncType.rggt, emit_amo=True
+    ):
         """Encode a grouped equality with one shared RGGT sum tree.
 
         With ``emit_amo=False``, callers must enforce the supplied AMO groups.
@@ -819,13 +890,19 @@ class PBAMOEnc:
         cls._validate_pb_input(lits, weights, bound)
         cls._validate_partition_groups(lits, groups)
         return cls._encode_grouped_eq(
-            list(map(int, lits)), list(map(int, weights)), _normalize_groups(groups),
-            bound, top_id, encoding, emit_amo,
+            list(map(int, lits)),
+            list(map(int, weights)),
+            _normalize_groups(groups),
+            bound,
+            top_id,
+            encoding,
+            emit_amo,
         )
 
     @classmethod
-    def _encode_grouped_eq(cls, lits, weights, groups, bound, top_id=None,
-                           encoding=EncType.rggt, emit_amo=True):
+    def _encode_grouped_eq(
+        cls, lits, weights, groups, bound, top_id=None, encoding=EncType.rggt, emit_amo=True
+    ):
         if len(set(lits)) != len(lits):
             cls._validate_partition_groups(lits, groups)
         if encoding != EncType.rggt:
@@ -833,8 +910,12 @@ class PBAMOEnc:
         if top_id is None:
             top_id = max(map(abs, lits), default=0)
         clauses, nv = cls._encode_eq_native(
-            wlits=list(zip(lits, weights)), groups=list(map(list, groups)),
-            bound=bound, top_id=int(top_id), encoder=encoding, emit_amo=bool(emit_amo),
+            wlits=list(zip(lits, weights)),
+            groups=list(map(list, groups)),
+            bound=bound,
+            top_id=int(top_id),
+            encoder=encoding,
+            emit_amo=bool(emit_amo),
         )
         cnf = cls._new_cnf()
         cnf.clauses = clauses
@@ -849,13 +930,17 @@ class PBAMOEnc:
         amo = _normalize_candidate_groups(amo_groups)
         eo = _normalize_candidate_groups(eo_groups, keep_empty=True)
         if partition is not None and (amo or eo):
-            raise ValueError("Provide either disjoint groups or overlapping AMO/EO candidates, not both.")
+            raise ValueError(
+                "Provide either disjoint groups or overlapping AMO/EO candidates, not both."
+            )
         if amo or eo:
             available = set(lits)
             if any(lit not in available for group in amo + eo for lit in group):
                 raise ValueError("AMO/EO candidate literals must belong to the PB inputs.")
         return _PreparedStructure(
-            tuple(map(tuple, partition or ())), tuple(map(tuple, amo)), tuple(map(tuple, eo)),
+            tuple(map(tuple, partition or ())),
+            tuple(map(tuple, amo)),
+            tuple(map(tuple, eo)),
         )
 
     @classmethod
@@ -864,11 +949,18 @@ class PBAMOEnc:
             return structure
         partition = (
             _choose_overlap_partition_prepared(
-                lits, dict(zip(lits, weights)), structure.amo_groups,
-                tuple(group for group in structure.eo_groups if group), policy,
-            ) if structure.amo_groups or structure.eo_groups else [[lit] for lit in lits]
+                lits,
+                dict(zip(lits, weights)),
+                structure.amo_groups,
+                tuple(group for group in structure.eo_groups if group),
+                policy,
+            )
+            if structure.amo_groups or structure.eo_groups
+            else [[lit] for lit in lits]
         )
-        return _PreparedStructure(tuple(map(tuple, partition)), structure.amo_groups, structure.eo_groups)
+        return _PreparedStructure(
+            tuple(map(tuple, partition)), structure.amo_groups, structure.eo_groups
+        )
 
     @classmethod
     def _encode_amo(cls, lits, top_id, structure, *, equality=False):
@@ -883,7 +975,9 @@ class PBAMOEnc:
 
     @staticmethod
     def _auto_top(lits, top_id):
-        if top_id is not None and (isinstance(top_id, bool) or not isinstance(top_id, int) or top_id < 0):
+        if top_id is not None and (
+            isinstance(top_id, bool) or not isinstance(top_id, int) or top_id < 0
+        ):
             raise ValueError("top_id must be a non-negative integer.")
         top = max(max(map(abs, lits), default=0), top_id or 0)
         if top >= (1 << 31) - 1:
@@ -923,9 +1017,15 @@ class PBAMOEnc:
         weights = [weight // divisor for weight in weights]
         bound //= divisor
         method = cls.equals if equality else cls.leq
-        cnf = method(lits=lits, weights=weights, groups=structure.groups, bound=bound,
-                     top_id=top_id, encoding=EncType.rggt if equality else EncType.mdd,
-                     emit_amo=False)
+        cnf = method(
+            lits=lits,
+            weights=weights,
+            groups=structure.groups,
+            bound=bound,
+            top_id=top_id,
+            encoding=EncType.rggt if equality else EncType.mdd,
+            emit_amo=False,
+        )
         if cls._emit_candidate_facts:
             structure.append_candidate_clauses(cnf)
         return cnf
@@ -970,70 +1070,131 @@ class PBAMOEnc:
         structure = cls._normalize_structure(lits, groups, amo_groups, eo_groups)
         top_id = max(cls._auto_top(lits, top_id), max(map(abs, _conditions), default=0))
         return cls._auto_leq_prepared(
-            lits=lits, weights=weights, bound=bound, top_id=top_id,
-            structure=structure, overlap_policy=overlap_policy,
-            structured_encoding=structured_encoding, _conditions=_conditions,
+            lits=lits,
+            weights=weights,
+            bound=bound,
+            top_id=top_id,
+            structure=structure,
+            overlap_policy=overlap_policy,
+            structured_encoding=structured_encoding,
+            _conditions=_conditions,
             _track_enforcement=_track_enforcement,
         )
 
     @classmethod
     def _auto_leq_prepared(
-        cls, *, lits, weights, bound, top_id, structure,
+        cls,
+        *,
+        lits,
+        weights,
+        bound,
+        top_id,
+        structure,
         overlap_policy=OverlapPolicy.paper_best_fit_dynamic_future,
-        structured_encoding=EncType.best, _conditions=(), _track_enforcement=False,
+        structured_encoding=EncType.best,
+        _conditions=(),
+        _track_enforcement=False,
     ):
         """Automatic upper bound on validated positive-weight inputs."""
         if bound < 0 or any(not group for group in structure.eo_groups):
-            return cls._guard_result(cls._constant_result(top_id, structure, impossible=True), _conditions)
+            return cls._guard_result(
+                cls._constant_result(top_id, structure, impossible=True), _conditions
+            )
         if bound == 1 and all(weight == 1 for weight in weights):
             return cls._guard_result(cls._encode_amo(lits, top_id, structure), _conditions)
         structure = cls._prepare_structure(lits, weights, structure, overlap_policy)
         if _conditions:
-            return cls._encode_leq_prepared(lits, weights, bound, top_id, structure, structured_encoding, conditions=_conditions)
+            return cls._encode_leq_prepared(
+                lits, weights, bound, top_id, structure, structured_encoding, conditions=_conditions
+            )
         kwargs = dict(track_enforcement=True) if _track_enforcement else {}
-        return cls._encode_leq_prepared(lits, weights, bound, top_id, structure, structured_encoding, **kwargs)
+        return cls._encode_leq_prepared(
+            lits, weights, bound, top_id, structure, structured_encoding, **kwargs
+        )
 
     @staticmethod
     def _prefer_small_mdd(lits, structure, encoding, conditions):
         # The small grouped decision tree is bounded independently of
         # coefficient magnitude. Preserve aliases and explicit choices.
-        return (not conditions and encoding == EncType.best
-                and len(lits) <= 11
-                and any(len(group) > 1 for group in structure.groups)
-                and len({abs(lit) for lit in lits}) == len(lits))
+        return (
+            not conditions
+            and encoding == EncType.best
+            and len(lits) <= 11
+            and any(len(group) > 1 for group in structure.groups)
+            and len({abs(lit) for lit in lits}) == len(lits)
+        )
 
     @classmethod
-    def _encode_flat_pb(cls, lits, weights, bound, comparator, top_id, encoding, *,
-                        conditions=()):
+    def _encode_flat_pb(cls, lits, weights, bound, comparator, top_id, encoding, *, conditions=()):
         """Public PBAMO results retain the conventional encoder contract."""
-        method = {'<': cls._pb_encoder.leq, '>': cls._pb_encoder.geq,
-                  '=': cls._pb_encoder.equals}[comparator]
-        return method(lits=lits, weights=weights, bound=bound, top_id=top_id,
-                      encoding=encoding, **({"conditionals": conditions} if conditions else {}))
+        method = {"<": cls._pb_encoder.leq, ">": cls._pb_encoder.geq, "=": cls._pb_encoder.equals}[
+            comparator
+        ]
+        return method(
+            lits=lits,
+            weights=weights,
+            bound=bound,
+            top_id=top_id,
+            encoding=encoding,
+            **({"conditionals": conditions} if conditions else {}),
+        )
 
     @classmethod
     def _encode_flat_card(cls, lits, bound, comparator, top_id, encoding):
-        method = {"<": cls._card_encoder.atmost, ">": cls._card_encoder.atleast,
-                  "=": cls._card_encoder.equals}[comparator]
+        method = {
+            "<": cls._card_encoder.atmost,
+            ">": cls._card_encoder.atleast,
+            "=": cls._card_encoder.equals,
+        }[comparator]
         return method(lits=lits, bound=bound, top_id=top_id, encoding=encoding)
 
     @classmethod
-    def _encode_leq_prepared(cls, lits, weights, bound, top_id, structure, structured_encoding, *, conditions=(), small_hard=True, track_enforcement=False):
+    def _encode_leq_prepared(
+        cls,
+        lits,
+        weights,
+        bound,
+        top_id,
+        structure,
+        structured_encoding,
+        *,
+        conditions=(),
+        small_hard=True,
+        track_enforcement=False,
+    ):
         """Encode the upper inequality without repeating structural analysis."""
-        small_mdd = small_hard and cls._prefer_small_mdd(lits, structure, structured_encoding, conditions)
+        small_mdd = small_hard and cls._prefer_small_mdd(
+            lits, structure, structured_encoding, conditions
+        )
         if all(weight == 1 for weight in weights):
             if small_mdd:
                 return cls._encode_atmost_prepared(
-                    lits, bound, top_id, structure, structured_encoding, CARD_FLAT_ENCODING,
-                    small_mdd=True, track_enforcement=track_enforcement,
+                    lits,
+                    bound,
+                    top_id,
+                    structure,
+                    structured_encoding,
+                    CARD_FLAT_ENCODING,
+                    small_mdd=True,
+                    track_enforcement=track_enforcement,
                 )
             if conditions:
                 return cls._encode_atmost_prepared(
-                    lits, bound, top_id, structure, structured_encoding, CARD_FLAT_ENCODING,
+                    lits,
+                    bound,
+                    top_id,
+                    structure,
+                    structured_encoding,
+                    CARD_FLAT_ENCODING,
                     conditions=conditions,
                 )
             return cls._encode_atmost_prepared(
-                lits, bound, top_id, structure, structured_encoding, CARD_FLAT_ENCODING,
+                lits,
+                bound,
+                top_id,
+                structure,
+                structured_encoding,
+                CARD_FLAT_ENCODING,
                 **({"track_enforcement": True} if track_enforcement else {}),
             )
 
@@ -1042,15 +1203,26 @@ class PBAMOEnc:
         if bound >= capacity:
             return cls._guard_result(cls._constant_result(top_id, structure), conditions)
         if cls._wide_pb(total_weight, bound):
-            return cls._guard_result(cls._wide_encode(lits, weights, bound, top_id, structure, equality=False), conditions)
+            return cls._guard_result(
+                cls._wide_encode(lits, weights, bound, top_id, structure, equality=False),
+                conditions,
+            )
         # With repeated literals, the legacy routing estimate uses the last
         # weight of each literal, not the conservative capacity used above.
-        if not small_mdd and _choose_portfolio_prepared(
-            lits, weights, structure.groups, bound,
-            capacity if len(set(lits)) == len(lits) else None,
-        ) == "pblib":
-            cnf = cls._encode_flat_pb(lits, weights, bound, '<', top_id,
-                                      PBEncType.best, conditions=conditions)
+        if (
+            not small_mdd
+            and _choose_portfolio_prepared(
+                lits,
+                weights,
+                structure.groups,
+                bound,
+                capacity if len(set(lits)) == len(lits) else None,
+            )
+            == "pblib"
+        ):
+            cnf = cls._encode_flat_pb(
+                lits, weights, bound, "<", top_id, PBEncType.best, conditions=conditions
+            )
         else:
             enc = EncType.mdd if small_mdd else structured_encoding
             if enc == EncType.best:
@@ -1059,8 +1231,14 @@ class PBAMOEnc:
             if track_enforcement:
                 kwargs["_track_enforcement"] = True
             cnf = cls._encode_grouped_leq(
-                lits=lits, weights=weights, groups=structure.groups, bound=bound,
-                top_id=top_id, encoding=enc, emit_amo=False, **kwargs,
+                lits=lits,
+                weights=weights,
+                groups=structure.groups,
+                bound=bound,
+                top_id=top_id,
+                encoding=enc,
+                emit_amo=False,
+                **kwargs,
             )
         if cls._emit_candidate_facts:
             structure.append_candidate_clauses(cnf)
@@ -1088,14 +1266,24 @@ class PBAMOEnc:
         top_id = cls._auto_top(lits, top_id)
 
         return cls._auto_eq_prepared(
-            lits=lits, weights=weights, bound=bound, top_id=top_id,
-            structure=structure, overlap_policy=overlap_policy,
+            lits=lits,
+            weights=weights,
+            bound=bound,
+            top_id=top_id,
+            structure=structure,
+            overlap_policy=overlap_policy,
             structured_encoding=structured_encoding,
         )
 
     @classmethod
     def _auto_eq_prepared(
-        cls, *, lits, weights, bound, top_id, structure,
+        cls,
+        *,
+        lits,
+        weights,
+        bound,
+        top_id,
+        structure,
         overlap_policy=OverlapPolicy.paper_best_fit_dynamic_future,
         structured_encoding=EncType.best,
     ):
@@ -1156,25 +1344,42 @@ class PBAMOEnc:
                 if shared:
                     counted = lits if bound == small_bound else [-lit for lit in lits]
                     return cls._encode_grouped_eq(
-                        lits=counted, weights=weights, groups=[[lit] for lit in counted],
-                        bound=small_bound, top_id=top_id, emit_amo=False,
+                        lits=counted,
+                        weights=weights,
+                        groups=[[lit] for lit in counted],
+                        bound=small_bound,
+                        top_id=top_id,
+                        emit_amo=False,
                     )
                 return cls._encode_flat_card(lits, bound, "=", top_id, CARD_FLAT_ENCODING)
 
-            return cls._encode_flat_pb(lits, weights, bound, '=', top_id, PBEncType.best)
+            return cls._encode_flat_pb(lits, weights, bound, "=", top_id, PBEncType.best)
 
         return cls._encode_eq_prepared(
-            lits, weights, bound, top_id, structure, overlap_policy, structured_encoding,
+            lits,
+            weights,
+            bound,
+            top_id,
+            structure,
+            overlap_policy,
+            structured_encoding,
         )
 
     @classmethod
-    def _encode_eq_prepared(cls, lits, weights, bound, top_id, structure, overlap_policy, structured_encoding):
-        upper = cls._encode_leq_prepared(lits, weights, bound, top_id, structure, structured_encoding, small_hard=False)
+    def _encode_eq_prepared(
+        cls, lits, weights, bound, top_id, structure, overlap_policy, structured_encoding
+    ):
+        upper = cls._encode_leq_prepared(
+            lits, weights, bound, top_id, structure, structured_encoding, small_hard=False
+        )
         # Original AMO/EO candidates apply only to the direct upper side.
         # Negating them for the lower side is unsound, particularly for EO.
         lower = cls.auto_leq(
-            lits=[-lit for lit in lits], weights=weights, bound=sum(weights) - bound,
-            top_id=max(top_id, int(upper.nv)), overlap_policy=overlap_policy,
+            lits=[-lit for lit in lits],
+            weights=weights,
+            bound=sum(weights) - bound,
+            top_id=max(top_id, int(upper.nv)),
+            overlap_policy=overlap_policy,
             structured_encoding=structured_encoding,
         )
         cnf = cls._new_cnf()
@@ -1207,20 +1412,42 @@ class PBAMOEnc:
             return cls._encode_amo(lits, top_id, structure)
         structure = cls._prepare_structure(lits, [1] * len(lits), structure, overlap_policy)
         return cls._encode_atmost_prepared(
-            lits, bound, top_id, structure, structured_encoding, flat_encoding,
+            lits,
+            bound,
+            top_id,
+            structure,
+            structured_encoding,
+            flat_encoding,
             small_mdd=cls._prefer_small_mdd(lits, structure, structured_encoding, ()),
         )
 
     @classmethod
-    def _encode_atmost_prepared(cls, lits, bound, top_id, structure, structured_encoding, flat_encoding, *, conditions=(), small_mdd=False, track_enforcement=False):
+    def _encode_atmost_prepared(
+        cls,
+        lits,
+        bound,
+        top_id,
+        structure,
+        structured_encoding,
+        flat_encoding,
+        *,
+        conditions=(),
+        small_mdd=False,
+        track_enforcement=False,
+    ):
         if bound >= len(lits) or (len(set(lits)) == len(lits) and bound >= len(structure.groups)):
             return cls._guard_result(cls._constant_result(top_id, structure), conditions)
         flat = structure.is_flat
         native_guarded = False
-        if flat or (not small_mdd and choose_cardinality_portfolio(lits, structure.groups, bound) == "card"):
-            if (flat and flat_encoding == CardEncType.kmtotalizer
-                    and prefer_sequential(len(lits), bound)
-                    and len({abs(lit) for lit in lits}) == len(lits)):
+        if flat or (
+            not small_mdd and choose_cardinality_portfolio(lits, structure.groups, bound) == "card"
+        ):
+            if (
+                flat
+                and flat_encoding == CardEncType.kmtotalizer
+                and prefer_sequential(len(lits), bound)
+                and len({abs(lit) for lit in lits}) == len(lits)
+            ):
                 flat_encoding = CardEncType.seqcounter
             cnf = cls._encode_flat_card(lits, bound, "<", top_id, flat_encoding)
         else:
@@ -1232,8 +1459,14 @@ class PBAMOEnc:
             if track_enforcement:
                 kwargs["_track_enforcement"] = True
             cnf = cls._encode_grouped_leq(
-                lits=lits, weights=[1] * len(lits), groups=structure.groups,
-                bound=bound, top_id=top_id, encoding=enc, emit_amo=False, **kwargs,
+                lits=lits,
+                weights=[1] * len(lits),
+                groups=structure.groups,
+                bound=bound,
+                top_id=top_id,
+                encoding=enc,
+                emit_amo=False,
+                **kwargs,
             )
         if conditions and not native_guarded:
             cnf = cls._guard_result(cnf, conditions)

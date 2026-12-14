@@ -55,7 +55,7 @@ def test_empty_int_vectors_are_unequal_is_unsatisfiable_not_an_empty_clause_erro
     left = m.int_vector("left", length=0, lb=0, ub=5)
     right = m.int_vector("right", length=0, lb=0, ub=5)
 
-    m &= (left != right)
+    m &= left != right
 
     assert m.solve().status == "unsat"
 
@@ -130,8 +130,8 @@ def test_enumvector_all_different_semantics_rejects_duplicate_choices():
     ad = ev.all_different()
     assert isinstance(ad, ClauseGroup)
     m &= ad
-    m &= (ev[0] == "r")
-    m &= (ev[1] == "r")
+    m &= ev[0] == "r"
+    m &= ev[1] == "r"
     r = m.solve()
     assert r.status == "unsat"
 
@@ -140,9 +140,9 @@ def test_enumvector_all_different_allows_distinct_choices():
     m = Model()
     ev = m.enum_vector("e", length=3, choices=["r", "g", "b"], nullable=False)
     m &= ev.all_different()
-    m &= (ev[0] == "r")
-    m &= (ev[1] == "g")
-    m &= (ev[2] == "b")
+    m &= ev[0] == "r"
+    m &= ev[1] == "g"
+    m &= ev[2] == "b"
     r = _solve_ok(m)
     assert r[ev] == ["r", "g", "b"]
 
@@ -155,8 +155,8 @@ def test_intvector_is_in_allowed_combinations_semantics():
     assert isinstance(table, ClauseGroup)
     m &= table
     # Partial assignment should force the only compatible row.
-    m &= (spec[0] == 2)
-    m &= (spec[1] == 4)
+    m &= spec[0] == 2
+    m &= spec[1] == 4
     r = _solve_ok(m)
     assert r[spec] == [2, 4, 2]
 
@@ -164,7 +164,7 @@ def test_intvector_is_in_allowed_combinations_semantics():
     m2 = Model()
     s2 = m2.int_vector("spec", length=3, lb=0, ub=6)
     m2 &= s2.is_in(allowed)
-    m2 &= (s2[1] == 2)
+    m2 &= s2[1] == 2
     r2 = _solve_ok(m2)
     assert r2[s2] == [1, 2, 1]
 
@@ -173,9 +173,9 @@ def test_intvector_is_in_rejects_disallowed_combination():
     m = Model()
     spec = m.int_vector("spec", length=3, lb=0, ub=6)
     m &= spec.is_in([(1, 2, 1), (2, 4, 2), (3, 4, 3)])
-    m &= (spec[0] == 1)
-    m &= (spec[1] == 4)
-    m &= (spec[2] == 1)
+    m &= spec[0] == 1
+    m &= spec[1] == 4
+    m &= spec[2] == 1
     assert m.solve().status == "unsat"
 
 
@@ -194,7 +194,7 @@ def test_model_table_is_canonical_api_and_requires_allowed_keyword():
     assert len(m._hard) == hard_before
     assert m._top_id() == top_before
     m &= table
-    m &= (x == 0)
+    m &= x == 0
     r = _solve_ok(m)
     assert r[x] == 0
     assert r[y] == 1
@@ -208,8 +208,8 @@ def test_model_table_binary_relation_accepts_exactly_and_rejects_everything_else
             x = m.int("x", lb=0, ub=2)
             y = m.int("y", lb=0, ub=2)
             m &= m.table([x, y], allowed=allowed)
-            m &= (x == xv)
-            m &= (y == yv)
+            m &= x == xv
+            m &= y == yv
             assert (m.solve().ok is True) == ((xv, yv) in allowed)
 
 
@@ -223,7 +223,7 @@ def test_model_table_uses_boolean_and_enum_value_atoms_in_mixed_columns():
         allowed=[(True, 1, "red"), (False, 2, None)],
     )
     m &= ~enabled
-    m &= (amount == 2)
+    m &= amount == 2
     r = _solve_ok(m)
     assert r[enabled] is False
     assert r[amount] == 2
@@ -256,7 +256,7 @@ def test_enumvector_is_in_supports_nullable_none_and_rejects_bad_rows():
     ev = m.enum_vector("shift", length=2, choices=["m", "d", "n"], nullable=True)
     m &= ev.is_in([("m", "d"), (None, "n")])
     # Partial assignment should force the only compatible row.
-    m &= (ev[1] == "n")
+    m &= ev[1] == "n"
     r = _solve_ok(m)
     assert r[ev] == [None, "n"]
 
@@ -264,7 +264,7 @@ def test_enumvector_is_in_supports_nullable_none_and_rejects_bad_rows():
     m2 = Model()
     ev2 = m2.enum_vector("shift", length=2, choices=["m", "d", "n"], nullable=True)
     m2 &= ev2.is_in([("m", "d"), (None, "n")])
-    m2 &= (ev2[0] == "m")
+    m2 &= ev2[0] == "m"
     r2 = _solve_ok(m2)
     assert r2[ev2] == ["m", "d"]
 
@@ -332,9 +332,9 @@ def test_intvector_lexicographic_order_matches_python_tuple_order_on_fixed_cases
         right = m.int_vector(f"right_{case}", length=length, lb=-2, ub=4)
         m &= left.lexicographic_less_than(right)
         for var, value in zip(left, left_values):
-            m &= (var == value)
+            m &= var == value
         for var, value in zip(right, right_values):
-            m &= (var == value)
+            m &= var == value
 
         r = m.solve()
         if tuple(left_values) < tuple(right_values):
@@ -351,10 +351,10 @@ def test_vector_operator_bans_eq_and_le():
     v2 = m.int_vector("v2", length=2, lb=0, ub=3)
 
     with pytest.raises(TypeError, match="ambiguous"):
-        _ = (v1 == v2)
+        _ = v1 == v2
 
     with pytest.raises(TypeError, match="lexicographic_less_than"):
-        _ = (v1 <= v2)
+        _ = v1 <= v2
 
 
 def test_intvector_ne_returns_deferred_difference_group():
@@ -364,7 +364,7 @@ def test_intvector_ne_returns_deferred_difference_group():
 
     hard_before = len(m._hard)
     top_before = m._top_id()
-    diff = (v1 != v2)
+    diff = v1 != v2
     assert isinstance(diff, ClauseGroup)
     assert len(m._hard) == hard_before
     assert m._top_id() == top_before
@@ -527,7 +527,7 @@ def test_intvector_ne_clause_is_semantically_exact_via_indicators():
     m = Model()
     v1 = m.int_vector("v1", length=2, lb=0, ub=4)
     v2 = m.int_vector("v2", length=2, lb=0, ub=4)
-    diff = (v1 != v2)
+    diff = v1 != v2
     m &= diff
 
     # Force vectors equal: [1,2] and [1,2] -> diff should become UNSAT.
@@ -554,7 +554,7 @@ def test_intvector_ne_length_mismatch_raises():
     v2 = m.int_vector("v2", length=3, lb=0, ub=3)
 
     with pytest.raises(ValueError, match="lengths differ"):
-        _ = (v1 != v2)
+        _ = v1 != v2
 
 
 def test_intvector_ne_cross_model_raises():
@@ -564,7 +564,7 @@ def test_intvector_ne_cross_model_raises():
     v2 = m2.int_vector("v2", length=2, lb=0, ub=3)
 
     with pytest.raises(ValueError, match="different models"):
-        _ = (v1 != v2)
+        _ = v1 != v2
 
 
 def test_vector_items_participate_in_mixed_modeling_end_to_end():
@@ -574,11 +574,11 @@ def test_vector_items_participate_in_mixed_modeling_end_to_end():
     colors = m.enum_vector("c", length=2, choices=["red", "green"], nullable=False)
 
     # Use vector members in normal constraints.
-    m &= (flags[0] | flags[1])
+    m &= flags[0] | flags[1]
     m &= ~flags[1]
-    m &= (nums[0] == nums[1])
-    m &= (colors[0] == "red")
-    m &= (colors[0] != colors[1])
+    m &= nums[0] == nums[1]
+    m &= colors[0] == "red"
+    m &= colors[0] != colors[1]
 
     r = _solve_ok(m)
     assert r[flags] in ([True, False, False], [True, False, True]) or r[flags][0] is True
@@ -637,11 +637,10 @@ def test_intvector_ne_incremental_soundness():
     m.solve(backend="sat")
     v1 = m.int_vector("v1", length=2, lb=0, ub=5)
     v2 = m.int_vector("v2", length=2, lb=0, ub=5)
-    m &= (v1 != v2)
-    m &= (v1[0] == 0)
-    m &= (v2[0] == 0)
-    m &= (v1[1] == 0)
-    m &= (v2[1] == 0)
+    m &= v1 != v2
+    m &= v1[0] == 0
+    m &= v2[0] == 0
+    m &= v1[1] == 0
+    m &= v2[1] == 0
     res = m.solve(backend="sat")
     assert res.status == "unsat"
-

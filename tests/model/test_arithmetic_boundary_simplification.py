@@ -65,8 +65,11 @@ def test_zero_bound_signed_cuts_and_plain_booleans_propagate_when_enabled():
         expected = {-lit.id for lit in x._threshold_lits} | {lit.id for lit in y._threshold_lits}
         expected |= {-a.id, b.id}
         assert ok and expected <= set(propagated)
-        fixed = [m._lit_to_dimacs(lit) for var, value in [(x, 1), (y, 0)]
-                 for lit in var._exact_value_atoms(value)]
+        fixed = [
+            m._lit_to_dimacs(lit)
+            for var, value in [(x, 1), (y, 0)]
+            for lit in var._exact_value_atoms(value)
+        ]
         assert solver.solve(assumptions=fixed + [a.id, -b.id, -enabled.id])
 
 
@@ -86,8 +89,9 @@ def test_weighted_comparisons_merge_equivalent_impossible_consequences(negative_
     assert len(m._hard) - before[1] == 168
 
 
-@pytest.mark.parametrize("compare", [operator.le, operator.lt, operator.ge,
-                                    operator.gt, operator.eq, operator.ne])
+@pytest.mark.parametrize(
+    "compare", [operator.le, operator.lt, operator.ge, operator.gt, operator.eq, operator.ne]
+)
 @pytest.mark.parametrize("mode", ["post", "only_if", "iff"])
 def test_weighted_boundary_reduction_preserves_exact_truth_tables(compare, mode):
     for a, b, bound in itertools.product([3, -3, 2, -2], [-2, 2, 5, -3], [-7, 0, 5]):
@@ -103,7 +107,10 @@ def test_weighted_boundary_reduction_preserves_exact_truth_tables(compare, mode)
                     truth = not on or truth
                 elif mode == "iff":
                     truth = on == truth
-                fixed = [m._lit_to_dimacs(lit) for var, value in [(x, xv), (y, yv)]
-                         for lit in var._exact_value_atoms(value)]
+                fixed = [
+                    m._lit_to_dimacs(lit)
+                    for var, value in [(x, xv), (y, yv)]
+                    for lit in var._exact_value_atoms(value)
+                ]
                 fixed.append(enabled.id if on else -enabled.id)
                 assert solver.solve(assumptions=fixed) is truth, (a, b, bound, xv, yv, on)

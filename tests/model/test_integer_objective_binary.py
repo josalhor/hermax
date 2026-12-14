@@ -43,16 +43,13 @@ def test_binary_objective_exact_cost_for_every_value(lb, coefficient):
         for value in range(x.lb, x.ub + 1):
             for boolean in (False, True):
                 assumptions = [
-                    lit.id if i < value - lb else -lit.id
-                    for i, lit in enumerate(x._threshold_lits)
+                    lit.id if i < value - lb else -lit.id for i, lit in enumerate(x._threshold_lits)
                 ]
                 assumptions.append(b.id if boolean else -b.id)
                 assert solver.solve(assumptions=assumptions)
                 assignment = set(solver.get_model())
                 cost = m._objective_constant + sum(
-                    w
-                    for w, clause in m._soft
-                    if not any(lit in assignment for lit in clause)
+                    w for w, clause in m._soft if not any(lit in assignment for lit in clause)
                 )
                 assert cost == 2 * (coefficient * value + 5 * boolean + 9)
 
@@ -72,9 +69,7 @@ def test_opposite_polarities_do_not_disguise_an_incomplete_threshold_chain(cache
     x = m.int("x", -3, width - 3)
     if cached:
         x._get_binary_view()
-    expression = sum(
-        (x >= k) - ~(x >= k) for k in range(x.lb + 1, x.lb + width // 2 + 1)
-    )
+    expression = sum((x >= k) - ~(x >= k) for k in range(x.lb + 1, x.lb + width // 2 + 1))
     if style == "add":
         m.obj += expression
     else:
@@ -86,7 +81,8 @@ def test_opposite_polarities_do_not_disguise_an_incomplete_threshold_chain(cache
             assert solver.solve(assumptions=fixed)
             assignment = set(solver.get_model())
             cost = m._objective_constant + sum(
-                w for w, clause in zip(formula.wght, formula.soft)
+                w
+                for w, clause in zip(formula.wght, formula.soft)
                 if not any(lit in assignment for lit in clause)
             )
             expected = 2 * min(value - x.lb, width // 2) - width // 2
@@ -96,9 +92,7 @@ def test_opposite_polarities_do_not_disguise_an_incomplete_threshold_chain(cache
 def test_complete_chain_with_mixed_polarities_still_uses_binary_objective():
     m = Model()
     x = m.int("x", 0, 32)
-    expression = sum(
-        (x >= k) if k % 2 else -1 * ~(x >= k) for k in range(1, 33)
-    )
+    expression = sum((x >= k) if k % 2 else -1 * ~(x >= k) for k in range(1, 33))
     m &= x == 20
     m.obj = expression
     assert x._binary_view is not None
@@ -183,5 +177,7 @@ def test_direct_integer_objective_has_identical_cnf_to_expanded_objective(lb, wi
         x = m.int("x", lb, lb + width)
         m.obj += x._as_pbexpr() if expanded else x
         formula = m.to_wcnf()
-        formulas.append((formula.nv, formula.hard, formula.soft, formula.wght, m._objective_constant))
+        formulas.append(
+            (formula.nv, formula.hard, formula.soft, formula.wght, m._objective_constant)
+        )
     assert formulas[0] == formulas[1]

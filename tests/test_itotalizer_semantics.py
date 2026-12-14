@@ -9,6 +9,8 @@ def test_itotalizer_extend_preserves_existing_atmost_bound():
         totalizer.extend(lits=[3], ubound=1)
         with Solver(name="g3", bootstrap_with=totalizer.cnf.clauses) as solver:
             for a in product((-1, 1), repeat=3):
-                assumptions = [i*v for i,v in enumerate(a, 1)]
-                assert solver.solve(assumptions=assumptions+[-totalizer.rhs[1]]) == (a.count(1)<=1)
-                assert solver.solve(assumptions=assumptions+[-old_rhs]) == (a[:2].count(1)==0)
+                assumptions = [i * v for i, v in enumerate(a, 1)]
+                assert solver.solve(assumptions=assumptions + [-totalizer.rhs[1]]) == (
+                    a.count(1) <= 1
+                )
+                assert solver.solve(assumptions=assumptions + [-old_rhs]) == (a[:2].count(1) == 0)

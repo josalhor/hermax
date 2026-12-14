@@ -47,8 +47,7 @@ def _assignment(model, item, value):
         literals = [item if value else ~item]
     elif isinstance(item, EnumVar):
         literals = (
-            [~lit for lit in item._choice_lits.values()]
-            if value is None else [item == value]
+            [~lit for lit in item._choice_lits.values()] if value is None else [item == value]
         )
     else:
         raise AssertionError(type(item))
@@ -63,14 +62,22 @@ def _check(model, items, domains, constraint, predicate, mode, *, negated=False,
     model &= connected.only_if(gate) if gated else connected
     with Solver(name="g3", bootstrap_with=model.to_cnf().clauses) as solver:
         for values in itertools.product(*domains):
-            fixed = [dim for item, value in zip(items, values) for dim in _assignment(model, item, value)]
-            for bv, enabled in itertools.product((False, True), (False, True) if gated else (True,)):
+            fixed = [
+                dim for item, value in zip(items, values) for dim in _assignment(model, item, value)
+            ]
+            for bv, enabled in itertools.product(
+                (False, True), (False, True) if gated else (True,)
+            ):
                 assumptions = fixed + [model._lit_to_dimacs(boolean if bv else ~boolean)]
                 if gated:
                     assumptions.append(model._lit_to_dimacs(gate if enabled else ~gate))
                 expected = not enabled or _holds(predicate(values), not bv if negated else bv, mode)
                 assert solver.solve(assumptions=assumptions) == expected, (
-                    mode, values, bv, negated, enabled,
+                    mode,
+                    values,
+                    bv,
+                    negated,
+                    enabled,
                 )
 
 
@@ -80,12 +87,22 @@ def _check(model, items, domains, constraint, predicate, mode, *, negated=False,
 def test_integer_all_different_truth_table(mode, backend, negated, gated):
     model = Model()
     xs = model.int_vector("x", 3, -1, 1)
-    _check(model, xs, [range(-1, 2)] * 3, xs.all_different(backend),
-           lambda values: len(set(values)) == len(values), mode, negated=negated, gated=gated)
+    _check(
+        model,
+        xs,
+        [range(-1, 2)] * 3,
+        xs.all_different(backend),
+        lambda values: len(set(values)) == len(values),
+        mode,
+        negated=negated,
+        gated=gated,
+    )
 
 
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("kind", ["empty", "singleton", "disjoint", "overlap", "fixed", "alias", "views"])
+@pytest.mark.parametrize(
+    "kind", ["empty", "singleton", "disjoint", "overlap", "fixed", "alias", "views"]
+)
 def test_integer_all_different_domains_and_aliases(mode, kind):
     model = Model()
     x = model.int("x", -1, 1)
@@ -108,8 +125,10 @@ def test_integer_all_different_domains_and_aliases(mode, kind):
     if kind in ("alias", "views"):
         actual_items = [x] if kind == "alias" else [b, x]
         actual_domains = [range(-1, 2)] if kind == "alias" else [range(2), range(-1, 2)]
-        predicate = (lambda values: False) if kind == "alias" else (
-            lambda values: len({int(values[0]), int(not values[0]), values[1]}) == 3
+        predicate = (
+            (lambda values: False)
+            if kind == "alias"
+            else (lambda values: len({int(values[0]), int(not values[0]), values[1]}) == 3)
         )
     else:
         actual_items, actual_domains = xs, domains
@@ -125,8 +144,14 @@ def test_enum_all_different_truth_table(mode, backend, nullable):
     model = Model()
     xs = model.enum_vector("x", 3, ["red", "green", "blue"], nullable=nullable)
     domain = ["red", "green", "blue"] + ([None] if nullable else [])
-    _check(model, xs, [domain] * 3, xs.all_different(backend),
-           lambda values: len(set(values)) == len(values), mode)
+    _check(
+        model,
+        xs,
+        [domain] * 3,
+        xs.all_different(backend),
+        lambda values: len(set(values)) == len(values),
+        mode,
+    )
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -143,8 +168,14 @@ def test_table_truth_table_for_every_encoding(mode, width, rows_kind):
     elif rows_kind == "multiple":
         rows = rows[::2]
     allowed = set(rows)
-    _check(model, xs, [range(2)] * width, model.table(xs, allowed=iter(rows)),
-           lambda values: values in allowed, mode)
+    _check(
+        model,
+        xs,
+        [range(2)] * width,
+        model.table(xs, allowed=iter(rows)),
+        lambda values: values in allowed,
+        mode,
+    )
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -155,10 +186,19 @@ def test_table_mixed_columns_pruning_and_nullable_enums(mode, negated, gated):
     integer = model.int("integer", -1, 2)
     color = model.enum("color", ["red", "blue"], nullable=True)
     rows = [(True, 0, "red"), (False, 2, None)]
-    constraint = model.table([~enabled, integer, color], allowed=rows + [rows[0], (False, 9, "blue")])
-    _check(model, [enabled, integer, color], [[False, True], range(-1, 3), ["red", "blue", None]],
-           constraint, lambda values: (not values[0], values[1], values[2]) in rows,
-           mode, negated=negated, gated=gated)
+    constraint = model.table(
+        [~enabled, integer, color], allowed=rows + [rows[0], (False, 9, "blue")]
+    )
+    _check(
+        model,
+        [enabled, integer, color],
+        [[False, True], range(-1, 3), ["red", "blue", None]],
+        constraint,
+        lambda values: (not values[0], values[1], values[2]) in rows,
+        mode,
+        negated=negated,
+        gated=gated,
+    )
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -168,8 +208,14 @@ def test_table_repeated_columns_and_boolean_views(mode):
     x = model.int("x", 0, 2)
     rows = [(0, 1, 1, 1), (1, 0, 2, 2), (0, 0, 0, 0), (1, 0, 0, 2)]
     constraint = model.table([model.as_int(b), model.as_int(~b), x, x], allowed=rows)
-    _check(model, [b, x], [[False, True], range(3)], constraint,
-           lambda values: (int(values[0]), int(not values[0]), values[1], values[1]) in rows, mode)
+    _check(
+        model,
+        [b, x],
+        [[False, True], range(3)],
+        constraint,
+        lambda values: (int(values[0]), int(not values[0]), values[1], values[1]) in rows,
+        mode,
+    )
 
 
 @pytest.mark.parametrize("kind", ["alldifferent", "table"])
@@ -178,8 +224,11 @@ def test_global_can_share_its_indicator_with_an_argument(kind):
         model = Model()
         b = model.bool("b")
         x = model.int("x", 0, 2)
-        g = (model.vector([model.as_int(b), x]).all_different() if kind == "alldifferent"
-             else model.table([b, x], allowed=[(True, 0), (False, 2)]))
+        g = (
+            model.vector([model.as_int(b), x]).all_different()
+            if kind == "alldifferent"
+            else model.table([b, x], allowed=[(True, 0), (False, 2)])
+        )
         model &= g.iff(b)
         model &= b if bv else ~b
         model &= x == xv
@@ -193,8 +242,11 @@ def test_construction_and_unused_reification_are_lazy(kind):
     xs = model.int_vector("x", 3, 0, 3)
     b = model.bool("b")
     before = model._top_id(), tuple(model._hard), dict(model._pending_literal_defs)
-    g = (xs.all_different("bipartite") if kind == "alldifferent"
-         else model.table(xs, allowed=[(1, 2, 3), (0, 1, 2)]))
+    g = (
+        xs.all_different("bipartite")
+        if kind == "alldifferent"
+        else model.table(xs, allowed=[(1, 2, 3), (0, 1, 2)])
+    )
     for mode in MODES:
         _connect(g, b, mode)
     assert (model._top_id(), tuple(model._hard), dict(model._pending_literal_defs)) == before
@@ -205,8 +257,11 @@ def test_repeated_reification_reuses_encoding_variables(kind):
     model = Model()
     xs = model.int_vector("x", 3, 0, 3)
     b, c = model.bool("b"), model.bool("c")
-    g = (xs.all_different() if kind == "alldifferent"
-         else model.table(xs, allowed=[(1, 2, 3), (0, 1, 2)]))
+    g = (
+        xs.all_different()
+        if kind == "alldifferent"
+        else model.table(xs, allowed=[(1, 2, 3), (0, 1, 2)])
+    )
     model &= g.iff(b)
     top = model._top_id()
     model &= g.iff(c)
@@ -221,9 +276,11 @@ def test_repeated_reification_reuses_encoding_variables(kind):
 def test_reification_validates_indicators_without_allocating(kind, method):
     model = Model()
     xs = model.int_vector("x", 2, 0, 2)
-    g = {"alldifferent": lambda: xs.all_different(),
-         "table": lambda: model.table(xs, allowed=[(1, 2)]),
-         "int_relation": lambda: xs[0] <= xs[1]}[kind]()
+    g = {
+        "alldifferent": lambda: xs.all_different(),
+        "table": lambda: model.table(xs, allowed=[(1, 2)]),
+        "int_relation": lambda: xs[0] <= xs[1],
+    }[kind]()
     before = model._top_id(), len(model._hard)
     for invalid in (True, 1, None, xs[0], ClauseGroup(model, [])):
         with pytest.raises(TypeError):
@@ -237,7 +294,9 @@ def test_reification_validates_indicators_without_allocating(kind, method):
 def test_integer_relations_share_the_logical_api(mode):
     model = Model()
     xs = model.int_vector("x", 2, -1, 1)
-    _check(model, xs, [range(-1, 2)] * 2, xs[0] <= xs[1], lambda values: values[0] <= values[1], mode)
+    _check(
+        model, xs, [range(-1, 2)] * 2, xs[0] <= xs[1], lambda values: values[0] <= values[1], mode
+    )
 
 
 def test_conditioned_and_combined_groups_support_reification():
@@ -301,8 +360,16 @@ def test_random_tables_match_python_membership(seed):
     rows = [tuple(rng.choice(domain) for _ in range(width)) for _ in range(rng.randint(0, 12))]
     model = Model()
     xs = model.int_vector("x", width, -1, 1)
-    _check(model, xs, [domain] * width, xs.is_in(rows), lambda values: values in rows,
-           "iff", negated=bool(seed % 2), gated=bool(seed % 3 == 0))
+    _check(
+        model,
+        xs,
+        [domain] * width,
+        xs.is_in(rows),
+        lambda values: values in rows,
+        "iff",
+        negated=bool(seed % 2),
+        gated=bool(seed % 3 == 0),
+    )
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -317,9 +384,16 @@ def test_random_all_different_heterogeneous_domains(seed):
         domains.append(range(lo, hi + 1))
     indices = [rng.randrange(len(items)) for _ in range(rng.randint(1, 5))]
     constraint = model.vector([items[i] for i in indices]).all_different()
-    _check(model, items, domains, constraint,
-           lambda values: len({values[i] for i in indices}) == len(indices),
-           "iff", negated=bool(seed % 2), gated=bool(seed % 3 == 0))
+    _check(
+        model,
+        items,
+        domains,
+        constraint,
+        lambda values: len({values[i] for i in indices}) == len(indices),
+        "iff",
+        negated=bool(seed % 2),
+        gated=bool(seed % 3 == 0),
+    )
 
 
 @pytest.mark.parametrize("kind", ["alldifferent", "table"])
@@ -327,8 +401,11 @@ def test_positive_posting_does_not_build_the_negative_encoding(kind):
     model = Model()
     xs = model.int_vector("x", 3, 0, 1)
     b = model.bool("b")
-    g = (xs.all_different() if kind == "alldifferent"
-         else model.table(xs, allowed=[(0, 1, 0), (1, 0, 1)]))
+    g = (
+        xs.all_different()
+        if kind == "alldifferent"
+        else model.table(xs, allowed=[(0, 1, 0), (1, 0, 1)])
+    )
     top = model._top_id()
     model &= g.only_if(b)
     # Neither constraint needs helpers; the table reuses its first column.
@@ -363,8 +440,14 @@ def test_positive_bipartite_all_different_preserves_amo_metadata():
 def test_degenerate_enum_all_different_is_true(backend, length):
     model = Model()
     xs = model.enum_vector("x", length, ["a", "b"], nullable=True)
-    _check(model, xs, [["a", "b", None]] * length, xs.all_different(backend),
-           lambda values: True, "iff")
+    _check(
+        model,
+        xs,
+        [["a", "b", None]] * length,
+        xs.all_different(backend),
+        lambda values: True,
+        "iff",
+    )
 
 
 def test_integer_relation_reify_remains_a_compatible_alias():
@@ -386,8 +469,7 @@ def test_reification_can_be_added_after_an_incremental_sat_solve(kind):
     # Domain definitions and existing clauses are already in the live solver.
     model &= xs[0] == 0
     assert model.solve().ok
-    g = (xs.all_different() if kind == "alldifferent"
-         else xs.is_in([(0, 1, 2), (1, 0, 2)]))
+    g = xs.all_different() if kind == "alldifferent" else xs.is_in([(0, 1, 2), (1, 0, 2)])
     model &= g.iff(b)
     model &= ~b
     model &= xs[1] == 1

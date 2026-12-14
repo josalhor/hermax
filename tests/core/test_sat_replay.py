@@ -88,9 +88,12 @@ def test_pysat_deadline_interrupts_and_clears_the_solver():
 def test_real_pysat_deadline_preserves_live_solver_state():
     cnf = PHP(8)
     with PySATSolver(name="g4", bootstrap_with=cnf.clauses) as solver:
-        assert solve_pysat_with_time_limit(
-            solver,
-            assumptions=[],
-            time_limit=0.01,
-        ) is None
+        assert (
+            solve_pysat_with_time_limit(
+                solver,
+                assumptions=[],
+                time_limit=0.01,
+            )
+            is None
+        )
         assert solver.solve() is False

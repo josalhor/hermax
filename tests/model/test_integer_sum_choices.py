@@ -9,10 +9,16 @@ from hermax.model.integer import sum as sums
 from hermax.model.integer import sum_choices as choices
 
 
-@pytest.mark.parametrize("count,width,bound,expected", [
-    (4, 3, 6, "direct"), (8, 3, 12, "tree"),
-    (4, 31, 62, "current"), (8, 31, 2, "tree"), (10, 2, 10, "tree"),
-])
+@pytest.mark.parametrize(
+    "count,width,bound,expected",
+    [
+        (4, 3, 6, "direct"),
+        (8, 3, 12, "tree"),
+        (4, 31, 62, "current"),
+        (8, 31, 2, "tree"),
+        (10, 2, 10, "tree"),
+    ],
+)
 def test_default_choices(count, width, bound, expected, monkeypatch):
     selected = []
     original = sums.choose_sum_encoding
@@ -47,8 +53,14 @@ def test_three_encodings_signed_shifted_truth_tables(kind, op, signed, mode, mon
     xs = [m.int(f"x{i}", -1, 1) for i in range(4)]
     coefficients = [1, -1, 1, -1] if signed else [1] * 4
     gate, flag = m.bool(), m.bool()
-    compare = {"<=": operator.le, "<": operator.lt, ">=": operator.ge, ">": operator.gt, "==": operator.eq}[op]
-    condition = compare(sum_expr(c*x for c, x in zip(coefficients, xs)) + 2, 3)
+    compare = {
+        "<=": operator.le,
+        "<": operator.lt,
+        ">=": operator.ge,
+        ">": operator.gt,
+        "==": operator.eq,
+    }[op]
+    condition = compare(sum_expr(c * x for c, x in zip(coefficients, xs)) + 2, 3)
     if mode == "only_if":
         condition = condition.only_if(gate)
     elif mode == "iff":
@@ -57,12 +69,21 @@ def test_three_encodings_signed_shifted_truth_tables(kind, op, signed, mode, mon
         condition = condition.only_if(gate).iff(flag)
     m &= condition
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
-        for values, gv, fv in itertools.product(itertools.product(range(-1, 2), repeat=4), (False, True), (False, True)):
-            truth = compare(sum(c*v for c, v in zip(coefficients, values)) + 2, 3)
-            expected = {"post": truth, "only_if": not gv or truth,
-                        "iff": fv == truth, "gated_iff": fv == (not gv or truth)}[mode]
-            assumptions = [lit.id if i < value-x.lb else -lit.id
-                           for x, value in zip(xs, values) for i, lit in enumerate(x._threshold_lits)]
+        for values, gv, fv in itertools.product(
+            itertools.product(range(-1, 2), repeat=4), (False, True), (False, True)
+        ):
+            truth = compare(sum(c * v for c, v in zip(coefficients, values)) + 2, 3)
+            expected = {
+                "post": truth,
+                "only_if": not gv or truth,
+                "iff": fv == truth,
+                "gated_iff": fv == (not gv or truth),
+            }[mode]
+            assumptions = [
+                lit.id if i < value - x.lb else -lit.id
+                for x, value in zip(xs, values)
+                for i, lit in enumerate(x._threshold_lits)
+            ]
             assumptions += [gate.id if gv else -gate.id, flag.id if fv else -flag.id]
             assert solver.solve(assumptions=assumptions) == expected
 
@@ -96,8 +117,9 @@ def test_tree_preserves_bounds_propagation():
     m = Model()
     xs = [m.int(f"x{i}", 0, 2) for i in range(10)]
     m &= sum_expr(xs) == 10
-    assumptions = [lit.id if i < 1 else -lit.id
-                   for x in xs[:-1] for i, lit in enumerate(x._threshold_lits)]
+    assumptions = [
+        lit.id if i < 1 else -lit.id for x in xs[:-1] for i, lit in enumerate(x._threshold_lits)
+    ]
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         ok, forced = solver.propagate(assumptions=assumptions)
         assert ok

@@ -1,4 +1,3 @@
-
 import types
 
 import pytest
@@ -116,7 +115,9 @@ def _patch_structured_auto(monkeypatch, calls):
 
         # Heuristic to fill legacy fields for test assertions:
         # 1. Find the "main" PB constraint (one with non-unit weights)
-        main_stub = next((s for s in stubs if any(w != 1 for w in s.weights)), stubs[0] if stubs else None)
+        main_stub = next(
+            (s for s in stubs if any(w != 1 for w in s.weights)), stubs[0] if stubs else None
+        )
         weights = list(main_stub.weights) if main_stub else []
         bound = int(main_stub.bound) if main_stub else 0
 
@@ -199,7 +200,7 @@ def test_unit_coefficients_use_cardinality_atmost(monkeypatch):
     b = m.bool("b")
 
     m &= a
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     r = _solve_ok(m)
 
     assert r[a] is True
@@ -222,7 +223,7 @@ def test_weighted_coefficients_use_pb_leq(monkeypatch):
     b = m.bool("b")
 
     m &= a
-    m &= (2 * a + 3 * b <= 2)
+    m &= 2 * a + 3 * b <= 2
     r = _solve_ok(m)
 
     assert r[a] is True
@@ -246,7 +247,7 @@ def test_unit_coefficients_use_cardinality_equals(monkeypatch):
     b = m.bool("b")
 
     m &= a
-    m &= (a + b == 1)
+    m &= a + b == 1
     r = _solve_ok(m)
 
     assert r[a] is True
@@ -267,7 +268,7 @@ def test_weighted_coefficients_use_pb_equals(monkeypatch):
     b = m.bool("b")
 
     m &= a
-    m &= (2 * a + 3 * b == 2)
+    m &= 2 * a + 3 * b == 2
     r = _solve_ok(m)
 
     assert r[a] is True
@@ -320,7 +321,7 @@ def test_mixed_int_bool_cardinality_registers_only_boolean_subset():
     m = Model()
     x = m.int("x", 0, 2)
     b = m.bool_vector("b", length=2)
-    m &= (x + sum_expr(b) <= 1)
+    m &= x + sum_expr(b) <= 1
     assert len(m._known_amo_groups) == 1
     assert len(m._known_eo_groups) == 0
     group = next(iter(m._known_amo_groups.values()))
@@ -329,7 +330,7 @@ def test_mixed_int_bool_cardinality_registers_only_boolean_subset():
     m2 = Model()
     x2 = m2.int("x", 0, 2)
     b2 = m2.bool_vector("b", length=2)
-    m2 &= (x2 + sum_expr(b2) == 1)
+    m2 &= x2 + sum_expr(b2) == 1
     assert len(m2._known_amo_groups) == 1
     assert len(m2._known_eo_groups) == 0
     group2 = next(iter(m2._known_amo_groups.values()))
@@ -349,9 +350,9 @@ def test_strict_operators_map_to_adjusted_cardinality_bounds(monkeypatch):
     d = m.bool("d")
 
     # < 2  => atmost bound 1
-    m &= (a + b < 2)
+    m &= a + b < 2
     # > 1  => atleast bound 2
-    m &= (c + d > 1)
+    m &= c + d > 1
     r = _solve_ok(m)
 
     assert r[c] is True and r[d] is True
@@ -374,7 +375,7 @@ def test_negative_coefficients_normalize_by_flipping_literal_and_shifting_bound(
 
     # a - b <= 0  is equivalent to a <= b.
     m &= a
-    m &= (a - b <= 0)
+    m &= a - b <= 0
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is True
@@ -401,7 +402,7 @@ def test_expr_vs_expr_with_unit_coeffs_still_uses_cardinality_dispatch(monkeypat
 
     # a + b <= c + a  => b <= c
     m &= b
-    m &= (a + b <= c + a)
+    m &= a + b <= c + a
     r = _solve_ok(m)
     assert r[b] is True
     assert r[c] is True
@@ -421,7 +422,7 @@ def test_expr_vs_expr_with_nonunit_coeffs_uses_pb_dispatch(monkeypatch):
     # 2a + 3b >= a + 2c  => a + 3b >= 2c ; with c=true and a=false forces b=true.
     m &= ~a
     m &= c
-    m &= (2 * a + 3 * b >= a + 2 * c)
+    m &= 2 * a + 3 * b >= a + 2 * c
     r = _solve_ok(m)
     assert r[a] is False
     assert r[c] is True
@@ -440,7 +441,7 @@ def test_gcd_reduction_unlocks_cardinality_for_uniform_weighted_leq(monkeypatch)
     b = m.bool("b")
 
     # 2a + 2b <= 3  <=> a + b <= 1  (cardinality after gcd reduction)
-    m &= (2 * a + 2 * b <= 3)
+    m &= 2 * a + 2 * b <= 3
     _solve_ok(m)
 
     kinds = [c0 for c0, *_ in calls]
@@ -460,7 +461,7 @@ def test_gcd_reduction_uses_ceil_for_geq_bounds(monkeypatch):
     b = m.bool("b")
 
     # 2a + 2b >= 3  <=> a + b >= 2 (ceil(3/2) = 2)
-    m &= (2 * a + 2 * b >= 3)
+    m &= 2 * a + 2 * b >= 3
     r = _solve_ok(m)
     assert r[a] is True and r[b] is True
 
@@ -479,7 +480,7 @@ def test_gcd_reduction_equality_nondivisible_bound_becomes_contradiction(monkeyp
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (2 * a + 2 * b == 3)
+    m &= 2 * a + 2 * b == 3
     r = m.solve()
     assert r.status == "unsat"
     # No encoder call should be needed for this contradiction.
@@ -502,7 +503,7 @@ def test_gcd_reduction_applies_before_cardinality_fastpath_on_expr_vs_expr(monke
     m &= b
     m &= ~c
     m &= ~d
-    m &= (2 * a + 2 * b <= 2 * c + 2 * d)
+    m &= 2 * a + 2 * b <= 2 * c + 2 * d
     r = m.solve()
     assert r.status == "unsat"
     # Depending on earlier fastpaths this may compile without encoders, but it
@@ -517,7 +518,14 @@ def test_encoder_generated_aux_ids_are_imported_into_model_registry(monkeypatch)
     from hermax.internal._clause_storage import ClauseStorage
 
     def fake_auto_leq(*args, **kwargs):
-        calls.append(("structured.auto_leq", list(kwargs["lits"]), list(kwargs["weights"]), int(kwargs["bound"])))
+        calls.append(
+            (
+                "structured.auto_leq",
+                list(kwargs["lits"]),
+                list(kwargs["weights"]),
+                int(kwargs["bound"]),
+            )
+        )
         # Force introduction of a fresh auxiliary var id (top_id + 1).
         top_id = int(kwargs["top_id"])
         return EncodedConstraint(ClauseStorage([(top_id + 1,)]), top_id + 1)
@@ -542,7 +550,7 @@ def test_encoder_generated_aux_ids_are_imported_into_model_registry(monkeypatch)
     b = m.bool("b")
     top_before = max(a.id, b.id)
 
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     x = m.bool("x")
 
     # PB/Card compilation is deferred until commit/solve, so user allocation
@@ -564,7 +572,7 @@ def test_pb_is_deferred_until_commit(monkeypatch):
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (2 * a + 3 * b <= 3)
+    m &= 2 * a + 3 * b <= 3
     assert calls == []
 
     m._commit_pb()
@@ -581,7 +589,7 @@ def test_commit_pb_is_idempotent(monkeypatch):
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     m._commit_pb()
     m._commit_pb()
 
@@ -620,7 +628,7 @@ def test_auto_pb_commit_triggers_immediate_hard_compile(monkeypatch):
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (a + b <= 1)
+    m &= a + b <= 1
 
     assert [c[0] for c in calls] == ["structured.auto_leq", "amo"]
 
@@ -653,17 +661,25 @@ def test_commit_pb_prioritizes_cardinality_before_structured_pb(monkeypatch):
     c = m.bool("c")
     d = m.bool("d")
 
-    m &= (a + b <= 1)         # AMO candidate
-    m &= (b + c == 1)         # EO candidate
-    m &= (2 * a + 3 * b + 5 * d <= 6)  # weighted PB should see both groups
+    m &= a + b <= 1  # AMO candidate
+    m &= b + c == 1  # EO candidate
+    m &= 2 * a + 3 * b + 5 * d <= 6  # weighted PB should see both groups
 
     assert calls == []
     m._commit_pb()
 
     kinds = [c0 for c0, *_ in calls]
-    weighted_idx = next(i for i, entry in enumerate(calls) if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    weighted_idx = next(
+        i
+        for i, entry in enumerate(calls)
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     assert kinds[:weighted_idx] == ["structured.auto_leq", "amo", "structured.auto_eq", "amo"]
-    weighted_call = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    weighted_call = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, lits, weights, bound, amo_groups, eo_groups = weighted_call
     assert sorted(abs(x) for x in lits) == sorted([a.id, b.id, d.id])
     assert sorted(weights) == [2, 3, 5]
@@ -681,7 +697,7 @@ def test_commit_pb_routes_zero_amo_branch_through_structured_entry(monkeypatch):
     m = Model()
     lits = [m.bool(f"x{i}") for i in range(5)]
 
-    m &= (2 * lits[0] + 3 * lits[1] + 4 * lits[2] + 5 * lits[3] + 6 * lits[4] <= 7)
+    m &= 2 * lits[0] + 3 * lits[1] + 4 * lits[2] + 5 * lits[3] + 6 * lits[4] <= 7
     m._commit_pb()
 
     assert [c0 for c0, *_ in calls] == ["structured.auto_leq", "pb.leq"]
@@ -697,11 +713,11 @@ def test_commit_pb_uses_structured_auto_for_nontrivial_amo_branch(monkeypatch):
     lits = [m.bool(f"x{i}") for i in range(12)]
 
     # Create overlap candidates, but not enough to trivially reconstruct a single partition.
-    m &= (lits[0] + lits[1] + lits[2] <= 1)
-    m &= (lits[1] + lits[2] + lits[3] <= 1)
-    m &= (lits[4] + lits[5] == 1)
-    m &= (lits[6] + lits[7] + lits[8] <= 1)
-    m &= (lits[7] + lits[8] + lits[9] <= 1)
+    m &= lits[0] + lits[1] + lits[2] <= 1
+    m &= lits[1] + lits[2] + lits[3] <= 1
+    m &= lits[4] + lits[5] == 1
+    m &= lits[6] + lits[7] + lits[8] <= 1
+    m &= lits[7] + lits[8] + lits[9] <= 1
     m &= (
         5 * lits[0]
         + 7 * lits[1]
@@ -723,7 +739,11 @@ def test_commit_pb_uses_structured_auto_for_nontrivial_amo_branch(monkeypatch):
     kinds = [c0 for c0, *_ in calls]
     assert "structured.auto_leq" in kinds
     assert not any(k == "pb.leq" for k in kinds)
-    structured_call = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured_call = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured_call
     assert amo_groups == [
         [lits[0].id, lits[1].id, lits[2].id],
@@ -754,16 +774,34 @@ def test_commit_pb_prioritizes_cardinality_harvesting_even_if_pb_was_added_first
     k = m.bool("k")
     l = m.bool("l")
 
-    m &= (5 * a + 7 * b + 4 * c + 8 * d + 3 * e + 9 * f + 6 * g + 10 * h + 7 * i + 11 * j + 8 * k + 12 * l <= 35)
-    m &= (a + b + c <= 1)
-    m &= (b + c + d <= 1)
-    m &= (e + f == 1)
-    m &= (g + h + i <= 1)
-    m &= (h + i + j <= 1)
+    m &= (
+        5 * a
+        + 7 * b
+        + 4 * c
+        + 8 * d
+        + 3 * e
+        + 9 * f
+        + 6 * g
+        + 10 * h
+        + 7 * i
+        + 11 * j
+        + 8 * k
+        + 12 * l
+        <= 35
+    )
+    m &= a + b + c <= 1
+    m &= b + c + d <= 1
+    m &= e + f == 1
+    m &= g + h + i <= 1
+    m &= h + i + j <= 1
 
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured
     assert amo_groups == [
         [a.id, b.id, c.id],
@@ -782,7 +820,7 @@ def test_commit_pb_demotes_partial_eo_overlap_to_amo(monkeypatch):
 
     m = Model()
     lits = [m.bool(f"x{i}") for i in range(12)]
-    m &= (lits[0] + lits[1] + lits[2] == 1)
+    m &= lits[0] + lits[1] + lits[2] == 1
     m &= (
         5 * lits[0]
         + 7 * lits[1]
@@ -800,7 +838,11 @@ def test_commit_pb_demotes_partial_eo_overlap_to_amo(monkeypatch):
 
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured
     assert [lits[0].id, lits[1].id] in amo_groups
     assert [lits[0].id, lits[1].id, lits[2].id] not in eo_groups
@@ -820,17 +862,37 @@ def test_commit_pb_uses_nonnullable_enum_domains_as_eo_candidates(monkeypatch):
         lits.extend([enum._choice_lits["r"], enum._choice_lits["g"], enum._choice_lits["b"]])
         weights.extend([10 + i, 20 + i, 30 + i])
 
-    m &= (sum(w * lit for w, lit in zip(weights, lits)) <= 70)
+    m &= sum(w * lit for w, lit in zip(weights, lits)) <= 70
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured
     assert amo_groups == []
     assert eo_groups == [
-        [enums[0]._choice_lits["r"].id, enums[0]._choice_lits["g"].id, enums[0]._choice_lits["b"].id],
-        [enums[1]._choice_lits["r"].id, enums[1]._choice_lits["g"].id, enums[1]._choice_lits["b"].id],
-        [enums[2]._choice_lits["r"].id, enums[2]._choice_lits["g"].id, enums[2]._choice_lits["b"].id],
-        [enums[3]._choice_lits["r"].id, enums[3]._choice_lits["g"].id, enums[3]._choice_lits["b"].id],
+        [
+            enums[0]._choice_lits["r"].id,
+            enums[0]._choice_lits["g"].id,
+            enums[0]._choice_lits["b"].id,
+        ],
+        [
+            enums[1]._choice_lits["r"].id,
+            enums[1]._choice_lits["g"].id,
+            enums[1]._choice_lits["b"].id,
+        ],
+        [
+            enums[2]._choice_lits["r"].id,
+            enums[2]._choice_lits["g"].id,
+            enums[2]._choice_lits["b"].id,
+        ],
+        [
+            enums[3]._choice_lits["r"].id,
+            enums[3]._choice_lits["g"].id,
+            enums[3]._choice_lits["b"].id,
+        ],
     ]
 
 
@@ -848,16 +910,36 @@ def test_commit_pb_uses_nullable_enum_domains_as_amo_candidates(monkeypatch):
         lits.extend([enum._choice_lits["r"], enum._choice_lits["g"], enum._choice_lits["b"]])
         weights.extend([10 + i, 20 + i, 30 + i])
 
-    m &= (sum(w * lit for w, lit in zip(weights, lits)) <= 70)
+    m &= sum(w * lit for w, lit in zip(weights, lits)) <= 70
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured
     assert amo_groups == [
-        [enums[0]._choice_lits["r"].id, enums[0]._choice_lits["g"].id, enums[0]._choice_lits["b"].id],
-        [enums[1]._choice_lits["r"].id, enums[1]._choice_lits["g"].id, enums[1]._choice_lits["b"].id],
-        [enums[2]._choice_lits["r"].id, enums[2]._choice_lits["g"].id, enums[2]._choice_lits["b"].id],
-        [enums[3]._choice_lits["r"].id, enums[3]._choice_lits["g"].id, enums[3]._choice_lits["b"].id],
+        [
+            enums[0]._choice_lits["r"].id,
+            enums[0]._choice_lits["g"].id,
+            enums[0]._choice_lits["b"].id,
+        ],
+        [
+            enums[1]._choice_lits["r"].id,
+            enums[1]._choice_lits["g"].id,
+            enums[1]._choice_lits["b"].id,
+        ],
+        [
+            enums[2]._choice_lits["r"].id,
+            enums[2]._choice_lits["g"].id,
+            enums[2]._choice_lits["b"].id,
+        ],
+        [
+            enums[3]._choice_lits["r"].id,
+            enums[3]._choice_lits["g"].id,
+            enums[3]._choice_lits["b"].id,
+        ],
     ]
     assert eo_groups == []
 
@@ -871,18 +953,22 @@ def test_commit_pb_uses_small_int_exact_value_family_as_eo_candidates(monkeypatc
     m = Model()
     x = m.int("x", 0, 2)
     a = m.bool("a")
-    eq0 = (x == 0)
-    eq1 = (x == 1)
-    eq2 = (x == 2)
+    eq0 = x == 0
+    eq1 = x == 1
+    eq2 = x == 2
 
     assert eq0.polarity is False
     assert eq0.id == x._threshold_lits[0].id
     assert eq2.polarity is True
 
-    m &= (9 * eq0 + 7 * eq1 + 5 * eq2 + 4 * a <= 10)
+    m &= 9 * eq0 + 7 * eq1 + 5 * eq2 + 4 * a <= 10
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, _lits, _weights, _bound, amo_groups, eo_groups = structured
     assert amo_groups == []
     assert eo_groups == [[m._lit_to_dimacs(eq0), m._lit_to_dimacs(eq1), m._lit_to_dimacs(eq2)]]
@@ -897,10 +983,10 @@ def test_commit_pb_does_not_expand_large_int_exact_value_family(monkeypatch):
     m = Model()
     x = m.int("x", 0, 20)
     a = m.bool("a")
-    eq0 = (x == 0)
-    eq1 = (x == 1)
+    eq0 = x == 0
+    eq1 = x == 1
 
-    m &= (9 * eq0 + 7 * eq1 + 4 * a <= 10)
+    m &= 9 * eq0 + 7 * eq1 + 4 * a <= 10
     m._commit_pb()
 
     assert [entry[0] for entry in calls] == ["structured.auto_leq", "pb.leq"]
@@ -920,10 +1006,14 @@ def test_enumvector_bipartite_all_different_registers_value_column_for_later_pb(
     a1 = ev[1] == "a"
     a2 = ev[2] == "a"
 
-    m &= (2 * a0 + 3 * a1 + 5 * a2 <= 5)
+    m &= 2 * a0 + 3 * a1 + 5 * a2 <= 5
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     expected_group = sorted([m._lit_to_dimacs(a0), m._lit_to_dimacs(a1), m._lit_to_dimacs(a2)])
     observed_groups = [sorted(group) for group in structured[4]]
     assert expected_group in observed_groups
@@ -943,10 +1033,14 @@ def test_intvector_bipartite_all_different_registers_value_column_for_later_pb(m
     x1 = iv[1] == 0
     x2 = iv[2] == 0
 
-    m &= (2 * x0 + 3 * x1 + 5 * x2 <= 5)
+    m &= 2 * x0 + 3 * x1 + 5 * x2 <= 5
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     expected_group = sorted([m._lit_to_dimacs(x0), m._lit_to_dimacs(x1), m._lit_to_dimacs(x2)])
     observed_groups = [sorted(group) for group in structured[4]]
     assert expected_group in observed_groups
@@ -963,11 +1057,15 @@ def test_commit_pb_registers_signed_unit_card_groups_for_later_structured_overla
     b = m.bool("b")
     c = m.bool("c")
 
-    m &= (a + ~b <= 1)
-    m &= (7 * a + 5 * ~b + 4 * c <= 8)
+    m &= a + ~b <= 1
+    m &= 7 * a + 5 * ~b + 4 * c <= 8
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, lits, weights, bound, amo_groups, eo_groups = structured
     assert sorted(lits) == sorted([a.id, -b.id, c.id])
     assert sorted(weights) == [4, 5, 7]
@@ -987,11 +1085,15 @@ def test_commit_pb_registers_signed_exactly_one_groups_for_later_structured_over
     b = m.bool("b")
     c = m.bool("c")
 
-    m &= (a + ~b == 1)
-    m &= (7 * a + 5 * ~b + 4 * c <= 8)
+    m &= a + ~b == 1
+    m &= 7 * a + 5 * ~b + 4 * c <= 8
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     _kind, lits, weights, bound, amo_groups, eo_groups = structured
     assert sorted(lits) == sorted([a.id, -b.id, c.id])
     assert sorted(weights) == [4, 5, 7]
@@ -1011,12 +1113,16 @@ def test_signed_unit_card_groups_persist_across_solve_boundaries(monkeypatch):
     b = m.bool("b")
     c = m.bool("c")
 
-    m &= (a + ~b <= 1)
+    m &= a + ~b <= 1
     _solve_ok(m)
-    m &= (7 * a + 5 * ~b + 4 * c <= 8)
+    m &= 7 * a + 5 * ~b + 4 * c <= 8
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     assert [sorted(group) for group in structured[4]] == [[-b.id, a.id]]
     assert structured[5] == []
 
@@ -1030,16 +1136,20 @@ def test_small_int_exact_value_family_persists_across_solve_boundaries(monkeypat
     m = Model()
     x = m.int("x", 0, 2)
     a = m.bool("a")
-    eq0 = (x == 0)
-    eq1 = (x == 1)
-    eq2 = (x == 2)
+    eq0 = x == 0
+    eq1 = x == 1
+    eq2 = x == 2
 
-    m &= (9 * eq0 + 7 * eq1 + 5 * eq2 <= 10)
+    m &= 9 * eq0 + 7 * eq1 + 5 * eq2 <= 10
     _solve_ok(m)
-    m &= (9 * eq0 + 7 * eq1 + 5 * eq2 + 4 * a <= 10)
+    m &= 9 * eq0 + 7 * eq1 + 5 * eq2 + 4 * a <= 10
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     assert structured[4] == []
     assert structured[5] == [[m._lit_to_dimacs(eq0), m._lit_to_dimacs(eq1), m._lit_to_dimacs(eq2)]]
 
@@ -1053,24 +1163,30 @@ def test_commit_pb_uses_small_int_exact_value_family_with_both_boundaries(monkey
     m = Model()
     x = m.int("x", 0, 3)
     a = m.bool("a")
-    eq0 = (x == 0)
-    eq1 = (x == 1)
-    eq2 = (x == 2)
-    eq3 = (x == 3)
+    eq0 = x == 0
+    eq1 = x == 1
+    eq2 = x == 2
+    eq3 = x == 3
 
     assert eq0.polarity is False
     assert eq0.id == x._threshold_lits[0].id
     assert eq3.polarity is True
     assert eq3.id == x._threshold_lits[-1].id
 
-    m &= (9 * eq0 + 7 * eq1 + 5 * eq2 + 3 * eq3 + 4 * a <= 10)
+    m &= 9 * eq0 + 7 * eq1 + 5 * eq2 + 3 * eq3 + 4 * a <= 10
     m._commit_pb()
 
-    structured = next(entry for entry in calls if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2]))
+    structured = next(
+        entry
+        for entry in calls
+        if entry[0] == "structured.auto_leq" and any(w != 1 for w in entry[2])
+    )
     assert structured[4] == []
-    assert structured[5] == [[
-        m._lit_to_dimacs(eq0),
-        m._lit_to_dimacs(eq1),
-        m._lit_to_dimacs(eq2),
-        m._lit_to_dimacs(eq3),
-    ]]
+    assert structured[5] == [
+        [
+            m._lit_to_dimacs(eq0),
+            m._lit_to_dimacs(eq1),
+            m._lit_to_dimacs(eq2),
+            m._lit_to_dimacs(eq3),
+        ]
+    ]

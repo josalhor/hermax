@@ -36,9 +36,7 @@ def test_identity_operations_share_encoding_and_preserve_values(operation, name,
         with pytest.raises(ValueError, match="already registered"):
             m.bool(name)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for value, candidate in itertools.product(
-            range(source.lb, source.ub + 1), repeat=2
-        ):
+        for value, candidate in itertools.product(range(source.lb, source.ub + 1), repeat=2):
             fixed = [
                 m._lit_to_dimacs(lit)
                 for obj, val in [(source, value), (result, candidate)]
@@ -68,6 +66,7 @@ def test_repeated_extreme_inputs_do_not_duplicate_wiring(operation):
                 expected = max(a, b) if operation == "max" else min(a, b)
                 assert solver.solve(assumptions=fixed) is (c == expected)
         return formula.nv, len(formula.clauses)
+
     assert build(True) == build(False)
 
 

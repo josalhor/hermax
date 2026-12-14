@@ -17,21 +17,39 @@ from .reducer import reduce_case
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Fuzz hermax.model against an exhaustive integer AST oracle")
+    parser = argparse.ArgumentParser(
+        description="Fuzz hermax.model against an exhaustive integer AST oracle"
+    )
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--iterations", type=int, default=200)
     parser.add_argument("--forever", action="store_true", help="run without an iteration limit")
-    parser.add_argument("--overall-timeout", type=float, default=3600.0, help="wall-clock seconds; 0 disables")
+    parser.add_argument(
+        "--overall-timeout", type=float, default=3600.0, help="wall-clock seconds; 0 disables"
+    )
     parser.add_argument("--depth", type=int, default=3, help="maximum flat linear-expression width")
     parser.add_argument("--out-dir", default="tests/_model_fuzzing")
     parser.add_argument("--reduce", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--processes", type=int, default=1, help="worker processes; one preserves deterministic generation")
-    parser.add_argument("--keep-going", action="store_true", help="continue after recording mismatches")
-    parser.add_argument("--max-failures", type=int, default=0, help="stop after this many failures; 0 disables the limit")
+    parser.add_argument(
+        "--processes",
+        type=int,
+        default=1,
+        help="worker processes; one preserves deterministic generation",
+    )
+    parser.add_argument(
+        "--keep-going", action="store_true", help="continue after recording mismatches"
+    )
+    parser.add_argument(
+        "--max-failures",
+        type=int,
+        default=0,
+        help="stop after this many failures; 0 disables the limit",
+    )
     return parser.parse_args()
 
 
-def _write_failure(out_dir: Path, case_id: str, case: Case, mismatch, reduced: Case | None, reduced_mismatch) -> Path:
+def _write_failure(
+    out_dir: Path, case_id: str, case: Case, mismatch, reduced: Case | None, reduced_mismatch
+) -> Path:
     failures = out_dir / "failures"
     failures.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -59,18 +77,36 @@ def _write_failure(out_dir: Path, case_id: str, case: Case, mismatch, reduced: C
 
 
 def _case_assignments(case: Case) -> int:
-    count = 2 ** case.bool_count
+    count = 2**case.bool_count
     for lb, ub in case.int_domains:
         count *= ub - lb + 1
     return count
 
 
-def _write_summary(out_dir: Path, *, cases: int, assignments: int, faults: int, elapsed: float) -> None:
-    summary = {"cases": cases, "assignments": assignments, "faults": faults, "elapsed_seconds": elapsed}
-    (out_dir / "final_summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+def _write_summary(
+    out_dir: Path, *, cases: int, assignments: int, faults: int, elapsed: float
+) -> None:
+    summary = {
+        "cases": cases,
+        "assignments": assignments,
+        "faults": faults,
+        "elapsed_seconds": elapsed,
+    }
+    (out_dir / "final_summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
+    )
 
 
-def _record_failure(out_dir: Path, start: float, worker_id: int, local_case: int, ticket: int, case: Case, mismatch, reduce: bool) -> Path:
+def _record_failure(
+    out_dir: Path,
+    start: float,
+    worker_id: int,
+    local_case: int,
+    ticket: int,
+    case: Case,
+    mismatch,
+    reduce: bool,
+) -> Path:
     reduced = reduced_mismatch = None
     if reduce:
         reduced, reduced_mismatch = reduce_case(case, mismatch)
@@ -117,13 +153,24 @@ def _worker_main(
                     stop_event.set()
                     break
             if pending_cases >= 25:
-                events.put({"kind": "progress", "cases": pending_cases, "assignments": pending_assignments})
+                events.put(
+                    {"kind": "progress", "cases": pending_cases, "assignments": pending_assignments}
+                )
                 pending_cases = pending_assignments = 0
     finally:
-        events.put({"kind": "done", "worker_id": worker_id, "cases": pending_cases, "assignments": pending_assignments})
+        events.put(
+            {
+                "kind": "done",
+                "worker_id": worker_id,
+                "cases": pending_cases,
+                "assignments": pending_assignments,
+            }
+        )
 
 
-def _run_parallel(args: argparse.Namespace, out_dir: Path, start: float, deadline: float | None) -> tuple[int, int, int]:
+def _run_parallel(
+    args: argparse.Namespace, out_dir: Path, start: float, deadline: float | None
+) -> tuple[int, int, int]:
     context = multiprocessing.get_context("spawn")
     stop_event = context.Event()
     events = context.Queue()
@@ -134,7 +181,16 @@ def _run_parallel(args: argparse.Namespace, out_dir: Path, start: float, deadlin
         iterations = None if args.forever else base + (1 if worker_id < extra else 0)
         worker = context.Process(
             target=_worker_main,
-            args=(worker_id, seed_rng.randrange(2**63), args.depth, iterations, deadline, args.keep_going, stop_event, events),
+            args=(
+                worker_id,
+                seed_rng.randrange(2**63),
+                args.depth,
+                iterations,
+                deadline,
+                args.keep_going,
+                stop_event,
+                events,
+            ),
             daemon=False,
         )
         worker.start()
@@ -184,7 +240,10 @@ def _run_parallel(args: argparse.Namespace, out_dir: Path, start: float, deadlin
                     stop_event.set()
             if cases and cases % 25 == 0:
                 elapsed = time.monotonic() - start
-                print(f"[model-fuzz] cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s", flush=True)
+                print(
+                    f"[model-fuzz] cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s",
+                    flush=True,
+                )
     except KeyboardInterrupt:
         interrupted = True
         stop_event.set()
@@ -201,7 +260,9 @@ def _run_parallel(args: argparse.Namespace, out_dir: Path, start: float, deadlin
     return cases, assignments, faults
 
 
-def _run_single(args: argparse.Namespace, out_dir: Path, start: float, deadline: float | None) -> tuple[int, int, int]:
+def _run_single(
+    args: argparse.Namespace, out_dir: Path, start: float, deadline: float | None
+) -> tuple[int, int, int]:
     # Keep the pre-parallelization random stream and case order unchanged.
     rng = random.Random(args.seed)
     grammar = Grammar(rng, args.depth)
@@ -217,13 +278,21 @@ def _run_single(args: argparse.Namespace, out_dir: Path, start: float, deadline:
             cases += 1
             if mismatch is not None:
                 faults += 1
-                artifact = _record_failure(out_dir, start, 0, cases, rng.randrange(10**9), case, mismatch, args.reduce)
-                print(f"[model-fuzz] mismatch kind={mismatch.kind} case={cases} artifact={artifact}", flush=True)
+                artifact = _record_failure(
+                    out_dir, start, 0, cases, rng.randrange(10**9), case, mismatch, args.reduce
+                )
+                print(
+                    f"[model-fuzz] mismatch kind={mismatch.kind} case={cases} artifact={artifact}",
+                    flush=True,
+                )
                 if not args.keep_going or (args.max_failures and faults >= args.max_failures):
                     break
             if cases % 25 == 0:
                 elapsed = time.monotonic() - start
-                print(f"[model-fuzz] cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s", flush=True)
+                print(
+                    f"[model-fuzz] cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s",
+                    flush=True,
+                )
     except KeyboardInterrupt:
         print("[model-fuzz] interrupted", flush=True)
     return cases, assignments, faults
@@ -242,7 +311,9 @@ def main() -> int:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "config.json").write_text(json.dumps(vars(args), indent=2, sort_keys=True), encoding="utf-8")
+    (out_dir / "config.json").write_text(
+        json.dumps(vars(args), indent=2, sort_keys=True), encoding="utf-8"
+    )
     deadline = None if args.overall_timeout <= 0 else time.monotonic() + args.overall_timeout
     start = time.monotonic()
 
@@ -258,5 +329,8 @@ def main() -> int:
 
     elapsed = time.monotonic() - start
     _write_summary(out_dir, cases=cases, assignments=assignments, faults=faults, elapsed=elapsed)
-    print(f"[model-fuzz] done cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s", flush=True)
+    print(
+        f"[model-fuzz] done cases={cases} assignments={assignments} faults={faults} elapsed={elapsed:.1f}s",
+        flush=True,
+    )
     return 1 if faults else 0

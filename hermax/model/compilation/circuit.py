@@ -1,9 +1,9 @@
-
 """Exact Boolean signals, either local CNF or model-owned definitions.
 
 The builder must define its output for every legal input assignment.
 Consumer clauses are not part of a reusable definition.
 """
+
 from ..expressions import Clause, ClauseGroup
 
 
@@ -29,7 +29,9 @@ class ExactCircuit:
         """Emit rows of reserved, nonzero DIMACS IDs for a fresh output ID."""
         if not self.shared:
             out = self.model.bool()
-            self.clauses.extend(Clause._from_dimacs_trusted(self.model, row) for row in rows(out.id))
+            self.clauses.extend(
+                Clause._from_dimacs_trusted(self.model, row) for row in rows(out.id)
+            )
             return out
         signal = self.model._definitions.lookup(key)
         if signal is None:
@@ -64,7 +66,7 @@ class ExactCircuit:
             return b if a else False
         if isinstance(b, bool):
             return a if b else False
-        x,y = self._dim(a), self._dim(b)
+        x, y = self._dim(a), self._dim(b)
         if x == y:
             return a
         if x == -y:
@@ -76,7 +78,7 @@ class ExactCircuit:
             if positive >= -negative:
                 return False
         return self.define(
-            ("circuit_and", tuple(sorted((x,y)))),
+            ("circuit_and", tuple(sorted((x, y)))),
             lambda out: ((-out, x), (-out, y), (out, -x, -y)),
         )
 
@@ -106,15 +108,15 @@ class ExactCircuit:
                     return True
         # OR(a,b) is the complement of AND(~a,~b).
         complement = len(dims) == 2
-        key = (("circuit_and", (-ordered[1], -ordered[0])) if complement
-               else ("circuit_or", ordered))
+        key = ("circuit_and", (-ordered[1], -ordered[0])) if complement else ("circuit_or", ordered)
         return self.define(
-            key, lambda out: [(-dim, out) for dim in dims] + [(*dims, -out)],
+            key,
+            lambda out: [(-dim, out) for dim in dims] + [(*dims, -out)],
             complement=complement,
         )
 
     def or2(self, a, b):
-        return self.or_many((a,b))
+        return self.or_many((a, b))
 
     def parity_inputs(self, inputs):
         """Return the constant parity and sorted, uncancelled positive literals."""
@@ -151,7 +153,9 @@ class ExactCircuit:
             return parity
         while len(signals) > 1:
             pairs = zip(signals[::2], signals[1::2])
-            signals = [self.xor2(a, b) for a, b in pairs] + (signals[-1:] if len(signals) % 2 else [])
+            signals = [self.xor2(a, b) for a, b in pairs] + (
+                signals[-1:] if len(signals) % 2 else []
+            )
         result = signals[0]
         if isinstance(result, bool):
             return result ^ parity
@@ -164,11 +168,9 @@ class ExactCircuit:
         if c < 0:
             return self.ite(~condition, if_false, if_true)
         if isinstance(if_true, bool):
-            return (self.or2(condition, if_false) if if_true
-                    else self.and2(~condition, if_false))
+            return self.or2(condition, if_false) if if_true else self.and2(~condition, if_false)
         if isinstance(if_false, bool):
-            return (self.or2(~condition, if_true) if if_false
-                    else self.and2(condition, if_true))
+            return self.or2(~condition, if_true) if if_false else self.and2(condition, if_true)
         a, b = self._dim(if_true), self._dim(if_false)
         if a == b:
             return if_true
@@ -188,8 +190,9 @@ class ExactCircuit:
             self.clauses.append(Clause._from_dimacs_trusted(self.model, row))
 
     def second_of_three(self, group):
-        children = tuple(sorted((self._dim(a), self._dim(b) if b is not False else 0)
-                                for a, b in group))
+        children = tuple(
+            sorted((self._dim(a), self._dim(b) if b is not False else 0) for a, b in group)
+        )
 
         def rows(out):
             for i, (_, second) in enumerate(children):
@@ -204,11 +207,11 @@ class ExactCircuit:
 
         return self.define(("circuit_second_three", children), rows)
 
-    def second(self, a,b,c,d):
+    def second(self, a, b, c, d):
         # The child signals satisfy b => a and d => c.
         # This is an exact definition relative to those ladder invariants.
         if b is False and d is False:
-            return self.and2(a,c)
+            return self.and2(a, c)
         if b is True or d is True:
             return True
         if a is False:
@@ -216,18 +219,23 @@ class ExactCircuit:
         if c is False:
             return b
         if a is True:
-            return self.or2(b,c)
+            return self.or2(b, c)
         if c is True:
-            return self.or2(a,d)
+            return self.or2(a, d)
         if a is c:
             return a
+
         def dim(lit):
             return 0 if lit is False else self._dim(lit)
+
         x, y, z, w = map(dim, (a, b, c, d))
         children = tuple(sorted(((x, y), (z, w))))
+
         def rows(out):
-            return ([(-lit, out) for lit in (y, w) if lit]
-                    + [(-x, -z, out)]
-                    + [(-out, *(lit for lit in pair if lit))
-                       for pair in ((x, w), (y, z))])
+            return (
+                [(-lit, out) for lit in (y, w) if lit]
+                + [(-x, -z, out)]
+                + [(-out, *(lit for lit in pair if lit)) for pair in ((x, w), (y, z))]
+            )
+
         return self.define(("circuit_second", children), rows)

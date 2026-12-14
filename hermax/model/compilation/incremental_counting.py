@@ -106,16 +106,21 @@ class IncrementalCount:
                     pending.extend(scope)
                 else:
                     dims.extend(scope)
-            self._scope_key = tuple(sorted(dims)) if len({abs(lit) for lit in dims}) == len(dims) else ()
+            self._scope_key = (
+                tuple(sorted(dims)) if len({abs(lit) for lit in dims}) == len(dims) else ()
+            )
         return self._scope_key in facts.groups
 
     def _thresholds(self, ranks):
         delta = self._encoder.thresholds(
-            ranks, top_id=self._model._top_id(), publish=self._publish,
+            ranks,
+            top_id=self._model._top_id(),
+            publish=self._publish,
             _verified_exact_one=self._has_exact_one_scope(),
         )
-        return tuple(v if isinstance(v, bool) else self._model._dimacs_to_lit(v)
-                     for v in delta.outputs)
+        return tuple(
+            v if isinstance(v, bool) else self._model._dimacs_to_lit(v) for v in delta.outputs
+        )
 
     @staticmethod
     def _as_literal(circuit, value):
@@ -147,7 +152,7 @@ class IncrementalCount:
 
     def __eq__(self, k):
         k = self._bound(k)
-        lo, hi = self._thresholds((k, k+1))
+        lo, hi = self._thresholds((k, k + 1))
         with ExactCircuit(self._model, shared=True) as circuit:
             hi = not hi if isinstance(hi, bool) else ~hi
             return self._as_literal(circuit, circuit.and2(lo, hi))

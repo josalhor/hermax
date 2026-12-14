@@ -5,13 +5,9 @@
 static hermax_ctrlc_guard guard{};
 static volatile sig_atomic_t signal_count = 0;
 
-static void count_signal(int, void *) {
-    ++signal_count;
-}
+static void count_signal(int, void*) { ++signal_count; }
 
-static void old_handler(int) {
-    ++signal_count;
-}
+static void old_handler(int) { ++signal_count; }
 
 static int run_guarded_call() {
     const hermax_ctrlc_guard_config config{count_signal, nullptr};

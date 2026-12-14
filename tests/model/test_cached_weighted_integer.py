@@ -49,7 +49,9 @@ def test_candidate_requires_every_binary_definition_to_be_realized(monkeypatch, 
     compile_weighted_sum(m, [(x, c) for x, c in zip(xs, [2, 3, 5])], 7, ">=")
 
 
-@pytest.mark.parametrize("clauses,auxiliaries,selected", [(10, 5, True), (11, 5, False), (10, 6, False)])
+@pytest.mark.parametrize(
+    "clauses,auxiliaries,selected", [(10, 5, True), (11, 5, False), (10, 6, False)]
+)
 def test_candidate_margin_and_private_ids(monkeypatch, clauses, auxiliaries, selected):
     m = Model()
     xs = m.int_vector("x", 3, 0, 3)
@@ -120,8 +122,19 @@ def test_cached_candidate_preserves_signed_shifted_arithmetic(monkeypatch, mode,
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product(*(range(x.lb, x.ub + 1) for x in xs)):
             truth = op(2 * values[0] - 3 * values[1] + 5 * values[2] + 7, 5)
-            atoms = [m._lit_to_dimacs(atom) for x, value in zip(xs, values)
-                     for atom in x._exact_value_atoms(value)]
+            atoms = [
+                m._lit_to_dimacs(atom)
+                for x, value in zip(xs, values)
+                for atom in x._exact_value_atoms(value)
+            ]
             for enabled in (False, True):
-                expected = truth if mode == "plain" else not enabled or truth if mode == "only_if" else enabled == truth
-                assert solver.solve(assumptions=atoms + [gate.id if enabled else -gate.id]) == expected
+                expected = (
+                    truth
+                    if mode == "plain"
+                    else not enabled or truth
+                    if mode == "only_if"
+                    else enabled == truth
+                )
+                assert (
+                    solver.solve(assumptions=atoms + [gate.id if enabled else -gate.id]) == expected
+                )

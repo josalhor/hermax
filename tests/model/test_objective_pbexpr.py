@@ -132,9 +132,9 @@ def test_obj_add_pbexpr_exact_cost_matches_bruteforce_small_bools():
         c = m.bool("c")
         expr = 7 + 2 * a + (-3) * b + c
         m.obj += 2 * expr
-        m &= (a if aval else ~a)
-        m &= (b if bval else ~b)
-        m &= (c if cval else ~c)
+        m &= a if aval else ~a
+        m &= b if bval else ~b
+        m &= c if cval else ~c
         r = _solve_ok(m)
         realized = expr._realize_int_terms(m)
         expect = 2 * _value_pbexpr(

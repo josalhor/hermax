@@ -1,4 +1,5 @@
 """Check both polarities of globals over the original inputs."""
+
 from itertools import product
 
 import pytest
@@ -20,8 +21,11 @@ def check_projection(m, inputs, constraint, oracle):
     domains = [range(x.lb, x.ub + 1) for x in inputs]
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in product(*domains):
-            fixed = [m._lit_to_dimacs(lit) for x, v in zip(inputs, values)
-                     for lit in x._exact_value_atoms(v)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for x, v in zip(inputs, values)
+                for lit in x._exact_value_atoms(v)
+            ]
             for expected in [True, False]:
                 result = solver.solve(assumptions=fixed + [output.id if expected else -output.id])
                 assert result == (oracle(*values) == expected), (values, expected)
@@ -32,13 +36,19 @@ def test_optional_ends(model, backend):
     m = model
     s, d, e = m.int("s", 0, 2), m.int("d", -1, 2), m.int("e", 0, 4)
     present, gate = m.bool(), m.bool()
-    relation = m.no_overlap([s, 1, 0], [d, 1, d], ends=[e, 2, 20],
-                            presence=[present, True, False], backend=backend)
+    relation = m.no_overlap(
+        [s, 1, 0], [d, 1, d], ends=[e, 2, 20], presence=[present, True, False], backend=backend
+    )
 
     def valid(start, duration, end, active, enabled):
-        return not enabled or not active or (
-            duration >= 0 and start + duration == end
-            and (duration == 0 or end <= 1 or start >= 2)
+        return (
+            not enabled
+            or not active
+            or (
+                duration >= 0
+                and start + duration == end
+                and (duration == 0 or end <= 1 or start >= 2)
+            )
         )
 
     check_projection(m, [s, d, e, m.as_int(present), m.as_int(gate)], relation.only_if(gate), valid)
@@ -49,8 +59,12 @@ def test_variable_load_guard_equivalence(model):
     x = m.int("x", -1, 2)
     guard = m.bool()
     relation = m.cumulative([0, 1], [x, 1], [1, 1], 1)
-    check_projection(m, [x, m.as_int(guard)], relation.only_if(guard),
-                     lambda d, enabled: not enabled or 0 <= d <= 1)
+    check_projection(
+        m,
+        [x, m.as_int(guard)],
+        relation.only_if(guard),
+        lambda d, enabled: not enabled or 0 <= d <= 1,
+    )
 
 
 def test_element_alias_and_invalid_index(model):
@@ -98,13 +112,16 @@ def test_reservoir_carries_level_across_separated_windows(model):
     m = model
     x, y = m.int("x", -2, 0), m.int("y", 8, 10)
     p = m.bool()
-    relation = m.reservoir([-2, -1, 0, x, 8, 9, 10, y],
-                           [1, 1, 1, -2, -1, -1, -1, 2], -1, 2,
-                           presence=[True, p, True, True, True, p, True, True])
+    relation = m.reservoir(
+        [-2, -1, 0, x, 8, 9, 10, y],
+        [1, 1, 1, -2, -1, -1, -1, 2],
+        -1,
+        2,
+        presence=[True, p, True, True, True, p, True, True],
+    )
 
     def valid(a, b, active):
-        events = [(-2, 1), (-1, active), (0, 1), (a, -2),
-                  (8, -1), (9, -active), (10, -1), (b, 2)]
+        events = [(-2, 1), (-1, active), (0, 1), (a, -2), (8, -1), (9, -active), (10, -1), (b, 2)]
         return all(-1 <= sum(d for t, d in events if t <= tick) <= 2 for tick, _ in events)
 
     check_projection(m, [x, y, m.as_int(p)], relation, valid)
@@ -128,25 +145,23 @@ def test_element_repeated_axis_uses_shorter_dimension(model):
     m = model
     i, x = m.int("i", -1, 3), m.int("x", -1, 1)
     lookup = m.nd_element([[x, 7, 7], [7, -2, 7]], [i, i])
-    check_projection(m, [i, x], lookup != 0,
-                     lambda j, v: j == 1 or (j == 0 and v != 0))
+    check_projection(m, [i, x], lookup != 0, lambda j, v: j == 1 or (j == 0 and v != 0))
 
 
 def test_element_identical_slices_still_require_valid_indices(model):
     m = model
     i, j = m.int_vector("i", 2, -1, 2)
     lookup = m.nd_element([[3, -2], [3, -2]], [i, j])
-    check_projection(m, [i, j], lookup.value == 0,
-                     lambda a, b: not (0 <= a < 2 and 0 <= b < 2))
+    check_projection(m, [i, j], lookup.value == 0, lambda a, b: not (0 <= a < 2 and 0 <= b < 2))
 
 
 def test_repeated_exception_and_inverse_with_forced_pair(model):
     m = model
     x, y = m.int_vector("v", 2, -1, 2)
-    check_projection(m, [x, y], m.all_different_except([x, x, y], [-1, 2]),
-                     lambda a, b: a in (-1, 2))
-    check_projection(m, [x, y], m.inverse([x, 0], [1, y]),
-                     lambda a, b: a == 1 and b == 0)
+    check_projection(
+        m, [x, y], m.all_different_except([x, x, y], [-1, 2]), lambda a, b: a in (-1, 2)
+    )
+    check_projection(m, [x, y], m.inverse([x, 0], [1, y]), lambda a, b: a == 1 and b == 0)
 
 
 def test_among_large_descending_range(model):

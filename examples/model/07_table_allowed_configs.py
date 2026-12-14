@@ -17,8 +17,8 @@ valid_configs = [
 spec = m.vector([cpu, ram, mobo], name="system_spec")
 m &= spec.is_in(valid_configs)
 
-m &= (cpu == 2)
-m &= (ram == 4)
+m &= cpu == 2
+m &= ram == 4
 
 r = m.solve()
 

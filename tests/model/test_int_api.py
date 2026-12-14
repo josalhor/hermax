@@ -127,7 +127,9 @@ def test_int_exact_equality_returns_cached_literal_in_domain():
 @pytest.mark.parametrize("value", [-1, 5])
 @pytest.mark.parametrize("op, expected_when_enabled", [("==", "unsat"), ("!=", "sat")])
 @pytest.mark.parametrize("gate_enabled", [False, True])
-def test_int_exact_comparison_outside_domain_is_lazy_and_semantic(value, op, expected_when_enabled, gate_enabled):
+def test_int_exact_comparison_outside_domain_is_lazy_and_semantic(
+    value, op, expected_when_enabled, gate_enabled
+):
     m = Model()
     speed = m.int("speed", lb=0, ub=4)
     gate = m.bool("gate")
@@ -209,7 +211,7 @@ def test_int_exact_equality_literal_can_be_added_and_decoded_end_to_end():
     m = Model()
     speed = m.int("speed", lb=0, ub=5)
 
-    m &= (speed == 3)
+    m &= speed == 3
     r = _solve_ok(m)
     assert r[speed] == 3
     assert r[speed == 3] is True
@@ -219,10 +221,10 @@ def test_int_neq_integer_is_negated_equality_literal():
     m = Model()
     speed = m.int("speed", lb=0, ub=4)
 
-    neq2 = (speed != 2)
+    neq2 = speed != 2
     assert isinstance(neq2, Literal)
 
-    m &= (speed == 2)
+    m &= speed == 2
     m &= neq2
     r = m.solve()
     assert r.status == "unsat"
@@ -233,7 +235,7 @@ def test_int_to_int_equality_returns_clausegroup_and_enforces_equal_value():
     a = m.int("a", lb=0, ub=4)
     b = m.int("b", lb=0, ub=4)
 
-    eq = (a == b)
+    eq = a == b
     from hermax.model import ClauseGroup
 
     assert isinstance(eq, ClauseGroup)
@@ -255,7 +257,7 @@ def test_int_to_int_inequality_returns_clausegroup_and_enforces_distinct_values(
     a = m.int("a", lb=0, ub=4)
     b = m.int("b", lb=0, ub=4)
 
-    neq = (a != b)
+    neq = a != b
     from hermax.model import ClauseGroup
 
     assert isinstance(neq, ClauseGroup)
@@ -277,10 +279,10 @@ def test_int_to_int_inequality_returns_clausegroup_and_enforces_distinct_values(
 
 def test_int_to_int_inequality_with_disjoint_domains_is_tautology_clausegroup():
     m = Model()
-    a = m.int("a", lb=0, ub=2)   # {0,1,2}
-    b = m.int("b", lb=3, ub=5)   # {3,4,5}
+    a = m.int("a", lb=0, ub=2)  # {0,1,2}
+    b = m.int("b", lb=3, ub=5)  # {3,4,5}
 
-    neq = (a != b)
+    neq = a != b
     from hermax.model import ClauseGroup
 
     assert isinstance(neq, ClauseGroup)
@@ -312,8 +314,8 @@ def test_int_bound_queries_return_declared_static_domain_bounds():
 
     # Add constraints that narrow the feasible set, but the current API exposes
     # declared/static bounds only (not propagated bounds).
-    m &= (speed >= 6)
-    m &= (speed <= 7)
+    m &= speed >= 6
+    m &= speed <= 7
 
     assert speed.lower_bound() == 3
     assert speed.upper_bound() == 9
@@ -331,10 +333,10 @@ def test_int_comparison_literals_have_real_semantics_end_to_end():
     m &= ~t3
     m &= ~t4
 
-    m &= (speed >= 3)
-    m &= (speed > 2)
-    m &= (speed <= 3)
-    m &= (speed < 4)
+    m &= speed >= 3
+    m &= speed > 2
+    m &= speed <= 3
+    m &= speed < 4
 
     r = _solve_ok(m)
     assert r[speed] == 3
@@ -349,8 +351,8 @@ def test_int_comparison_edge_literals_map_to_constants_semantically():
     speed = m.int("speed", lb=0, ub=4)
 
     # These should be tautological under [0,4]: speed>=0 and speed<=4
-    m &= (speed >= 0)
-    m &= (speed <= 4)
+    m &= speed >= 0
+    m &= speed <= 4
     r = _solve_ok(m)
     assert r[speed >= 0] is True
     assert r[speed <= 4] is True
@@ -358,13 +360,13 @@ def test_int_comparison_edge_literals_map_to_constants_semantically():
     # These should be contradictions under [0,4]: speed<0 and speed>4
     m2 = Model()
     speed2 = m2.int("speed", lb=0, ub=4)
-    m2 &= (speed2 < 0)
+    m2 &= speed2 < 0
     r2 = m2.solve()
     assert r2.status == "unsat"
 
     m3 = Model()
     speed3 = m3.int("speed", lb=0, ub=4)
-    m3 &= (speed3 > 4)
+    m3 &= speed3 > 4
     r3 = m3.solve()
     assert r3.status == "unsat"
 
@@ -372,7 +374,7 @@ def test_int_comparison_edge_literals_map_to_constants_semantically():
 def test_int_equality_literal_is_now_semantically_linked_to_threshold_pattern():
     m = Model()
     speed = m.int("speed", lb=0, ub=5)
-    eq2 = (speed == 2)
+    eq2 = speed == 2
 
     # Force the exact threshold pattern for value 2 and require eq2.
     t0, t1, t2, t3, t4 = speed._threshold_lits
@@ -389,7 +391,7 @@ def test_int_equality_literal_is_now_semantically_linked_to_threshold_pattern():
     # Force a different value while requiring eq2 -> UNSAT.
     m2 = Model()
     speedb = m2.int("speed", lb=0, ub=5)
-    eq2b = (speedb == 2)
+    eq2b = speedb == 2
     s0, s1, s2, s3, s4 = speedb._threshold_lits
     # Value 1 pattern
     m2 &= s0

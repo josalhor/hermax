@@ -26,7 +26,9 @@ def test_model_relative_reification_export(weighted, pre_realize):
     model &= group
     with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
         for values in itertools.product((False, True), repeat=6):
-            truth = (sum((i + 2) * v for i, v in enumerate(values)) if weighted else sum(values)) <= bound
+            truth = (
+                sum((i + 2) * v for i, v in enumerate(values)) if weighted else sum(values)
+            ) <= bound
             fixed = [bit.id if v else -bit.id for bit, v in zip(bits, values)]
             assert solver.solve(assumptions=fixed + [flag.id if truth else -flag.id])
             assert not solver.solve(assumptions=fixed + [-flag.id if truth else flag.id])
@@ -102,7 +104,9 @@ def test_model_posting_and_explicit_inspection_do_not_warn():
     flag = model.bool()
     group = (sum(bits) == 1).iff(flag)
     with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="ClauseGroup is model-relative", category=UserWarning)
+        warnings.filterwarnings(
+            "error", message="ClauseGroup is model-relative", category=UserWarning
+        )
         rows = list(group.iter_enforcement_dimacs())
         assert rows
         model &= group

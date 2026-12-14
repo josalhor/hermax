@@ -6,7 +6,9 @@ from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
 from hermax.model import Model
 
 
-def _build_model(constraints: list[tuple[list[int], int]], *, merge_enabled: bool) -> tuple[Model, list]:
+def _build_model(
+    constraints: list[tuple[list[int], int]], *, merge_enabled: bool
+) -> tuple[Model, list]:
     m = Model()
     m.set_merge_pb_optimization(bool(merge_enabled))
     xs = [m.bool(f"x{i}") for i in range(5)]
@@ -79,8 +81,11 @@ def test_prepared_batch_preserves_signed_aliases_and_unit_multiplicity():
         ]
         return [
             (cnf.nv, cnf.clauses.to_lists())
-            for cnf in method(items=items, amo_groups=[], eo_groups=[], top_id=3,
-                              merge_pb_optimization=True)
+            for cnf in method(
+                items=items, amo_groups=[], eo_groups=[], top_id=3, merge_pb_optimization=True
+            )
         ]
 
-    assert compile_rows(PBCompiler._compile_model_batch) == compile_rows(PBCompiler.compile_batch_with_options)
+    assert compile_rows(PBCompiler._compile_model_batch) == compile_rows(
+        PBCompiler.compile_batch_with_options
+    )

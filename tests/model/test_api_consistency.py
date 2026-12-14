@@ -1,4 +1,5 @@
 """Conservative symmetry extensions: no new implicit expression conversions."""
+
 import itertools
 import operator
 
@@ -10,14 +11,17 @@ from hermax.model import Model
 
 @pytest.mark.parametrize("threshold", [None, 2])
 @pytest.mark.parametrize("kind", ["vector", "constants"])
-@pytest.mark.parametrize("op,reverse_op", [
-    (operator.eq, operator.eq),
-    (operator.ne, operator.ne),
-    (operator.lt, operator.gt),
-    (operator.le, operator.ge),
-    (operator.gt, operator.lt),
-    (operator.ge, operator.le),
-])
+@pytest.mark.parametrize(
+    "op,reverse_op",
+    [
+        (operator.eq, operator.eq),
+        (operator.ne, operator.ne),
+        (operator.lt, operator.gt),
+        (operator.le, operator.ge),
+        (operator.gt, operator.lt),
+        (operator.ge, operator.le),
+    ],
+)
 def test_element_comparison_operand_order_preserves_encoding(threshold, kind, op, reverse_op):
     def build(reverse):
         m = Model()
@@ -52,7 +56,9 @@ def test_element_comparison_operand_order_preserves_encoding(threshold, kind, op
             ]
             expected = op(xval, selected)
             assert solver.solve(assumptions=[*fixed, m._lit_to_dimacs(flag if expected else ~flag)])
-            assert not solver.solve(assumptions=[*fixed, m._lit_to_dimacs(~flag if expected else flag)])
+            assert not solver.solve(
+                assumptions=[*fixed, m._lit_to_dimacs(~flag if expected else flag)]
+            )
 
 
 @pytest.mark.parametrize("threshold", [None, 2])
@@ -68,8 +74,10 @@ def test_minimum_literals_constants_and_lazy_integer_operations(threshold):
     assert m.min(reversed(items)) is minimum
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for xv, yv, bv, mv in itertools.product(
-            range(x.lb, x.ub + 1), range(y.lb, y.ub + 1),
-            (False, True), range(minimum.lb, minimum.ub + 1)
+            range(x.lb, x.ub + 1),
+            range(y.lb, y.ub + 1),
+            (False, True),
+            range(minimum.lb, minimum.ub + 1),
         ):
             fixed = [
                 m._lit_to_dimacs(lit)
@@ -127,9 +135,13 @@ def test_unapproved_implicit_conversions_remain_unsupported():
     y = m.int("y", 0, 3)
     values = m.int_vector("values", 4, 0, 3)
     before = m._next_id, len(m._hard), len(m._pending_literal_defs)
-    for operation in (lambda: x * y, lambda: values[x] + y,
-                      lambda: m.as_int(x + y), lambda: m.max([x + y]),
-                      lambda: m.min([x + y])):
+    for operation in (
+        lambda: x * y,
+        lambda: values[x] + y,
+        lambda: m.as_int(x + y),
+        lambda: m.max([x + y]),
+        lambda: m.min([x + y]),
+    ):
         with pytest.raises(TypeError):
             operation()
     assert before == (m._next_id, len(m._hard), len(m._pending_literal_defs))

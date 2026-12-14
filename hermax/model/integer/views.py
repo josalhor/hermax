@@ -37,6 +37,4 @@ def binary_view_ready(owner: "IntVar") -> bool:
     if owner.ub - owner.lb <= 1:
         return True
     view = owner._binary_view
-    return view is not None and all(
-        bit in owner._model._realized_literal_defs for bit in view[:-1]
-    )
+    return view is not None and all(bit in owner._model._realized_literal_defs for bit in view[:-1])

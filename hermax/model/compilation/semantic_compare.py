@@ -1,10 +1,10 @@
-
 """Plan comparisons in the integer domain before Boolean lowering.
 
 Handles supported unary functions of order domains and shifted comparisons
 with ready binary ladders. Other shapes retain the existing compiler.
 Planning allocates no SAT variables and emits no clauses.
 """
+
 from dataclasses import dataclass
 from math import gcd
 from operator import le, lt, ge, gt, eq, ne
@@ -72,7 +72,6 @@ def unary_term(item):
     return UnaryTerm(term.root, (*term.operations, op), direction)
 
 
-
 @dataclass(frozen=True, slots=True)
 class DomainGroup:
     root: IntVar
@@ -117,11 +116,17 @@ class CutPlan(_ComparisonPlan):
 
     def emit(self, model, *, negate=False):
         rows = self.reverse if negate else self.rows
-        return ClauseGroup._from_dimacs_trusted(model, (
-            [model._lit_to_dimacs(self.roots[i] >= rank) * (1 if positive else -1)
-             for i, rank, positive in row]
-            for row in rows
-        ))
+        return ClauseGroup._from_dimacs_trusted(
+            model,
+            (
+                [
+                    model._lit_to_dimacs(self.roots[i] >= rank) * (1 if positive else -1)
+                    for i, rank, positive in row
+                ]
+                for row in rows
+            ),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ShiftedOrderPlan(_ComparisonPlan):
@@ -142,8 +147,9 @@ class ShiftedOrderPlan(_ComparisonPlan):
             return x._ladder_order_implications(y, c) & y._ladder_order_implications(x, -c)
         # Negated equality is a disjunction of the two strict comparisons.
         selector = model.fresh_internal_bool()
-        return (x._ladder_order_implications(y, c - 1).only_if(selector)
-                & y._ladder_order_implications(x, -c - 1).only_if(~selector))
+        return x._ladder_order_implications(y, c - 1).only_if(
+            selector
+        ) & y._ladder_order_implications(x, -c - 1).only_if(~selector)
 
 
 def _ready_shifted_order(model, lhs, op, rhs):
@@ -155,8 +161,12 @@ def _ready_shifted_order(model, lhs, op, rhs):
     terms = {}
     for expr, sign in ((lhs, 1), (rhs, -1)):
         for coefficient, item in expr.int_terms:
-            if (not isinstance(item, IntVar) or not item._binary_primary
-                    or not ladder_ready(item) or not model._is_integral_number(coefficient)):
+            if (
+                not isinstance(item, IntVar)
+                or not item._binary_primary
+                or not ladder_ready(item)
+                or not model._is_integral_number(coefficient)
+            ):
                 return None
             _, previous = terms.get(id(item), (item, 0))
             terms[id(item)] = item, previous + sign * int(coefficient)
@@ -189,18 +199,23 @@ def analyze(model, lhs, op, rhs):
         return None
     model._validate_integral_pbexpr(lhs)
     model._validate_integral_pbexpr(rhs)
-    return DomainComparison(tuple(DomainGroup(root, tuple(terms)) for root, terms in groups.values()),
-                            lhs.constant - rhs.constant, op)
+    return DomainComparison(
+        tuple(DomainGroup(root, tuple(terms)) for root, terms in groups.values()),
+        lhs.constant - rhs.constant,
+        op,
+    )
 
 
 def _unary_plan(comparison):
-    group, = comparison.groups
+    (group,) = comparison.groups
     root = group.root
+
     def value(x):
         return comparison.constant + group.value(x)
 
     if group.direction:
         flip = group.direction
+
         def first(strict):
             lo, hi = root.lb, root.ub + 1
             while lo < hi:
@@ -210,12 +225,13 @@ def _unary_plan(comparison):
                 else:
                     lo = mid + 1
             return lo
+
         ge0, gt0 = first(False), first(True)
-        segments = [(root.lb, ge0-1, -flip), (ge0, gt0-1, 0), (gt0, root.ub, flip)]
+        segments = [(root.lb, ge0 - 1, -flip), (ge0, gt0 - 1, 0), (gt0, root.ub, flip)]
     else:
         if root.ub - root.lb + 1 > _SCAN_LIMIT:
             return None
-        segments = [(x, x, value(x)) for x in range(root.lb, root.ub+1)]
+        segments = [(x, x, value(x)) for x in range(root.lb, root.ub + 1)]
     runs = []
     for lo, hi, v in segments:
         if lo > hi:
@@ -258,8 +274,11 @@ def _binary_plan(comparison):
 
     cuts = []
     for row in monotone_leq_cuts(
-        widths[0], lambda rank: value(0, rank),
-        widths[1], lambda rank: value(1, rank), bound,
+        widths[0],
+        lambda rank: value(0, rank),
+        widths[1],
+        lambda rank: value(1, rank),
+        bound,
     ):
         if len(cuts) >= _SCAN_LIMIT:
             return None
@@ -273,9 +292,13 @@ def _binary_plan(comparison):
             if rank == 0:
                 return ()
             root = groups[i].root
-            return ((i, root.lb + rank, False),) if directions[i]*sign > 0 else ((i, root.ub - rank + 1, True),)
-        return tuple(cut(0, i) + (cut(1, limit + 1) if limit >= 0 else ())
-                     for i, limit in frontier)
+            return (
+                ((i, root.lb + rank, False),)
+                if directions[i] * sign > 0
+                else ((i, root.ub - rank + 1, True),)
+            )
+
+        return tuple(cut(0, i) + (cut(1, limit + 1) if limit >= 0 else ()) for i, limit in frontier)
 
     return CutPlan(tuple(g.root for g in groups), rows(cuts, 1), rows(reverse, -1))
 
@@ -285,20 +308,29 @@ class FixedPairPlan(_ComparisonPlan):
     assignments: tuple
 
     def emit(self, model, *, negate=False):
-        atoms = tuple(model._lit_to_dimacs(lit)
-                      for variable, value in self.assignments
-                      for lit in variable._exact_value_atoms(value))
+        atoms = tuple(
+            model._lit_to_dimacs(lit)
+            for variable, value in self.assignments
+            for lit in variable._exact_value_atoms(value)
+        )
         rows = [tuple(-lit for lit in atoms)] if negate else [(lit,) for lit in atoms]
         return ClauseGroup._from_dimacs_trusted(model, rows)
 
 
 def _mixed_fixed_pair(lhs, rhs):
-    if (lhs.terms or rhs.terms or len(lhs.int_terms) + len(rhs.int_terms) != 2):
+    if lhs.terms or rhs.terms or len(lhs.int_terms) + len(rhs.int_terms) != 2:
         return None
     signed = tuple(lhs.int_terms) + tuple((-weight, var) for weight, var in rhs.int_terms)
     (a, x), (b, y) = signed
-    if not (type(x) is IntVar and type(y) is IntVar and type(a) is int and type(b) is int
-            and a and b and x._binary_primary != y._binary_primary):
+    if not (
+        type(x) is IntVar
+        and type(y) is IntVar
+        and type(a) is int
+        and type(b) is int
+        and a
+        and b
+        and x._binary_primary != y._binary_primary
+    ):
         return None
     if not isinstance(lhs.constant, int) or not isinstance(rhs.constant, int):
         return None
@@ -334,9 +366,19 @@ def hard_ladder_order(constraint):
         return None
     terms = tuple(lhs.int_terms) + tuple((-c, item) for c, item in rhs.int_terms)
     (a, left), (b, right) = terms
-    if (type(a) is not int or type(b) is not int or a not in (-1, 1) or b != -a
-            or left is right or type(left) is not IntVar or type(right) is not IntVar
-            or left._is_view or right._is_view or left._binary_primary or right._binary_primary):
+    if (
+        type(a) is not int
+        or type(b) is not int
+        or a not in (-1, 1)
+        or b != -a
+        or left is right
+        or type(left) is not IntVar
+        or type(right) is not IntVar
+        or left._is_view
+        or right._is_view
+        or left._binary_primary
+        or right._binary_primary
+    ):
         return None
     offset = lhs.constant - rhs.constant
     if op in (">=", ">"):

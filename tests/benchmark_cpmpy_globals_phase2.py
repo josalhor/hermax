@@ -2,6 +2,7 @@
 
 Run twice with the baseline and patched CPMpy checkouts on PYTHONPATH.
 """
+
 from argparse import ArgumentParser
 import csv
 from itertools import product
@@ -78,7 +79,7 @@ def measure(case, scale, unsat, binary):
         export_ms=1000 * (exported - posted),
         load_ms=1000 * (loaded - exported),
         solve_ms=1000 * (solved - loaded),
-        **stats
+        **stats,
     )
 
 

@@ -138,12 +138,14 @@ class _IncrementalCoordinator:
     def route_deltas(self, hard_start: int, soft_start: int) -> None:
         """Push hard/soft changes since offsets into the bound backend."""
         m = self._model
+        if getattr(m, "_semantic", None) is not None and m._semantic.active:
+            return
         hard_from = min(hard_start, self.hard_routed)
         soft_from = min(soft_start, self.soft_routed)
         if m._debug_level >= m.DEBUG_DELTA:
             m._debug(
                 m.DEBUG_DELTA,
-                f"route_deltas mode={self.mode} hard+={max(0, len(m._hard)-hard_from)} soft+={max(0, len(m._soft_store.rows)-soft_from)}",
+                f"route_deltas mode={self.mode} hard+={max(0, len(m._hard) - hard_from)} soft+={max(0, len(m._soft_store.rows) - soft_from)}",
             )
         if self.mode is None:
             return
@@ -196,7 +198,9 @@ class _IncrementalCoordinator:
             ip_solver = solver
         else:
             if solver is None or not callable(solver):
-                raise ValueError("incremental MaxSAT requires a solver class/factory or IPAMIRSolver instance.")
+                raise ValueError(
+                    "incremental MaxSAT requires a solver class/factory or IPAMIRSolver instance."
+                )
             # The coordinator is the single owner of formula replay. Passing
             # the WCNF to replayable solver constructors would load it once
             # there and then load it again through the routing loop below.
@@ -206,10 +210,15 @@ class _IncrementalCoordinator:
                 m._safe_close_backend(ip_solver)
                 raise TypeError("solver callable must return an IPAMIRSolver instance.")
 
-        if any(isinstance(w, float) for w, _ in m._soft_store.rows) and not ip_solver.supports_float_weights:
+        if (
+            any(isinstance(w, float) for w, _ in m._soft_store.rows)
+            and not ip_solver.supports_float_weights
+        ):
             if created:
                 m._safe_close_backend(ip_solver)
-            raise ValueError("Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver.")
+            raise ValueError(
+                "Selected solver does not support native floating-point weights; call set_objective_precision() or choose a compatible solver."
+            )
 
         m._prepare_encoding()
         # Make the backend visible to the allocator while reserving the
@@ -232,7 +241,9 @@ class _IncrementalCoordinator:
             self.close()
             raise
 
-    def _solve_live_sat(self, assumptions: Sequence[int], time_limit: Optional[float]) -> SolveResult:
+    def _solve_live_sat(
+        self, assumptions: Sequence[int], time_limit: Optional[float]
+    ) -> SolveResult:
         """Solve on the bound PySAT instance without discarding its state."""
         assert self.sat_solver is not None
         try:
@@ -318,9 +329,15 @@ class _IncrementalCoordinator:
             self.soft_weight_by_lit[lit] = total
 
     def prepare(
-        self, *, sat_solver_name: str | None, backend: str, solver,
-        solver_kwargs: dict | None, sat_upgrade: str,
-        explicit: bool = False, assumptions: Optional[Sequence[object]] = None,
+        self,
+        *,
+        sat_solver_name: str | None,
+        backend: str,
+        solver,
+        solver_kwargs: dict | None,
+        sat_upgrade: str,
+        explicit: bool = False,
+        assumptions: Optional[Sequence[object]] = None,
     ) -> None:
         """Bind and synchronize the model without searching."""
         m = self._model
@@ -351,8 +368,12 @@ class _IncrementalCoordinator:
             if explicit:
                 raise ValueError("SAT-to-MaxSAT upgrade is disabled.")
             if has_soft:
-                raise ValueError("Model is locked to SAT incremental backend; soft constraints are not allowed after SAT bind.")
-            raise ValueError("Cannot change incremental backend from SAT to MaxSAT without soft constraints.")
+                raise ValueError(
+                    "Model is locked to SAT incremental backend; soft constraints are not allowed after SAT bind."
+                )
+            raise ValueError(
+                "Cannot change incremental backend from SAT to MaxSAT without soft constraints."
+            )
 
         if explicit:
             self._check_binding_options(target, sat_solver_name, solver, solver_kwargs)
@@ -379,7 +400,11 @@ class _IncrementalCoordinator:
             if self.mode == "sat" and sat_solver_name != self.sat_solver_name:
                 raise ValueError("Close the existing solver with close_incremental() first.")
         if self.mode == "maxsat":
-            if solver is not None and solver is not self.solver_factory and solver is not self.ip_solver:
+            if (
+                solver is not None
+                and solver is not self.solver_factory
+                and solver is not self.ip_solver
+            ):
                 raise ValueError("Close the existing solver with close_incremental() first.")
             if solver_kwargs is not None and solver_kwargs != self.solver_kwargs:
                 raise ValueError("Close the existing solver with close_incremental() first.")
@@ -401,8 +426,13 @@ class _IncrementalCoordinator:
 
         m = self._model
         assumptions_dimacs = m._coerce_assumptions(assumptions)
-        self.prepare(sat_solver_name=sat_solver_name, backend=backend,
-                     solver=solver, solver_kwargs=solver_kwargs, sat_upgrade=sat_upgrade)
+        self.prepare(
+            sat_solver_name=sat_solver_name,
+            backend=backend,
+            solver=solver,
+            solver_kwargs=solver_kwargs,
+            sat_upgrade=sat_upgrade,
+        )
 
         if self.mode == "sat":
             return self._solve_live_sat(assumptions_dimacs, time_limit)
@@ -431,7 +461,13 @@ class _IncrementalCoordinator:
             raw_model = self.ip_solver.get_model()
             c = self.ip_solver.get_cost()
             cost = m._format_objective_cost(c + m._objective_constant)
-        return SolveResult(m, status=status, raw_model=raw_model, cost=cost, backend=f"hermax.{self.ip_solver.signature()}")
+        return SolveResult(
+            m,
+            status=status,
+            raw_model=raw_model,
+            cost=cost,
+            backend=f"hermax.{self.ip_solver.signature()}",
+        )
 
 
 def _map_ipamir_status_to_model_status(status) -> str:
