@@ -197,6 +197,28 @@ def test_static_arithmetic_is_opt_in_and_preserves_incremental_compile():
     assert len(adapted.to_cnf().clauses) == len(compiled.clauses)
 
 
+def test_v4_guarded_affine_partitions_are_opt_in_and_bounded():
+    model = Model()
+    model.set_integer_binary_threshold(None)
+    model.set_static_arithmetic(extended=True, v4=True)
+    x = model.int("x", 1, 5)
+    y = model.int("y", -5, 5)
+    guards = [model.bool(f"g{i}") for i in range(3)]
+
+    model &= sum(guards) == 1
+    model &= (2 * y == 2 * x).only_if(guards[0])
+    model &= (y == -x).only_if(guards[1])
+    model &= (y + 1 == x).only_if(guards[2])
+    model &= x + y == 0
+    model.compile()
+
+    assert model._semantic.last["v4_intake_work"] > 0
+    assert model._semantic.last["v4_partition_blocks"] > 0
+    assert len(model._semantic.v4_guarded_rows) == 3
+    result = model.solve()
+    assert result.ok and result[guards[1]]
+
+
 @pytest.mark.parametrize("value", [-1, 5])
 def test_int_out_of_domain_exact_equality_is_a_lazy_contradiction(value):
     model = Model()

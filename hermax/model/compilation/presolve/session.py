@@ -28,7 +28,7 @@ class Session:
         if self.eager and emitter is not None:
             return self.flush(emitter)
 
-    def flush(self, emitter, *, baseline_mask=None):
+    def flush(self, emitter, *, baseline_mask=None, v4_eos=(), v4_guarded=()):
         """emitter(plan,payloads) must finish enforcement, or raise. Never replay a
         partially emitted batch. Planning exceptions leave the original queue.
         Native caller may implement an actual transaction instead of poisoning.
@@ -40,7 +40,12 @@ class Session:
             return None
         snapshot = tuple(self.pending)
         plan = self.facts.plan(
-            [e for e, _ in snapshot], self.policy, eager=self.eager, baseline_mask=baseline_mask
+            [e for e, _ in snapshot],
+            self.policy,
+            eager=self.eager,
+            baseline_mask=baseline_mask,
+            v4_eos=v4_eos,
+            v4_guarded=v4_guarded,
         )
         self.active = True
         try:

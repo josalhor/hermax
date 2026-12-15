@@ -2542,11 +2542,13 @@ class Model:
         rewrite_domains=False,
         simplify_suffix=False,
         prune_affine=False,
+        v4=False,
     ):
         """Enable bounded, opt-in semantic presolve for hard arithmetic.
 
         Existing encodings and SAT IDs remain authoritative. This experimental
-        adapter only captures permanent hard integer/PB assertions.
+        adapter only captures permanent hard integer/PB assertions. ``v4`` enables
+        bounded guarded affine partition analysis and requires ``extended=True``.
         """
         from .compilation.presolve.native_bridge import NativeSemantic, Policy
         from .compilation.presolve.extended import ExtendedSemantic
@@ -2555,6 +2557,8 @@ class Model:
             raise ValueError(
                 "rewrite_domains, simplify_suffix and prune_affine require extended arithmetic intake"
             )
+        if v4 and not extended:
+            raise ValueError("v4 arithmetic analysis requires extended arithmetic intake")
         if (
             self._semantic is not None
             and enabled
@@ -2584,6 +2588,7 @@ class Model:
             rewrite_domains=bool(rewrite_domains),
             simplify_suffix=bool(simplify_suffix),
             prune_affine=bool(prune_affine),
+            v4=bool(v4),
             rounds=8 if extended else 4,
             work=800000 if extended else 150000,
         )

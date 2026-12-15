@@ -5,7 +5,7 @@ importable standalone for mock integration tests. Native APIs are passed as
 explicit bindings (no import or SAT allocation while analyzing a batch).
 """
 
-from .planner import Facts, Policy, Entry, Row, Domain, edge
+from .planner import Policy, Entry, Row, Domain, edge
 from .ladder import Ladder, order_rows
 from .session import Session
 from itertools import islice, chain
@@ -78,16 +78,16 @@ class NativeSemantic:
                     raise ValueError("foreign integer owner")
                 terms.append(("int", x, sgn * a))
             for t in side.terms:
-                a, l = t.coefficient, t.literal
+                a, literal = t.coefficient, t.literal
                 if type(a) is not int:
                     return False
-                if l._model is not model:
+                if literal._model is not model:
                     raise ValueError("foreign literal")
                 a *= sgn
-                if not l.polarity:
+                if not literal.polarity:
                     constant += a
                     a = -a
-                terms.append(("bool", l, a))
+                terms.append(("bool", literal, a))
         # All checks before registering any atoms. Boolean aliases to order cuts
         # are abstracted as independent atoms: weaker, sound outer approximation.
         # No raw Boolean or integer bound is emitted unless a primary order
@@ -195,7 +195,7 @@ class NativeSemantic:
                 changes.setdefault(s, {})[t] = off if q is None else max(q, off)
         return tuple(mask)
 
-    def flush(self, model, *, route=True, bindings=None, identity=None):
+    def flush(self, model, *, route=True, bindings=None, identity=None, v4_eos=(), v4_guarded=()):
         self.check()
         if self.active:
             return
@@ -271,7 +271,12 @@ class NativeSemantic:
             finally:
                 self.emitting = False
 
-        plan = self.session.flush(emit, baseline_mask=self._baseline_mask(model, identity))
+        plan = self.session.flush(
+            emit,
+            baseline_mask=self._baseline_mask(model, identity),
+            v4_eos=v4_eos,
+            v4_guarded=v4_guarded,
+        )
         self.last = plan.stats
         if hasattr(self, "_next_domain_units"):
             self.domain_units.update(self._next_domain_units)

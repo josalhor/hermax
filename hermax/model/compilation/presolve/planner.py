@@ -33,6 +33,7 @@ class Policy:
     # Eager mode uses the same planner, but does not rescan large connected graphs.
     eager_history_rows: int = 16
     eager_work: int = 4000
+    v4: bool = False  # bounded guarded affine partition analysis
 
 
 @dataclass(frozen=True, slots=True)
@@ -384,7 +385,9 @@ class Facts:
                         q.append(j)
         return out, visited, work
 
-    def plan(self, entries, policy=Policy(), *, eager=False, baseline_mask=None):
+    def plan(
+        self, entries, policy=Policy(), *, eager=False, baseline_mask=None, v4_eos=(), v4_guarded=()
+    ):
         es = tuple(entries)
         stats = Counter()
         keep = tuple(True for _ in es)
@@ -504,6 +507,27 @@ class Facts:
         if en.conflict:
             return Plan(self.epoch, es, keep, {}, {}, True, dict(stats))
         narrowed = {i: d for i, d in zip(ids, en.d) if d != self.domains[i]}
+        if policy.v4 and not eager and v4_eos and v4_guarded:
+            from .v4 import Policy as V4Policy, infer as infer_v4
+
+            v4_domains = list(self.domains)
+            for i, d in zip(ids, en.d):
+                v4_domains[i] = d
+            analysis = infer_v4(
+                v4_domains,
+                (e.row for e in tuple(hist) + es if e.hard),
+                eos=v4_eos,
+                guarded=v4_guarded,
+                policy=V4Policy(
+                    work=min(work // 2, 100_000), partitions=True, cover=False, lattice=False
+                ),
+            )
+            stats.update({"v4_" + k: v for k, v in analysis.stats.items()})
+            stats["v4_conflict"] = int(analysis.conflict)
+            if not analysis.conflict:
+                for i, d in enumerate(analysis.domains):
+                    if d != self.domains[i]:
+                        narrowed[i] = d
         stats["values_removed"] = sum(self.domains[i].size - d.size for i, d in narrowed.items())
         # Baseline direct + two-hop order pruning is already in Hermax. We report
         # a legacy cost-control for the order fragment, not just naive all-row cost.

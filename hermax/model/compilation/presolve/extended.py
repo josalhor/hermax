@@ -30,6 +30,8 @@ class ExtendedSemantic(NativeSemantic):
         self._rewrite_stats = Counter()
         self.dirty_families = set()
         self.binary_bits = {}
+        self.v4_guarded_rows = []
+        self._v4_guarded_seen = set()
 
     def register_predicate(self, x, kind, value, dim):
         # Called at the exact definition producer, not at arbitrary model use.
@@ -91,10 +93,10 @@ class ExtendedSemantic(NativeSemantic):
                 return p, 1 if dim == sd else -1
         return None
 
-    def _terms(self, m, c, IntVar):
+    def _terms(self, m, c, IntVar, *, allow_conditions=False):
         # Preserve the existing operand validation boundary. Only immutable plain
         # integer and Boolean terms are accepted. Views/nonlinear objects stay old.
-        if c._conditions or getattr(c, "_compiled", None) is not None:
+        if (c._conditions and not allow_conditions) or getattr(c, "_compiled", None) is not None:
             return None
         if c._op not in ("<=", "<", ">=", ">", "=="):
             return None
@@ -268,7 +270,24 @@ class ExtendedSemantic(NativeSemantic):
             return
         if distinct_type is None:
             from .native_metadata import SemanticDistinct as distinct_type
-        _, _, IntVar, ThresholdLiterals, _ = bindings or self.bindings()
+        PBConstraint, _, IntVar, ThresholdLiterals, _ = bindings or self.bindings()
+        if (
+            self.session.policy.v4
+            and isinstance(c, PBConstraint)
+            and len(c._conditions) == 1
+            and c._op == "=="
+        ):
+            terms = self._terms(m, c, IntVar, allow_conditions=True)
+            if terms is not None:
+                bt, it, constant = terms
+                if not bt and len(it) == 2:
+                    row, _ = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
+                    if row.eq and len(row.a) == 2:
+                        dim = m._lit_to_dimacs(c._conditions[0])
+                        item = (((self._bool(dim), int(dim > 0)),), row)
+                        if item not in self._v4_guarded_seen:
+                            self._v4_guarded_seen.add(item)
+                            self.v4_guarded_rows.append(item)
         # IntRelation exposes mutable public metadata: never infer from it.
         # Only the producer-tagged, unmodified positive distinct group is trusted.
         if (
@@ -303,7 +322,7 @@ class ExtendedSemantic(NativeSemantic):
                 continue
             r, _ = self._row(
                 m,
-                [(w, m._lit_to_dimacs(l)) for l, w in zip(ls, ws)],
+                [(w, m._lit_to_dimacs(literal)) for literal, w in zip(ls, ws)],
                 [],
                 -b,
                 op,
@@ -330,7 +349,25 @@ class ExtendedSemantic(NativeSemantic):
             for i in sorted(self.dirty_families):
                 self.representations.partition(i, self.families[i])
             self.dirty_families.clear()
-            p = super().flush(m, route=route, bindings=b, identity=identity)
+            eos = ()
+            guarded = ()
+            if self.session.policy.v4:
+                eos = tuple(
+                    tuple((self._bool(dim), int(dim > 0)) for dim in group)
+                    for group in m._structure_facts.eo.groups
+                    if len(group) >= 2
+                )
+                from .v4 import Guarded
+
+                guarded = tuple(Guarded(guards, row) for guards, row in self.v4_guarded_rows)
+            p = super().flush(
+                m,
+                route=route,
+                bindings=b,
+                identity=identity,
+                v4_eos=eos,
+                v4_guarded=guarded,
+            )
         except BaseException:
             if not self.session.poisoned:
                 del self.session.pending[n:]
@@ -374,8 +411,11 @@ class ExtendedSemantic(NativeSemantic):
         saved = 0
         charged = 0
         proposals = []
+
         # Existing facts may have been derived in an earlier batch without CNF units.
-        effective = lambda i: plan.narrowed.get(i, f.domains[i])
+        def effective(i):
+            return plan.narrowed.get(i, f.domains[i])
+
         for idx, (take, e, c) in enumerate(zip(plan.keep, plan.entries, payloads)):
             if not take or e.order or c is None:
                 continue
@@ -509,7 +549,10 @@ class ExtendedSemantic(NativeSemantic):
         from .suffix import simplify_suffix, bit_fixed
 
         f = self.session.facts
-        eff = lambda i: plan.narrowed.get(i, f.domains[i])
+
+        def eff(i):
+            return plan.narrowed.get(i, f.domains[i])
+
         # Bounded by actual new clause stream, not the size of declared domains.
         work = 0
         dims = set()
