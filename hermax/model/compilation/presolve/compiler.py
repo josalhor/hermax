@@ -3,6 +3,7 @@
 from collections import defaultdict, Counter
 from .emitter import NativeEmitter, Entry, Row, Domain, edge, Ladder
 from .planner import Policy
+from .kernels import comparison_bounds
 from .semantic import Representations, Predicate
 
 
@@ -181,9 +182,7 @@ class SemanticCompiler(NativeEmitter):
                     w = -w
                 a.append((b, w))
         a.extend((i, w) for i, w in linear.items() if w)
-        lo = -c + int(op == ">") if op in (">=", ">", "==") else None
-        hi = -c - int(op == "<") if op in ("<=", "<", "==") else None
-        return Row.make(a, lo, hi)
+        return Row.make(a, *comparison_bounds(op, -c))
 
     def _guarded_entry(self, m, c, bindings, terms=None):
         """Capture a positive hard implication without learning its consequent."""
@@ -835,7 +834,7 @@ class SemanticCompiler(NativeEmitter):
         Soft/inspected formulas, Boolean terms and derived views stay native.
         """
         from ...expressions import PBExpr
-        from .local_affine import simplify_affine
+        from .queries import simplify_affine
 
         PBConstraint, ClauseGroup, IntVar, _, _ = bindings
         if (
@@ -853,7 +852,8 @@ class SemanticCompiler(NativeEmitter):
             i = id(x)
             merged[i] = (x, a + (merged[i][1] if i in merged else 0))
         result = simplify_affine(
-            [(i, a, x.lb, x.ub) for i, (x, a) in merged.items() if a],
+            tuple((i, a) for i, (x, a) in merged.items() if a),
+            {i: Domain(x.lb, x.ub) for i, (x, a) in merged.items() if a},
             payload._op, -constant,
         )
         if result is None:

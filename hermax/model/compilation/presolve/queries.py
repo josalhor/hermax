@@ -7,7 +7,7 @@ from collections import defaultdict
 from math import lcm
 from fractions import Fraction
 
-from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality
+from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality, comparison_bounds
 
 
 def interval_bounds(terms, domains, known=None):
@@ -24,6 +24,25 @@ def classify(row, lo, hi):
     if (row.lo is not None and hi < row.lo) or (row.hi is not None and lo > row.hi):
         return "FALSE"
     return "TRUE" if covers_bounds(lo, hi, row.lo, row.hi) else "UNKNOWN"
+
+
+def simplify_affine(terms, domains, op, rhs):
+    """Exact local cofactor under declared domains; no inferred premises."""
+    from .engine import Row
+    lo, hi = activity(terms, domains)
+    lower, upper = comparison_bounds(op, rhs)
+    answer = classify(Row(terms, lower, upper), lo, hi)
+    if answer != "UNKNOWN":
+        return (answer == "TRUE") != (op == "!=")
+    if op in ("==", "!="):
+        return None
+    sign, demand = (1, lower-lo) if lower is not None else (-1, hi-upper)
+    if not any(domains[i].size > 1 and abs(a) > demand for i, a in terms):
+        return None
+    reduced = tuple((i, (min(abs(a), demand) * (1 if a > 0 else -1)
+                         if domains[i].size > 1 else a)) for i, a in terms)
+    base = activity(((i, sign*a) for i, a in reduced), domains)[0]
+    return reduced, ">=" if sign == 1 else "<=", sign*(base+demand)
 
 
 def sides(row):

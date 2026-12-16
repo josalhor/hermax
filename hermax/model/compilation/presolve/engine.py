@@ -14,7 +14,7 @@ from .queries import interval_bounds, classify, WitnessBounds
 from .kernels import (
     Budget, Exhausted, activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
     intersect_bounds, isolate, linear_congruence, other_gcds,
-    learn_equality, reduce_query, remember, residual_bounds, permutation_support,
+    learn_equality, reduce_query, remember, box_parts, residuals, permutation_support, rearrangement_bounds,
 )
 
 
@@ -212,6 +212,10 @@ class Engine(Budget):
                 members = set(v)
                 for r in self.rows.values():
                     self.tick(1 + len(r.a))
+                    if 2 <= len(r.a) <= 32:
+                        self._permutation_activity(r, v, members, union)
+                        if self.conflict:
+                            return
                     if (not r.eq or len(r.a) != len(v) or r in self._permutation_queries
                             or any(i not in members for i, _ in r.a)
                             or not bounded_equality(r, 10, self.eq_bits)):
@@ -222,26 +226,39 @@ class Engine(Budget):
                     if max(co) - min(co) <= 2 * len(v):
                         continue
                     self._permutation_queries.add(r)
-                    left = min(120000, self.limit - self.work)
-
-                    def tick(n):
-                        nonlocal left
-                        if n > left:
-                            raise Exhausted
-                        self.tick(n)
-                        left -= n
-
+                    meter = Budget(min(120000, self.limit-self.work))
                     try:
-                        support = permutation_support(r.a, self.d, union, r.lo, tick)
+                        support = permutation_support(r.a, self.d, union, r.lo, meter.tick)
                     except Exhausted:
                         self.stats["permutation_exhausted"] += 1
                         break
+                    finally:
+                        self.tick(meter.work)
                     self.stats["permutation_queries"] += 1
                     for i, vals in support:
                         self.set_domain(i, vals=vals, why=("permutation equality", r))
                         if self.conflict:
                             return
                     break
+
+    def _permutation_activity(self, row, variables, members, values):
+        weights = {i: a for i, a in row.a if i in members}
+        if len(weights) < 2 or (len(weights) == len(variables) and len(set(weights.values())) == 1):
+            return  # The ordinary permutation-sum row already covers this case.
+        self.tick(len(variables)**2 + len(row.a))
+        lo, hi = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
+        parts = [*box_parts(((i, a) for i, a in row.a if i not in members), self.d),
+                 (None, lo, hi)]
+        proposals = residuals(row, parts)
+        if proposals is None:
+            self.fail(("permutation activity", row))
+            return
+        for key, L, U in proposals:
+            if key is not None:
+                i, a = key
+                self.set_domain(i, *isolate(a, L, U), why=("permutation activity", row))
+                if self.conflict:
+                    return
 
     def _insert(self, r, why):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
@@ -328,20 +345,12 @@ class Engine(Budget):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
             self.fail(('gcd', r))
             return
-        mn, mx = self.activity(r.a)
-        if r.lo is not None and mx < r.lo or (r.hi is not None and mn > r.hi):
+        proposals = residuals(r, box_parts(r.a, self.d))
+        if proposals is None:
             self.fail(('activity', r))
             return
-        proposals = []
-        for i, a in r.a:
-            d = self.d[i]
-            vmin = a * (d.lo if a > 0 else d.hi)
-            vmax = a * (d.hi if a > 0 else d.lo)
-            lower, upper = residual_bounds(r.lo, r.hi, mn, mx, vmin, vmax)
-            lo, hi = isolate(a, lower, upper)
-            proposals.append((i, lo, hi))
-        for i, lo, hi in proposals:
-            self.set_domain(i, lo, hi, why=r)
+        for (i, a), lo, hi in proposals:
+            self.set_domain(i, *isolate(a, lo, hi), why=r)
             if self.conflict:
                 return
         # In rank coordinates x = origin + step*k, the other coefficients
@@ -401,8 +410,7 @@ class Engine(Budget):
                     y, rem = divmod(r.lo - a * x, b)
                     if rem == 0 and dj.lo <= y <= dj.hi and (y-dj.lo) % dj.step == 0 and (other is None or y in other):
                         p.append((x, y))
-                self.set_domain(i, vals=[x for x, y in p], why=('binary', r))
-                self.set_domain(j, vals=[y for x, y in p], why=('binary', r))
+                self._pair_support(i, j, p, ('binary', r))
 
     def _table(self, x, y, pairs):
         self.tick(len(pairs) + self.d[x].size if self.d[x].vals is not None else len(pairs))
@@ -421,13 +429,27 @@ class Engine(Budget):
             and (ys is None or b in ys)
             and (x != y or a == b)
         ]
-        self.set_domain(x, vals=[a for a, b in p], why=("table", x, y))
-        self.set_domain(y, vals=[b for a, b in p], why=("table", x, y))
+        self._pair_support(x, y, p, ("table", x, y))
+
+    def _pair_support(self, x, y, pairs, why):
+        self.set_domain(x, vals=[a for a, b in pairs], why=why)
+        self.set_domain(y, vals=[b for a, b in pairs], why=why)
 
     def _modular(self, p, fill=64):
         # Work in original x coordinates. Include known fixed residues as
         # singleton equations. Drop overly dense rows (sound relaxation).
         basis = {}
+
+        def cancel(a, b, j, v):
+            q, c = basis[j]
+            self.tick(len(q))
+            for k, u in q.items():
+                t = (a.get(k, 0) - v*u) % p
+                if t:
+                    a[k] = t
+                else:
+                    a.pop(k, None)
+            return (b-v*c) % p
 
         def insert(a, b):
             while a:
@@ -438,15 +460,7 @@ class Engine(Budget):
                     inv = pow(v, -1, p)
                     basis[i] = ({j: c * inv % p for j, c in a.items()}, b * inv % p)
                     return
-                q, c = basis[i]
-                self.tick(len(q))
-                b = (b - v * c) % p
-                for j, u in q.items():
-                    t = (a.get(j, 0) - v * u) % p
-                    if t:
-                        a[j] = t
-                    elif j in a:
-                        del a[j]
+                b = cancel(a, b, i, v)
                 if len(a) > fill:
                     return
             if b % p:
@@ -477,15 +491,7 @@ class Engine(Budget):
                 v = a.get(j, 0)
                 if not v:
                     continue
-                q, c = basis[j]
-                self.tick(len(q))
-                b = (b - v * c) % p
-                for k, u in q.items():
-                    t = (a.get(k, 0) - v * u) % p
-                    if t:
-                        a[k] = t
-                    elif k in a:
-                        del a[k]
+                b = cancel(a, b, j, v)
                 if len(a) > fill:
                     break
             else:

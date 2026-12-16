@@ -152,16 +152,16 @@ def other_gcds(terms, column=1):
 
 def activity(terms, domains):
     """Exact interval hull for a sparse affine expression."""
-    lo = hi = 0
-    for i, a in terms:
-        d = domains[i]
-        lo += a * (d.lo if a >= 0 else d.hi)
-        hi += a * (d.hi if a >= 0 else d.lo)
-    return lo, hi
+    return part_bounds(box_parts(terms, domains))
 
 
 def ceildiv(a, b):
     return -((-a) // b)
+
+
+def comparison_bounds(op, rhs):
+    return (rhs + int(op == ">") if op in (">=", ">", "==", "!=") else None,
+            rhs - int(op == "<") if op in ("<=", "<", "==", "!=") else None)
 
 
 def isolate(a, lo, hi):
@@ -177,6 +177,39 @@ def residual_bounds(lo, hi, total_lo, total_hi, part_lo, part_hi):
     """Necessary interval for a component of a sum, using one activity snapshot."""
     return (None if lo is None else lo - (total_hi - part_hi),
             None if hi is None else hi - (total_lo - part_lo))
+
+
+def box_parts(terms, domains):
+    """Independent affine contributions, with their original restriction keys."""
+    for i, a in terms:
+        d = domains[i]
+        yield (i, a), a*(d.lo if a >= 0 else d.hi), a*(d.hi if a >= 0 else d.lo)
+
+
+def part_bounds(parts):
+    lo = hi = 0
+    for _, lower, upper in parts:
+        lo += lower
+        hi += upper
+    return lo, hi
+
+
+def residuals(row, parts):
+    """Necessary restrictions on disjoint contributions from one activity snapshot.
+
+    Keys may identify individual columns or correlated blocks. None indicates
+    conflict; otherwise yield only restrictions stronger than the snapshot.
+    """
+    parts = tuple(parts)
+    mn, mx = part_bounds(parts)
+    if (row.lo is not None and mx < row.lo) or (row.hi is not None and mn > row.hi):
+        return None
+    def restrictions():
+        for key, lo, hi in parts:
+            L, U = residual_bounds(row.lo, row.hi, mn, mx, lo, hi)
+            if not covers_bounds(lo, hi, L, U):
+                yield key, L, U
+    return restrictions()
 
 
 def intersect_bounds(lo, hi, other_lo, other_hi):
@@ -267,6 +300,12 @@ def coeff(items):
     return tuple(sorted(((i, a) for i, a in z.items() if a)))
 
 
+def rearrangement_bounds(ordered_coefficients, ordered_values):
+    """Exact extrema over all permutations (ignoring per-column holes)."""
+    return (sum(a*v for a, v in zip(ordered_coefficients, reversed(ordered_values))),
+            sum(a*v for a, v in zip(ordered_coefficients, ordered_values)))
+
+
 def permutation_support(terms, domains, values, rhs, tick):
     """Exact supports for an affine equality over a permutation.
 
@@ -295,8 +334,8 @@ def permutation_support(terms, domains, values, rhs, tick):
                     s.add(value)
             return
         c = suffix[k]
-        if not (sum(a*v for a, v in zip(c, reversed(remaining))) <= target
-                <= sum(a*v for a, v in zip(c, remaining))):
+        lo, hi = rearrangement_bounds(c, remaining)
+        if not lo <= target <= hi:
             return
         for j, value in enumerate(remaining):
             if value not in allowed[k]:
