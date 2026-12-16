@@ -64,3 +64,28 @@ def test_sparse_function_rewrite_preserves_every_supported_pair(signed):
     m &= x >= 20
     r = m.solve()
     assert r.ok and r[x] >= 20 and r[x]**2 == r[y]**2 + 192
+
+
+def test_correlated_piecewise_outputs_narrow_common_source():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x = m.int("x", 0, 6)
+    y, z = (m.int(n, 0, 60) for n in ("y", "z"))
+    fvals = (0, 2, 1, 4, 3, 6, 5)
+    gvals = (5, 4, 3, 2, 1, 0, 6)
+    f = x.piecewise(base_value=10*fvals[0], steps={i: 10*fvals[i] for i in range(1, 7)})
+    g = x.piecewise(base_value=10*gvals[0], steps={i: 10*gvals[i] for i in range(1, 7)})
+    m &= f == y
+    m &= g == z
+    m &= y+z == 60
+    m.compile()
+    facts = m._semantic.session.facts
+    assert facts.domains[m._semantic.owners["int", id(x)]].small(10) == (1, 3, 5)
+    cnf = m.to_cnf()
+    assert cnf.nv <= 1485
+    assert len(cnf.clauses) <= 4194
+    for i in range(7):
+        r = m.solve(assumptions=[x == i])
+        assert r.ok == (fvals[i]+gvals[i] == 6)
+        if r.ok:
+            assert r[y] == 10*fvals[i] and r[z] == 10*gvals[i]

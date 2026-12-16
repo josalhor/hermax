@@ -50,14 +50,14 @@ class SharedArithmeticTests(unittest.TestCase):
         facts.record_distinct((1, 2))
         pending = ((2, 3), (0, 1))
         atoms = {0}
-        _, selected, _ = facts._select_relations(atoms, 100, pending)
+        selected, _ = facts._select_relations(atoms, 100, pending)
         self.assertEqual(atoms, {0, 1, 2, 3})
-        self.assertEqual(set(selected), {(0, 1), (1, 2), (2, 3)})
+        self.assertEqual(set(selected), {((0, 1), None), ((1, 2), None), ((2, 3), None)})
         for budget in range(50):
             atoms = {0}
-            _, selected, work = facts._select_relations(atoms, budget, pending)
+            selected, work = facts._select_relations(atoms, budget, pending)
             self.assertLessEqual(work, budget)
-            self.assertTrue(all(set(v) <= atoms for v in selected))
+            self.assertTrue(all(set(v) <= atoms for v, _ in selected))
         plan = facts.plan([Entry(Row.make({0: 1}, 0, 0))], Policy(finite=True),
                           pending_distinct=pending)
         self.assertFalse(plan.conflict)
@@ -74,16 +74,15 @@ class SharedArithmeticTests(unittest.TestCase):
         facts.record_table(1, 2, ((0, 0), (1, 2)))
         facts.record_distinct((2, 3))
         before = tuple(facts.relations)
-        tables, distinct, work = facts._select_relations({1}, 100, ((3, 4),))
-        self.assertEqual(tables, [(1, 2, ((0, 0), (1, 2)))])
-        self.assertEqual(distinct, [(0, 1), (2, 3), (3, 4)])
+        relations, work = facts._select_relations({1}, 100, ((3, 4),))
+        self.assertEqual(relations, [((0, 1), None), ((1, 2), ((0, 0), (1, 2))),
+                                     ((2, 3), None), ((3, 4), None)])
         self.assertEqual(tuple(facts.relations), before)
         for limit in range(25):
             atoms = {1}
-            ts, ds, work = facts._select_relations(atoms, limit, ((3, 4),))
+            relations, work = facts._select_relations(atoms, limit, ((3, 4),))
             self.assertLessEqual(work, limit)
-            self.assertTrue(all(set(t[:2]) <= atoms for t in ts))
-            self.assertTrue(all(set(d) <= atoms for d in ds))
+            self.assertTrue(all(set(members) <= atoms for members, _ in relations))
         self.assertEqual(tuple(facts.relations), before)
 
     def test_relation_selection_independent_of_unrelated_history(self):
@@ -97,17 +96,16 @@ class SharedArithmeticTests(unittest.TestCase):
         facts.record_distinct((1, 2))
         facts.record_table(2, 3, ((0, 0), (1, 1)))
         selected = {0}
-        tables, distinct, work = facts._select_relations(selected, 50)
+        relations, work = facts._select_relations(selected, 50)
         self.assertEqual(selected, {0, 1, 2, 3})
-        self.assertEqual([t[:2] for t in tables], [(0, 1), (2, 3)])
-        self.assertEqual(distinct, [(1, 2)])
+        self.assertEqual([v for v, p in relations if p is not None], [(0, 1), (2, 3)])
+        self.assertEqual([v for v, p in relations if p is None], [(1, 2)])
         self.assertLess(work, 50)
         for budget in range(15):
             atoms = {0}
-            tables, distinct, work = facts._select_relations(atoms, budget)
+            relations, work = facts._select_relations(atoms, budget)
             self.assertLessEqual(work, budget)
-            self.assertTrue(all(x in atoms and y in atoms for x, y, _ in tables))
-            self.assertTrue(all(set(v) <= atoms for v in distinct))
+            self.assertTrue(all(set(v) <= atoms for v, _ in relations))
         plan = facts.plan([Entry(Row.make({0: 1}, 1, 1))], Policy(finite=True))
         self.assertFalse(plan.conflict)
         self.assertEqual(plan.narrowed[1].lo, 2)
