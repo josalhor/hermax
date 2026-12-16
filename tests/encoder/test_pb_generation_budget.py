@@ -1,4 +1,5 @@
 """State preflight and bounded clause sink."""
+
 import itertools
 
 import pytest
@@ -124,9 +125,9 @@ def test_clause_budget_applies_to_every_native_encoder(encoder):
     clauses, _ = encode(encoder=encoder)
     with Solver(name="g4", bootstrap_with=clauses) as solver:
         for values in itertools.product([False, True], repeat=4):
-            assert solver.solve(
-                assumptions=[i if v else -i for i, v in enumerate(values, 1)]
-            ) == (sum(w * v for w, v in zip([2, 3, 4, 5], values)) <= 7)
+            assert solver.solve(assumptions=[i if v else -i for i, v in enumerate(values, 1)]) == (
+                sum(w * v for w, v in zip([2, 3, 4, 5], values)) <= 7
+            )
 
 
 def test_external_counter_against_exhaustive_prefix_sums():
@@ -154,33 +155,18 @@ def test_external_counter_against_exhaustive_prefix_sums():
                         expected += value < bound <= value + remaining
                     else:
                         expected += value <= bound <= value + remaining
-            assert (
-                integer_native.count_states(weights, bound, comparator, 0) == expected
-            )
+            assert integer_native.count_states(weights, bound, comparator, 0) == expected
 
 
 def test_counter_normalization_and_large_numeric_ranges():
     weights = [2, 3, 5, 7]
     for cmp in [integer_native.LEQ, integer_native.GEQ, integer_native.BOTH]:
         expected = integer_native.count_states(weights, 8, cmp, 0)
-        assert (
-            integer_native.count_states(list(reversed(weights)), 8, cmp, 0) == expected
-        )
-        assert (
-            integer_native.count_states([6 * w for w in weights], 48, cmp, 0)
-            == expected
-        )
-    assert (
-        integer_native.count_states(
-            [6 * w for w in weights], 49, integer_native.BOTH, 0
-        )
-        == 0
-    )
+        assert integer_native.count_states(list(reversed(weights)), 8, cmp, 0) == expected
+        assert integer_native.count_states([6 * w for w in weights], 48, cmp, 0) == expected
+    assert integer_native.count_states([6 * w for w in weights], 49, integer_native.BOTH, 0) == 0
     large = [1 << shift for shift in [0, 10, 20, 30, 40, 50] for _ in range(10)]
-    assert (
-        integer_native.count_states(large, sum(large) // 2, integer_native.LEQ, 20_000)
-        < 20_000
-    )
+    assert integer_native.count_states(large, sum(large) // 2, integer_native.LEQ, 20_000) < 20_000
 
 
 @pytest.mark.parametrize("weights", [[0], [-1], [2**62, 2**62]])

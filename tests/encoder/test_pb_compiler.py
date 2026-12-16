@@ -4,13 +4,14 @@ from hermax.encoder import PBCompiler, PBItem
 from hermax.encoder.pbamo import PBAMOEnc
 from hermax.internal.kmerge import KMergeConfig, PBConstraintStub
 
+
 class TestPBEagerLearning(unittest.TestCase):
     def test_eager_amo_learning(self):
         """
         Scenario:
         1. C1 is an AMO: x1 + x2 + x3 <= 1
         2. C2 is a weighted PB overlapping with C1: 10*x1 + 10x2 + 10x3 + 5*y <= 25
-        
+
         Expectation:
         When compiling C2, the PBCompiler should ALREADY know that {x1, x2, x3} is an AMO,
         even if it wasn't in the global groups initially.
@@ -20,53 +21,52 @@ class TestPBEagerLearning(unittest.TestCase):
                 lits=[1, 2, 3],
                 bound=1,
                 cmp_op="<=",
-                weights=None  # Implicit cardinality
+                weights=None,  # Implicit cardinality
             ),
-            PBItem(
-                lits=[1, 2, 3, 4],
-                weights=[10, 10, 10, 5],
-                bound=25,
-                cmp_op="<="
-            )
+            PBItem(lits=[1, 2, 3, 4], weights=[10, 10, 10, 5], bound=25, cmp_op="<="),
         ]
-        
-        global_amo = [] # Empty initially
+
+        global_amo = []  # Empty initially
         global_eo = []
         top_id = 10
-        
+
         # We patch auto_leq and partition_constraints where they are USED by PBCompiler
-        with patch("hermax.encoder.pb.PBAMOEnc.auto_leq") as mock_leq, \
-             patch("hermax.encoder.pb.partition_constraints") as mock_partition:
-            
+        with (
+            patch("hermax.encoder.pb.PBAMOEnc.auto_leq") as mock_leq,
+            patch("hermax.encoder.pb.partition_constraints") as mock_partition,
+        ):
             # Force partitioner to return singletons (disabling K-MERGE for this test)
             mock_partition.return_value = [[0], [1]]
-            
+
             mock_cnf = MagicMock()
             mock_cnf.nv = top_id
             mock_cnf.clauses = []
             mock_leq.return_value = mock_cnf
-            
+
             PBCompiler.compile_batch(items, global_amo, global_eo, top_id)
-            
+
             # Check calls
             self.assertEqual(mock_leq.call_count, 2)
-            
+
             # Call 1: The AMO itself
             # call1_args = mock_leq.call_args_list[0]
             # Call 2: The weighted PB
             call2_kwargs = mock_leq.call_args_list[1].kwargs
-            
+
             # EAGER LEARNING CHECK:
             # The second call should have {1, 2, 3} in its amo_groups
             passed_amo_groups = call2_kwargs.get("amo_groups", [])
-            
+
             amo_found = False
             for group in passed_amo_groups:
                 if set(group) == {1, 2, 3}:
                     amo_found = True
                     break
-            
-            self.assertTrue(amo_found, "The weighted PB was compiled without knowledge of the previous AMO in the same batch!")
+
+            self.assertTrue(
+                amo_found,
+                "The weighted PB was compiled without knowledge of the previous AMO in the same batch!",
+            )
 
     def test_kmerge_config_is_forwarded_to_partition_and_encoder(self):
         items = [
@@ -85,8 +85,10 @@ class TestPBEagerLearning(unittest.TestCase):
             safe_min_mean_term_len_floor=0.0,
         )
 
-        with patch("hermax.encoder.pb.partition_constraints") as mock_partition, \
-             patch("hermax.encoder.pb.PBAMOEnc.multi_leq") as mock_multi:
+        with (
+            patch("hermax.encoder.pb.partition_constraints") as mock_partition,
+            patch("hermax.encoder.pb.PBAMOEnc.multi_leq") as mock_multi,
+        ):
             mock_partition.return_value = [[0, 1]]
             mock_cnf = MagicMock()
             mock_cnf.nv = 10
@@ -123,8 +125,10 @@ class TestPBEagerLearning(unittest.TestCase):
             safe_min_mean_term_len_floor=0.0,
         )
 
-        with patch("hermax.encoder.pb.partition_constraints") as mock_partition, \
-             patch("hermax.encoder.pb.PBAMOEnc.multi_leq") as mock_multi:
+        with (
+            patch("hermax.encoder.pb.partition_constraints") as mock_partition,
+            patch("hermax.encoder.pb.PBAMOEnc.multi_leq") as mock_multi,
+        ):
             mock_partition.return_value = [[0, 1, 2]]
             mock_cnf = MagicMock()
             mock_cnf.nv = 10
@@ -160,6 +164,7 @@ class TestPBEagerLearning(unittest.TestCase):
         )
         for clause in ([-1, -2], [-1, -3], [-1, -4], [-2, -3]):
             self.assertIn(clause, cnf.clauses)
+
 
 if __name__ == "__main__":
     unittest.main()

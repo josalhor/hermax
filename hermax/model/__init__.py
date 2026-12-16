@@ -1,17 +1,45 @@
 from __future__ import annotations
 from .expressions import (
-    sum_expr, ClauseGroup, IntRelation, Clause, Literal, Term,
-    AbsExpr, DivExpr, ModExpr, ScaleExpr, MaxExpr, PBExpr, PBConstraint
+    sum_expr,
+    ClauseGroup,
+    IntRelation,
+    Clause,
+    Literal,
+    Term,
+    AbsExpr,
+    DivExpr,
+    ModExpr,
+    ScaleExpr,
+    MaxExpr,
+    PBExpr,
+    PBConstraint,
 )
-from .encoders import EncodingEvent, EncodingProfile
-from .core import SolveResult, SoftRef, Model
-from ._incremental_counting import IncrementalCount
-from ._objective import ObjectiveTerm
+from .compilation.encoders import EncodingEvent, EncodingProfile
+from .compilation.boundary import MaterializationError
+from .core import STAR, SolveResult, SoftRef, Model
+from .compilation.incremental_counting import IncrementalCount
+from .objective.operations import ObjectiveTerm
+from .globals.partial_integer import PartialInt
 from .variables import (
-    IntSetVar, EnumVar, IntVar, IntervalVar, BoolVector, EnumVector,
-    IntSetVector, IntVector, BoolDict, EnumDict, IntDict, IntSetDict,
-    IntMatrixView, BoolMatrixView, EnumMatrixView, IntMatrix,
-    BoolMatrix, EnumMatrix, AssignmentView
+    IntSetVar,
+    EnumVar,
+    IntVar,
+    IntervalVar,
+    BoolVector,
+    EnumVector,
+    IntSetVector,
+    IntVector,
+    BoolDict,
+    EnumDict,
+    IntDict,
+    IntSetDict,
+    IntMatrixView,
+    BoolMatrixView,
+    EnumMatrixView,
+    IntMatrix,
+    BoolMatrix,
+    EnumMatrix,
+    AssignmentView,
 )
 
 __all__ = [
@@ -30,10 +58,13 @@ __all__ = [
     "PBConstraint",
     "EncodingEvent",
     "EncodingProfile",
+    "MaterializationError",
     "SolveResult",
     "SoftRef",
     "ObjectiveTerm",
     "Model",
+    "STAR",
+    "PartialInt",
     "IncrementalCount",
     "IntSetVar",
     "EnumVar",

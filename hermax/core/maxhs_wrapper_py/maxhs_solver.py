@@ -24,7 +24,7 @@ class MaxHSSolver(ReplayFormulaSolverBase):
 
     @classmethod
     def version(cls):
-        return 'source:2022'
+        return "source:2022"
 
     nonunit_soft_policy = "store"
 
@@ -38,8 +38,7 @@ class MaxHSSolver(ReplayFormulaSolverBase):
     def __init__(self, formula: Optional[WCNF] = None, *args, **kwargs):
         if not self.is_available():
             raise RuntimeError(
-                "MaxHS native module is not available in this build "
-                "(likely built without CPLEX)."
+                "MaxHS native module is not available in this build (likely built without CPLEX)."
             )
         backend = _import_backend()
         self._backend_ctor = backend.MaxHS

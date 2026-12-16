@@ -89,4 +89,3 @@ class WeightedCNF:
             if not any(_lit_true(lit, assignment) for lit in cl):
                 total += int(w)
         return total
-

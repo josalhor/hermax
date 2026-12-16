@@ -13,10 +13,10 @@ def test_intvector_lazy_aggregate_exprs_realize_for_all_kinds():
     e_lb = v.lower_bound(name="lb")
 
     # Force realization of all lazy aggregate kinds via comparisons.
-    m &= (e_max <= 4)
-    m &= (e_min >= 1)
-    m &= (e_ub <= 5)
-    m &= (e_lb >= 0)
+    m &= e_max <= 4
+    m &= e_min >= 1
+    m &= e_ub <= 5
+    m &= e_lb >= 0
 
     # Also exercise bound properties from constructor branches.
     assert e_max.lb == 0 and e_max.ub == 5

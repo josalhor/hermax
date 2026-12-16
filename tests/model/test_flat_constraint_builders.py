@@ -21,10 +21,16 @@ def test_large_reified_lexicographic_comparison_compiles_without_recursive_conju
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b in [(0, 0), (0, 1), (1, 0), (1, 1)]:
             av, bv = [0] * 999 + [a], [0] * 999 + [b]
-            fixed = [lit for vector, values in [(left, av), (right, bv)]
-                     for item, value in zip(vector, values) for lit in _fixed(m, item, value)]
+            fixed = [
+                lit
+                for vector, values in [(left, av), (right, bv)]
+                for item, value in zip(vector, values)
+                for lit in _fixed(m, item, value)
+            ]
             for on in [False, True]:
-                assert solver.solve(assumptions=fixed + [flag.id if on else -flag.id]) is (on == (av < bv))
+                assert solver.solve(assumptions=fixed + [flag.id if on else -flag.id]) is (
+                    on == (av < bv)
+                )
 
 
 @pytest.mark.parametrize("target", ["relation", "pb", "global"])
@@ -48,9 +54,13 @@ def test_clause_implication_builders_preserve_truth_when_reified(target, size):
     assert (m._top_id(), len(m._hard)) == before
     m &= condition
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, active_position, on in itertools.product(range(3), range(3), [-1, 0, size - 1], [False, True]):
+        for a, b, active_position, on in itertools.product(
+            range(3), range(3), [-1, 0, size - 1], [False, True]
+        ):
             fixed = _fixed(m, x, a) + _fixed(m, y, b)
-            fixed.extend(flag.id if i == active_position else -flag.id for i, flag in enumerate(flags))
+            fixed.extend(
+                flag.id if i == active_position else -flag.id for i, flag in enumerate(flags)
+            )
             fixed.append(indicator.id if on else -indicator.id)
             expected = not (size and active_position >= 0) or truth(a, b)
             assert solver.solve(assumptions=fixed) is (on == expected)
@@ -65,7 +75,11 @@ def test_reified_lexicographic_comparison_matches_every_small_assignment(size):
     values = list(itertools.product([-1, 0], repeat=size))
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b, on in itertools.product(values, values, [False, True]):
-            fixed = [lit for vector, chosen in [(left, a), (right, b)]
-                     for item, value in zip(vector, chosen) for lit in _fixed(m, item, value)]
+            fixed = [
+                lit
+                for vector, chosen in [(left, a), (right, b)]
+                for item, value in zip(vector, chosen)
+                for lit in _fixed(m, item, value)
+            ]
             fixed.append(flag.id if on else -flag.id)
             assert solver.solve(assumptions=fixed) is (on == (a < b))

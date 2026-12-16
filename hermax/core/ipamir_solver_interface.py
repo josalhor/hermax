@@ -24,12 +24,13 @@ from hermax.core.time_limits import validate_time_limit
 
 class SolveStatus(IntEnum):
     """Solver status codes, aligned with IPAMIR C API."""
-    INTERRUPTED = 0   # Interrupted without a feasible solution
-    INTERRUPTED_SAT = 10          # Interrupted with a feasible solution (not proven optimal)
-    UNSAT = 20        # Proven unsatisfiable
-    OPTIMUM = 30      # Proven optimal
-    ERROR = 40        # Solver in an error state
-    UNKNOWN = 60      # Internal state before first solve
+
+    INTERRUPTED = 0  # Interrupted without a feasible solution
+    INTERRUPTED_SAT = 10  # Interrupted with a feasible solution (not proven optimal)
+    UNSAT = 20  # Proven unsatisfiable
+    OPTIMUM = 30  # Proven optimal
+    ERROR = 40  # Solver in an error state
+    UNKNOWN = 60  # Internal state before first solve
 
 
 def is_feasible(st: SolveStatus) -> bool:
@@ -74,7 +75,6 @@ class IPAMIRSolver(abc.ABC):
         used internally by the backend.
         """
         return "unknown"
-
 
     def add_clauses(self, clauses) -> None:
         """Add hard clauses from an iterable, preserving their order.
@@ -126,7 +126,6 @@ class IPAMIRSolver(abc.ABC):
         """
         ...
 
-    
     def add_soft_relaxed(
         self,
         clause: list[int],

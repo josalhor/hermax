@@ -1,10 +1,10 @@
-
 """Shared signed-literal structural facts and projection.
 
 Model facts have canonical group keys; batch-local facts retain the
 caller's order and multiplicity. Neither projection nor batch extension
 publishes new facts to the model.
 """
+
 from collections import defaultdict
 
 
@@ -43,6 +43,14 @@ class FactGroups:
             del refs[key]
             if not refs:
                 del self._by_lit[lit]
+
+    def has_member(self, literal):
+        return literal in self._by_lit
+
+    def containing(self, literal):
+        """Yield full groups incident to this signed literal, in insertion order."""
+        for key in self._by_lit.get(literal, ()):
+            yield self.groups[key]
 
     def project(self, support):
         candidates = {}
@@ -84,5 +92,6 @@ class StructureFacts:
 
     def has_overlap(self, lits):
         support = set(lits)
-        return any(next(groups.project(support), None) is not None
-                   for groups in (self.amo, self.eo))
+        return any(
+            next(groups.project(support), None) is not None for groups in (self.amo, self.eo)
+        )

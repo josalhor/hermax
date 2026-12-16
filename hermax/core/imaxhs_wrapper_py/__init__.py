@@ -1,2 +1,1 @@
 from .imaxhs import IMaxHSSolver
-

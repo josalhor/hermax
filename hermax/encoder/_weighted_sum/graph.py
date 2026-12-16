@@ -4,13 +4,19 @@ A layer chooses one (literal, cost) pair. States are reachable prefix sums;
 transition, state and choice supports encode both directions of the relation.
 Arithmetic size bounds guide ordering and check the emitted construction.
 """
+
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from .common import (
-    CNFBuilder, Layer, SizeBounds, define_value_literals, graph_bounds,
-    negate, normalize_terms,
+    CNFBuilder,
+    Layer,
+    SizeBounds,
+    define_value_literals,
+    graph_bounds,
+    negate,
+    normalize_terms,
 )
 from .networks import ComparatorNetwork, comparator_count
 
@@ -22,11 +28,13 @@ class GraphPlan:
     states: int
     edges: int
     cost: SizeBounds
-    construction: str = 'graph'
+    construction: str = "graph"
 
 
 def plan_graph(
-    lits: Sequence[int], weights: Sequence[int], upper: int,
+    lits: Sequence[int],
+    weights: Sequence[int],
+    upper: int,
     exactly_one: Sequence[Sequence[int]] = (),
 ) -> GraphPlan | None:
     """Bound the support graph without enumerating any sums."""
@@ -43,7 +51,8 @@ def plan_graph(
     plans = []
     for order in orders:
         states, edges, variables, clauses = graph_bounds(
-            [tuple(weight for _, weight in layer) for layer in order], upper,
+            [tuple(weight for _, weight in layer) for layer in order],
+            upper,
         )
         cost = SizeBounds(variables, clauses)
         plans.append(GraphPlan(tuple(order), shift, states, edges, cost))
@@ -54,12 +63,14 @@ def plan_graph(
             2 * comparators + upper - 1,
             6 * comparators + 6 * upper + 1,
         )
-        plans.append(GraphPlan(tuple(layers), shift, 0, 0, cost, 'count'))
+        plans.append(GraphPlan(tuple(layers), shift, 0, 0, cost, "count"))
     return min(plans, key=lambda p: (p.cost.clauses, p.cost.auxiliary_variables))
 
 
 def encode_graph(
-    plan: GraphPlan, thresholds: Sequence[int], top_id: int,
+    plan: GraphPlan,
+    thresholds: Sequence[int],
+    top_id: int,
     values: Mapping[int, int] | None = None,
 ) -> CNFBuilder:
     """Emit the selected graph once, in local IDs; never mutate a Model."""
@@ -67,7 +78,7 @@ def encode_graph(
     if values is None:
         values = define_value_literals(thresholds, cnf)
 
-    if plan.construction == 'count':
+    if plan.construction == "count":
         _encode_count(plan, thresholds, values, cnf)
     else:
         _encode_support_graph(plan, values, cnf)
@@ -81,8 +92,9 @@ def _build_transitions(layers: Sequence[Layer]):
     states = [(0,)]
     transitions = []
     for layer in layers:
-        row = tuple((source, source + weight, lit)
-                    for source in states[-1] for lit, weight in layer)
+        row = tuple(
+            (source, source + weight, lit) for source in states[-1] for lit, weight in layer
+        )
         transitions.append(row)
         states.append(tuple(sorted({destination for _, destination, _ in row})))
     return states, transitions
@@ -137,7 +149,10 @@ def _encode_transitions(layers, nodes, transitions, cnf: CNFBuilder):
 
 
 def _encode_count(
-    plan: GraphPlan, thresholds: Sequence[int], values: Mapping[int, int], cnf: CNFBuilder,
+    plan: GraphPlan,
+    thresholds: Sequence[int],
+    values: Mapping[int, int],
+    cnf: CNFBuilder,
 ) -> None:
     """Exact comparator network for identical weights, with full channeling."""
     inputs = [next(lit for lit, weight in layer if weight) for layer in plan.layers]

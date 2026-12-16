@@ -27,9 +27,9 @@ def test_trivariate_sum_relation_matches_bruteforce_small_domains(op: str):
     z = m.int("z", 0, 5)
 
     if op == "<=":
-        m &= (x + y <= z)
+        m &= x + y <= z
     else:
-        m &= (x + y < z)
+        m &= x + y < z
 
     for xv, yv, zv in itertools.product(xdom, ydom, zdom):
         mpt = Model()
@@ -37,16 +37,16 @@ def test_trivariate_sum_relation_matches_bruteforce_small_domains(op: str):
         yp = mpt.int("y", 0, 5)
         zp = mpt.int("z", 0, 5)
         if op == "<=":
-            mpt &= (xp + yp <= zp)
-            expected = (xv + yv <= zv)
+            mpt &= xp + yp <= zp
+            expected = xv + yv <= zv
         else:
-            mpt &= (xp + yp < zp)
-            expected = (xv + yv < zv)
-        mpt &= (xp == xv)
-        mpt &= (yp == yv)
-        mpt &= (zp == zv)
+            mpt &= xp + yp < zp
+            expected = xv + yv < zv
+        mpt &= xp == xv
+        mpt &= yp == yv
+        mpt &= zp == zv
         r = _solve(mpt)
-        assert (r.ok if expected else r.status == "unsat"), (op, xv, yv, zv)
+        assert r.ok if expected else r.status == "unsat", (op, xv, yv, zv)
 
 
 def test_trivariate_sum_leq_sat_and_unsat_witnesses():
@@ -55,10 +55,10 @@ def test_trivariate_sum_leq_sat_and_unsat_witnesses():
     x = m_sat.int("x", 0, 6)
     y = m_sat.int("y", 0, 6)
     z = m_sat.int("z", 0, 6)
-    m_sat &= (x + y <= z)
-    m_sat &= (x == 1)
-    m_sat &= (y == 2)
-    m_sat &= (z == 4)
+    m_sat &= x + y <= z
+    m_sat &= x == 1
+    m_sat &= y == 2
+    m_sat &= z == 4
     r_sat = _solve(m_sat)
     assert r_sat.ok
 
@@ -67,10 +67,10 @@ def test_trivariate_sum_leq_sat_and_unsat_witnesses():
     x2 = m_unsat.int("x", 0, 6)
     y2 = m_unsat.int("y", 0, 6)
     z2 = m_unsat.int("z", 0, 6)
-    m_unsat &= (x2 + y2 <= z2)
-    m_unsat &= (x2 == 3)
-    m_unsat &= (y2 == 3)
-    m_unsat &= (z2 == 5)
+    m_unsat &= x2 + y2 <= z2
+    m_unsat &= x2 == 3
+    m_unsat &= y2 == 3
+    m_unsat &= z2 == 5
     r_unsat = _solve(m_unsat)
     assert r_unsat.status == "unsat"
 
@@ -81,10 +81,10 @@ def test_trivariate_sum_lt_sat_and_unsat_witnesses():
     x = m_sat.int("x", 0, 6)
     y = m_sat.int("y", 0, 6)
     z = m_sat.int("z", 0, 6)
-    m_sat &= (x + y < z)
-    m_sat &= (x == 1)
-    m_sat &= (y == 2)
-    m_sat &= (z == 4)
+    m_sat &= x + y < z
+    m_sat &= x == 1
+    m_sat &= y == 2
+    m_sat &= z == 4
     r_sat = _solve(m_sat)
     assert r_sat.ok
 
@@ -93,10 +93,10 @@ def test_trivariate_sum_lt_sat_and_unsat_witnesses():
     x2 = m_unsat.int("x", 0, 6)
     y2 = m_unsat.int("y", 0, 6)
     z2 = m_unsat.int("z", 0, 6)
-    m_unsat &= (x2 + y2 < z2)
-    m_unsat &= (x2 == 2)
-    m_unsat &= (y2 == 2)
-    m_unsat &= (z2 == 4)
+    m_unsat &= x2 + y2 < z2
+    m_unsat &= x2 == 2
+    m_unsat &= y2 == 2
+    m_unsat &= z2 == 4
     r_unsat = _solve(m_unsat)
     assert r_unsat.status == "unsat"
 
@@ -114,16 +114,16 @@ def test_trivariate_sum_relation_matches_bruteforce_shifted_domains(op: str):
             y = m.int("y", 1, 6)
             z = m.int("z", -1, 8)
             if op == "<=":
-                m &= (x + y + shift <= z)
-                expected = (xv + yv + shift <= zv)
+                m &= x + y + shift <= z
+                expected = xv + yv + shift <= zv
             else:
-                m &= (x + y + shift < z)
-                expected = (xv + yv + shift < zv)
-            m &= (x == xv)
-            m &= (y == yv)
-            m &= (z == zv)
+                m &= x + y + shift < z
+                expected = xv + yv + shift < zv
+            m &= x == xv
+            m &= y == yv
+            m &= z == zv
             r = _solve(m)
-            assert (r.ok if expected else r.status == "unsat"), (op, shift, xv, yv, zv)
+            assert r.ok if expected else r.status == "unsat", (op, shift, xv, yv, zv)
 
 
 def test_trivariate_sum_relation_random_shifted_witnesses():
@@ -146,16 +146,16 @@ def test_trivariate_sum_relation_random_shifted_witnesses():
         y = m.int("y", yl, yu)
         z = m.int("z", zl, zu)
         if strict:
-            m &= (x + y + shift < z)
-            expected = (xv + yv + shift < zv)
+            m &= x + y + shift < z
+            expected = xv + yv + shift < zv
         else:
-            m &= (x + y + shift <= z)
-            expected = (xv + yv + shift <= zv)
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (z == zv)
+            m &= x + y + shift <= z
+            expected = xv + yv + shift <= zv
+        m &= x == xv
+        m &= y == yv
+        m &= z == zv
         r = _solve(m)
-        assert (r.ok if expected else r.status == "unsat"), (
+        assert r.ok if expected else r.status == "unsat", (
             strict,
             shift,
             (xl, xu),
@@ -174,11 +174,13 @@ def test_trivariate_fastpath_bypasses_pb_and_card(strict: bool, monkeypatch):
         raise AssertionError("CardEnc should not be called for trivariate fast path")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -189,15 +191,15 @@ def test_trivariate_fastpath_bypasses_pb_and_card(strict: bool, monkeypatch):
     y = m.int("y", 0, 10)
     z = m.int("z", 0, 10)
     if strict:
-        m &= (x + y < z)
-        m &= (x == 2)
-        m &= (y == 3)
-        m &= (z == 6)
+        m &= x + y < z
+        m &= x == 2
+        m &= y == 3
+        m &= z == 6
     else:
-        m &= (x + y <= z)
-        m &= (x == 2)
-        m &= (y == 3)
-        m &= (z == 5)
+        m &= x + y <= z
+        m &= x == 2
+        m &= y == 3
+        m &= z == 5
     r = _solve(m)
     assert r.ok
 
@@ -211,11 +213,13 @@ def test_trivariate_large_domains_with_offset_still_bypass_pb_and_card(strict: b
         raise AssertionError("CardEnc should not be called for trivariate fast path")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -226,15 +230,15 @@ def test_trivariate_large_domains_with_offset_still_bypass_pb_and_card(strict: b
     y = m.int("y", 2, 22)
     z = m.int("z", -4, 40)
     if strict:
-        m &= (x + y + 3 < z)
-        m &= (x == 7)
-        m &= (y == 11)
-        m &= (z == 22)
+        m &= x + y + 3 < z
+        m &= x == 7
+        m &= y == 11
+        m &= z == 22
     else:
-        m &= (x + y - 2 <= z)
-        m &= (x == 7)
-        m &= (y == 11)
-        m &= (z == 16)
+        m &= x + y - 2 <= z
+        m &= x == 7
+        m &= y == 11
+        m &= z == 16
     r = _solve(m)
     assert r.ok
 
@@ -249,10 +253,10 @@ def test_trivariate_merged_unary_adder_lower_boundary_soundness():
     z = m.int("z", 0, 120)
 
     # x + y <= z requires z >= 20 when x=10, y=10.
-    m &= (x + y <= z)
-    m &= (x == 10)
-    m &= (y == 10)
-    m &= (z == 0)
+    m &= x + y <= z
+    m &= x == 10
+    m &= y == 10
+    m &= z == 0
 
     # Must be UNSAT because 10 + 10 <= 0 (20 <= 0) is false.
     r = _solve(m)
@@ -273,17 +277,15 @@ def test_trivariate_merged_unary_adder_boundary_soundness_parametrized(strict: b
     # If strict: x + y + offset < z requires z >= 20 + offset + 1. We test z = 20 + offset (UNSAT).
     # If non-strict: x + y + offset <= z requires z >= 20 + offset. We test z = 20 + offset - 1 (UNSAT).
     if strict:
-        m &= (x + y + offset < z)
+        m &= x + y + offset < z
         z_bad = 20 + offset
     else:
-        m &= (x + y + offset <= z)
+        m &= x + y + offset <= z
         z_bad = 20 + offset - 1
 
-    m &= (x == 10)
-    m &= (y == 10)
-    m &= (z == z_bad)
+    m &= x == 10
+    m &= y == 10
+    m &= z == z_bad
 
     r = _solve(m)
     assert r.status == "unsat", f"Failed for strict={strict}, offset={offset}, z_bad={z_bad}"
-
-

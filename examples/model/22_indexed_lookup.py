@@ -5,15 +5,15 @@ m = Model()
 
 durations = m.int_vector("duration", length=3, lb=0, ub=10)
 for i, value in enumerate([6, 3, 5]):
-    m &= (durations[i] == value)
+    m &= durations[i] == value
 
 machine = m.int("machine", 0, 2)
 chosen_duration = m.int("chosen_duration", 0, 10)
 
 # Pick the duration attached to the chosen machine.
-m &= (durations[machine] == chosen_duration)
+m &= durations[machine] == chosen_duration
 
-m &= (machine != 0)
+m &= machine != 0
 
 m.obj += chosen_duration
 

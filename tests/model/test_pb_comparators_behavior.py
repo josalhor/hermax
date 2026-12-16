@@ -19,7 +19,7 @@ def test_cardinality_atmost_behavior():
     b = m.bool("b")
 
     m &= a
-    m &= (a + b <= 1)
+    m &= a + b <= 1
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is False
@@ -32,7 +32,7 @@ def test_cardinality_strict_less_off_by_one():
 
     # a + b < 2  is equivalent to  a + b <= 1 for booleans.
     m &= a
-    m &= (a + b < 2)
+    m &= a + b < 2
     r = _solve_ok(m)
     assert r[b] is False
 
@@ -43,7 +43,7 @@ def test_cardinality_atleast_behavior():
     b = m.bool("b")
 
     m &= ~a
-    m &= (a + b >= 1)
+    m &= a + b >= 1
     r = _solve_ok(m)
     assert r[a] is False
     assert r[b] is True
@@ -56,7 +56,7 @@ def test_cardinality_strict_greater_behavior():
 
     # a + b > 1 forces both true.
     m &= a
-    m &= (a + b > 1)
+    m &= a + b > 1
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is True
@@ -68,7 +68,7 @@ def test_cardinality_equals_behavior():
     b = m.bool("b")
 
     m &= a
-    m &= (a + b == 1)
+    m &= a + b == 1
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is False
@@ -81,7 +81,7 @@ def test_weighted_pb_leq_and_geq_behavior():
 
     # 2*a + 3*b >= 4, with a=true, forces b=true.
     m &= a
-    m &= (2 * a + 3 * b >= 4)
+    m &= 2 * a + 3 * b >= 4
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is True
@@ -94,7 +94,7 @@ def test_weighted_pb_strict_greater_behavior():
 
     # 2*a + 3*b > 2, with a=true, still forces b=true.
     m &= a
-    m &= (2 * a + 3 * b > 2)
+    m &= 2 * a + 3 * b > 2
     r = _solve_ok(m)
     assert r[b] is True
 
@@ -105,7 +105,7 @@ def test_weighted_pb_equals_behavior():
     b = m.bool("b")
 
     m &= a
-    m &= (2 * a + 3 * b == 2)
+    m &= 2 * a + 3 * b == 2
     r = _solve_ok(m)
     assert r[a] is True
     assert r[b] is False
@@ -120,7 +120,7 @@ def test_pbexpr_vs_pbexpr_geq_behavior():
     # 2*a + b >= c + a + c with a=true,c=true forces b=true.
     m &= a
     m &= c
-    m &= (2 * a + b >= c + a + c)
+    m &= 2 * a + b >= c + a + c
     r = _solve_ok(m)
     assert r[a] is True
     assert r[c] is True
@@ -135,7 +135,7 @@ def test_pbexpr_vs_pbexpr_equals_sat_case():
 
     # a + b == c + a  reduces to  b == c
     m &= b
-    m &= (a + b == c + a)
+    m &= a + b == c + a
     r = _solve_ok(m)
     assert r[b] is True
     assert r[c] is True
@@ -203,7 +203,7 @@ def test_pbexpr_equals_int_unsat_when_assignments_conflict():
     # Use PBExpr equality finalization (Literal == Literal semantics remain separate).
     m &= a
     m &= ~b
-    m &= (a + b == 2)
+    m &= a + b == 2
     r = _solve(m)
     assert r.status == "unsat"
 
@@ -213,25 +213,25 @@ def test_constant_only_pb_comparator_finalization_true_and_false_cases():
 
     # Build on separate models to keep constraints isolated.
     m1 = a._model
-    m1 &= (a - a <= 0)   # constant 0 <= 0 => true constraint
+    m1 &= a - a <= 0  # constant 0 <= 0 => true constraint
     r1 = _solve_ok(m1)
     assert r1.status == "sat"
 
     m2 = Model()
     x = m2.bool("x")
-    m2 &= (x - x < 0)    # constant 0 < 0 => false constraint
+    m2 &= x - x < 0  # constant 0 < 0 => false constraint
     r2 = _solve(m2)
     assert r2.status == "unsat"
 
     m3 = Model()
     y = m3.bool("y")
-    m3 &= (y - y == 0)   # constant 0 == 0 => true constraint
+    m3 &= y - y == 0  # constant 0 == 0 => true constraint
     r3 = _solve_ok(m3)
     assert r3.status == "sat"
 
     m4 = Model()
     z = m4.bool("z")
-    m4 &= (z - z > 0)    # constant 0 > 0 => false constraint
+    m4 &= z - z > 0  # constant 0 > 0 => false constraint
     r4 = _solve(m4)
     assert r4.status == "unsat"
 
@@ -239,8 +239,8 @@ def test_constant_only_pb_comparator_finalization_true_and_false_cases():
 def test_constant_only_pb_comparator_uses_internal_boolean_constants_in_export():
     m = Model()
     a = m.bool("a")
-    m &= (a - a <= 0)  # true comparator may be folded away
-    m &= (a - a < 0)   # should materialize __false and make UNSAT
+    m &= a - a <= 0  # true comparator may be folded away
+    m &= a - a < 0  # should materialize __false and make UNSAT
 
     assert "__false" in m._registry
     f = m._registry["__false"]
@@ -280,10 +280,10 @@ def test_pb_constraint_implies_matches_truth_table_for_each_comparator(op):
                     b = m.bool("b")
                     c = m.bool("c")
                     t = m.bool("t")
-                    m &= (a if aval else ~a)
-                    m &= (b if bval else ~b)
-                    m &= (c if cval else ~c)
-                    m &= (t if tval else ~t)
+                    m &= a if aval else ~a
+                    m &= b if bval else ~b
+                    m &= c if cval else ~c
+                    m &= t if tval else ~t
                     expr = a + 2 * b - c
                     if op == "<=":
                         constraint = expr <= 1

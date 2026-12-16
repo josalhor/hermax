@@ -29,15 +29,19 @@ def main() -> int:
     allow_fail = _as_bool_env("HERMAX_CIBW_ALLOW_TEST_FAILURE", "0")
     timeout_s = int(os.environ.get("HERMAX_CIBW_COMPLIANCE_TIMEOUT", "180"))
 
-    if profile not in {"smoke", "compliance", "full", "pyodide"}:
+    if profile not in {"smoke", "compliance", "full", "pyodide", "presolve"}:
         print(
-            f"Unknown HERMAX_CIBW_TEST_PROFILE={profile!r}; expected one of: smoke, compliance, full, pyodide",
+            f"Unknown HERMAX_CIBW_TEST_PROFILE={profile!r}; expected one of: smoke, compliance, full, pyodide, presolve",
             file=sys.stderr,
         )
         return 2
 
     commands: list[list[str]] = []
-    if profile == "smoke":
+    if profile in {"full", "presolve"}:
+        commands.append([sys.executable, "-m", "unittest", "discover", "-s", "tests/presolve", "-q"])
+    if profile == "presolve":
+        pass
+    elif profile == "smoke":
         commands.append(
             [
                 sys.executable,

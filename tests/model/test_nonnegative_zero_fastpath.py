@@ -11,7 +11,9 @@ def _solve(m: Model):
 
 def test_nonnegative_zero_fastpath_weighted_boolsum_avoids_structured(monkeypatch):
     def fail_auto(*args, **kwargs):
-        raise AssertionError("PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath")
+        raise AssertionError(
+            "PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath"
+        )
 
     monkeypatch.setattr(
         _ModelPBAMOEnc,
@@ -23,7 +25,7 @@ def test_nonnegative_zero_fastpath_weighted_boolsum_avoids_structured(monkeypatc
     a = m.bool("a")
     b = m.bool("b")
     c = m.bool("c")
-    m &= (2 * a + 3 * b + 5 * c <= 0)
+    m &= 2 * a + 3 * b + 5 * c <= 0
     r = _solve(m)
     assert r.ok
     assert r[a] is False
@@ -33,7 +35,9 @@ def test_nonnegative_zero_fastpath_weighted_boolsum_avoids_structured(monkeypatc
 
 def test_nonnegative_zero_fastpath_nonnegative_intvars_avoids_structured(monkeypatch):
     def fail_auto(*args, **kwargs):
-        raise AssertionError("PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath")
+        raise AssertionError(
+            "PBAMOEnc._auto_leq_prepared should not be called for <=0 nonnegative fastpath"
+        )
 
     monkeypatch.setattr(
         _ModelPBAMOEnc,
@@ -45,8 +49,8 @@ def test_nonnegative_zero_fastpath_nonnegative_intvars_avoids_structured(monkeyp
     x = m.int("x", 0, 5)
     y = m.int("y", 0, 5)
     z = m.int("z", 0, 5)
-    m &= (2 * x + 3 * y + 5 * z <= 0)
-    m &= (x >= 1)
+    m &= 2 * x + 3 * y + 5 * z <= 0
+    m &= x >= 1
     r = _solve(m)
     assert r.status == "unsat"
 
@@ -69,7 +73,7 @@ def test_nonnegative_zero_fastpath_does_not_claim_nonzero_bound(monkeypatch):
     a = m.bool("a")
     b = m.bool("b")
     c = m.bool("c")
-    m &= (2 * a + 3 * b + 5 * c <= 1)
+    m &= 2 * a + 3 * b + 5 * c <= 1
     r = _solve(m)
     assert r.ok
     assert called["auto"] >= 1

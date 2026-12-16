@@ -16,7 +16,9 @@ def test_explicit_cumulative_time_uses_ticks_with_binary_starts():
     x, y = m.int("x", 0, 3), m.int("y", 1, 4)
     assert x._binary_primary and y._binary_primary
     condition = m.cumulative([x, y], [2, 2], [1, 1], 1, backend="time")
-    assert list(condition._encoding._events()) == list(range(5))
+    assert x._encoding_pending and y._encoding_pending
+    m.compile()
+    assert list(condition._posting_factory()._encoding._events()) == list(range(5))
 
     guard = m.bool("guard")
     m &= condition.only_if(guard)
@@ -109,14 +111,18 @@ def test_cumulative_auto_prefers_time_for_dense_start_windows():
     m = Model()
     starts = m.int_vector("s", 3, 0, 49)
     constraint = m.cumulative(starts, [2] * 3, [1] * 3, 2)
-    assert constraint._encoding.backend == "time"
+    assert all(x._encoding_pending for x in starts)
+    m.compile()
+    assert constraint._posting_factory()._encoding.backend == "time"
 
 
 def test_cumulative_auto_prefers_task_for_sparse_start_windows():
     m = Model()
     starts = [m.int("first", 0, 1), m.int("second", 100, 101)]
     constraint = m.cumulative(starts, [101, 2], [1, 1], 1)
-    assert constraint._encoding.backend == "task"
+    assert all(x._encoding_pending for x in starts)
+    m.compile()
+    assert constraint._posting_factory()._encoding.backend == "task"
 
 
 @pytest.mark.parametrize("backend", ["auto", "time", "task"])
@@ -139,6 +145,7 @@ def test_fixed_cumulative_time_horizon_ends_at_last_possible_start():
     m = Model()
     x = m.int("x", 0, 10)
     constraint = m.cumulative([x], [1_000_000], [2], 1, backend="time")
-    assert list(constraint._encoding._events()) == list(range(11))
+    m.compile()
+    assert list(constraint._posting_factory()._encoding._events()) == list(range(11))
     m &= constraint
     assert m.solve().status == "unsat"

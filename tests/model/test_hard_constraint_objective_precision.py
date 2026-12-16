@@ -41,7 +41,7 @@ def test_products_are_independent_of_objective_precision(threshold, precision, o
 
 def test_pb_normalizer_rejects_unlowered_integer_terms():
     from hermax.model import PBExpr
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     m = Model()
     x = m.int("x", 0, 3)
@@ -52,7 +52,7 @@ def test_pb_normalizer_rejects_unlowered_integer_terms():
 
 def test_affine_extraction_rejects_unlowered_integer_terms():
     from hermax.model import PBExpr
-    from hermax.model._integer_affine import extract_integer_sum
+    from hermax.model.integer.affine import extract_integer_sum
 
     m = Model()
     x = m.int("x", 0, 3)

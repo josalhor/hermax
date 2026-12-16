@@ -1,4 +1,3 @@
-
 """Integer thresholds must retain their semantics when materialized lazily."""
 
 import pytest
@@ -8,6 +7,11 @@ from pysat.solvers import Solver
 
 from hermax.model import Clause, ClauseGroup, Model
 from hermax.model.expressions import Literal
+
+
+# These tests exercise physical ladder storage, not batch domain selection.
+# Eager scheduling allocates the same representation at declaration time.
+pytestmark = pytest.mark.eager_allocation
 
 
 def test_declaration_and_decode_do_not_materialize_threshold_literals(monkeypatch):
@@ -63,10 +67,10 @@ def test_lazy_thresholds_preserve_export_solve_and_integer_views():
     value = model.int("value", -2, 3)
     flag = model.bool("flag")
     view = model.as_int(~flag)
-    model &= (value >= 1)
-    model &= (value <= 2)
+    model &= value >= 1
+    model &= value <= 2
     model &= flag
-    model &= (value + view <= 2)
+    model &= value + view <= 2
     cnf = model.to_cnf()
     assert all(clause in cnf.clauses for clause in [[-2, 1], [-3, 2], [-4, 3], [-5, 4]])
     result = model.solve()
@@ -167,10 +171,15 @@ def test_id_lookup_across_separate_ranges_and_ordinary_literals():
     y = model.int("y", 0, 2)
     after = model.bool("after")
     assert [before.id, middle.id, after.id] == [1, 4, 23]
-    for lit_id, literal in ((1, before), (2, x._threshold_lits[0]),
-                            (3, x._threshold_lits[1]), (4, middle),
-                            (21, y._threshold_lits[0]),
-                            (22, y._threshold_lits[1]), (23, after)):
+    for lit_id, literal in (
+        (1, before),
+        (2, x._threshold_lits[0]),
+        (3, x._threshold_lits[1]),
+        (4, middle),
+        (21, y._threshold_lits[0]),
+        (22, y._threshold_lits[1]),
+        (23, after),
+    ):
         assert model._dimacs_to_lit(lit_id) is literal
         assert model._dimacs_to_lit(-lit_id) is ~literal
     assert model._dimacs_to_lit(10).id == 10

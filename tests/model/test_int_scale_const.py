@@ -57,19 +57,23 @@ def test_int_scale_is_holding_tank_and_does_not_mutate_model_until_used():
     assert len(m._hard) == hard_before
     assert m._top_id() == top_before
     assert len(m._pending_literal_defs) == 0
-    # explicit workhorse mutates
+    # A named result is declared symbolically; the defining row is queued.
     y = m.scale(x, 3, name="y")
     assert y.lb == 0 and y.ub == 30
-    assert m._top_id() > top_before
-    assert len(m._hard) > hard_before
+    assert y._encoding_pending and x._encoding_pending
+    assert m._top_id() == top_before
+    assert len(m._hard) == hard_before
+    for value in range(11):
+        result = m.solve(assumptions=[x == value])
+        assert result.ok and result[y] == 3 * value
 
 
 def test_model_scale_accepts_lazy_input_and_chains():
     m = Model()
     x = m.int("x", 0, 20)
     y = m.scale(x.scale(2), 3, name="y")
-    m &= (x == 4)
-    m &= (y == 24)
+    m &= x == 4
+    m &= y == 24
     assert _solve_status(m) != "unsat"
 
 
@@ -79,8 +83,8 @@ def test_model_scale_exactness_exhaustive_small_positive(factor):
         m = Model()
         x = m.int("x", 0, 8)
         y = m.scale(x, factor, name="y")
-        m &= (x == xv)
-        m &= (y == xv * factor)
+        m &= x == xv
+        m &= y == xv * factor
         assert _solve_status(m) != "unsat", (factor, xv)
 
 
@@ -90,8 +94,8 @@ def test_model_scale_exactness_exhaustive_small_negative_domain(factor):
         m = Model()
         x = m.int("x", -4, 5)
         y = m.scale(x, factor, name="y")
-        m &= (x == xv)
-        m &= (y == xv * factor)
+        m &= x == xv
+        m &= y == xv * factor
         assert _solve_status(m) != "unsat", (factor, xv)
 
 
@@ -104,16 +108,16 @@ def test_model_scale_partition_property_for_exact_values(factor):
         mm = Model()
         xx = mm.int("x", 0, 9)
         yy = mm.scale(xx, factor, name="y")
-        mm &= (xx == xv)
-        mm &= (yy == xv * factor)
+        mm &= xx == xv
+        mm &= yy == xv * factor
         assert _solve_status(mm) != "unsat"
         wrong = xv * factor + 1
         if wrong <= yy.ub:
             mm2 = Model()
             xx2 = mm2.int("x", 0, 9)
             yy2 = mm2.scale(xx2, factor, name="y")
-            mm2 &= (xx2 == xv)
-            mm2 &= (yy2 == wrong)
+            mm2 &= xx2 == xv
+            mm2 &= yy2 == wrong
             assert _solve_status(mm2) == "unsat"
 
 
@@ -122,9 +126,9 @@ def test_int_scale_triggers_realization_when_used_in_constraint():
     x = m.int("x", 0, 10)
     y = x.scale(3)
     hard_before = len(m._hard)
-    m &= (y == 6)
-    assert len(m._hard) > hard_before
-    m &= (x == 2)
+    m &= y == 6
+    assert len(m._hard) == hard_before and x._encoding_pending
+    m &= x == 2
     assert _solve_status(m) != "unsat"
 
 
@@ -132,15 +136,15 @@ def test_int_scale_composes_in_pb_constraint_via_lazy_realization():
     m = Model()
     x = m.int("x", 0, 10)
     y = x.scale(3)
-    m &= (x == 2)
-    m &= (y + 1 <= 7)
+    m &= x == 2
+    m &= y + 1 <= 7
     assert _solve_status(m) != "unsat"
 
     m2 = Model()
     x2 = m2.int("x", 0, 10)
     y2 = x2.scale(3)
-    m2 &= (x2 == 2)
-    m2 &= (y2 + 1 <= 6)
+    m2 &= x2 == 2
+    m2 &= y2 + 1 <= 6
     assert _solve_status(m2) == "unsat"
 
 
@@ -149,8 +153,8 @@ def test_int_scale_factor_one_preserves_exact_value_through_lazy_path():
         m = Model()
         x = m.int("x", -3, 4)
         y = x.scale(1)
-        m &= (x == xv)
-        m &= (y == xv)
+        m &= x == xv
+        m &= y == xv
         assert _solve_status(m) != "unsat", xv
 
         wrong = xv + 1
@@ -158,8 +162,8 @@ def test_int_scale_factor_one_preserves_exact_value_through_lazy_path():
             m2 = Model()
             x2 = m2.int("x", -3, 4)
             y2 = x2.scale(1)
-            m2 &= (x2 == xv)
-            m2 &= (y2 == wrong)
+            m2 &= x2 == xv
+            m2 &= y2 == wrong
             assert _solve_status(m2) == "unsat", (xv, wrong)
 
 
@@ -180,23 +184,23 @@ def test_pb_fastpath_scaled_intvar_relations_match_truth_table_same_domain(op):
             x = m.int("x", 0, 6)
             y = m.int("y", 0, 18)
             if op == "<=":
-                c = (x * 3 <= y)
+                c = x * 3 <= y
                 truth = (xv * 3) <= yv
             elif op == "<":
-                c = (x * 3 < y)
+                c = x * 3 < y
                 truth = (xv * 3) < yv
             elif op == ">=":
-                c = (x * 3 >= y)
+                c = x * 3 >= y
                 truth = (xv * 3) >= yv
             elif op == ">":
-                c = (x * 3 > y)
+                c = x * 3 > y
                 truth = (xv * 3) > yv
             else:
-                c = (x * 3 == y)
+                c = x * 3 == y
                 truth = (xv * 3) == yv
             m &= c
-            m &= (x == xv)
-            m &= (y == yv)
+            m &= x == xv
+            m &= y == yv
             sat = _solve_status(m) != "unsat"
             assert sat == truth, (op, xv, yv)
 
@@ -213,30 +217,36 @@ def test_pb_fastpath_scaled_intvar_relations_bypass_pb_and_card_encoders(monkeyp
     def bomb(*args, **kwargs):  # pragma: no cover - should not be called
         raise AssertionError("PB/Card encoder should not be used for scaled IntVar fastpath")
 
-    for encoder, names in ((PBEnc, ("leq", "geq", "equals")),
-                           (CardEnc, ("atmost", "atleast", "equals"))):
+    for encoder, names in (
+        (PBEnc, ("leq", "geq", "equals")),
+        (CardEnc, ("atmost", "atleast", "equals")),
+    ):
         for name in names:
             monkeypatch.setattr(encoder, name, bomb)
-    m &= (x * 3 + 1 <= y)
-    m &= (x == 4)
-    m &= (y == 13)
+    m &= x * 3 + 1 <= y
+    m &= x == 4
+    m &= y == 13
     assert _solve_status(m) != "unsat"
 
 
 def test_mixed_weighted_expression_uses_budgeted_pb_encoder(monkeypatch):
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
+
     m = Model()
     a, b = m.bool("a"), m.bool("b")
     x = m.int("x", 0, 10)
     called = []
     original = encoders.compile_weighted_sum
+
     def wrapped(*args, **kwargs):
         called.append(True)
         return original(*args, **kwargs)
-    monkeypatch.setattr(encoders, "compile_weighted_sum", wrapped)
-    m &= 2 * a + b + 3 * x <= 20
-    assert called
 
+    monkeypatch.setattr(encoders, "compile_weighted_sum", wrapped)
+    m.compile()
+    m &= 2 * a + b + 3 * x <= 20
+    m.compile()
+    assert called
 
 
 def test_int_scale_incremental_non_multiple_unsat_soundness():
@@ -244,7 +254,6 @@ def test_int_scale_incremental_non_multiple_unsat_soundness():
     m.solve(backend="sat")
     x = m.int("x", 0, 9)
     y = m.scale(x, 3, name="y")
-    m &= (y == 2)
+    m &= y == 2
     res = m.solve(backend="sat")
     assert res.status == "unsat"
-

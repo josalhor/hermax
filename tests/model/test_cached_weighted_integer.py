@@ -8,12 +8,15 @@ from hermax.encoder._integer_sum import weighted
 from hermax.encoder._packed import _EncodedCNF
 from hermax.internal._clause_storage import ClauseStorage
 from hermax.model import Model
-from hermax.model._weighted_integer_sum import compile_weighted_sum
+from hermax.model.integer.weighted_sum import compile_weighted_sum
 
 
 def ready_views(model, items):
+    model.compile()
     for item in items:
-        for bit in item._get_binary_view():
+        with model.physical_inspection():
+            bits = item._get_binary_view()
+        for bit in bits:
             literal = model._dimacs_to_lit(bit)
             model &= literal | ~literal
 
@@ -22,6 +25,7 @@ def test_cached_views_reduce_large_weighted_constraint():
     m = Model()
     xs = m.int_vector("x", 6, 0, 32)
     m.obj += sum(xs)
+    m.compile()  # Reuse an existing objective's binary channels.
     views = [x._binary_view for x in xs]
     m &= sum(c * x for c, x in zip([2, 3, 4, 5, 2, 3], xs)) >= 150
     cnf = m.to_wcnf()
@@ -37,7 +41,8 @@ def test_candidate_requires_every_binary_definition_to_be_realized(monkeypatch, 
     xs = m.int_vector("x", 3, 0, 7)
     ready_views(m, xs[:2])
     if state != "absent":
-        bits = xs[2]._get_binary_view()
+        with m.physical_inspection():
+            bits = xs[2]._get_binary_view()
         if state == "partial":
             literal = m._dimacs_to_lit(bits[0])
             m &= literal | ~literal
@@ -49,7 +54,9 @@ def test_candidate_requires_every_binary_definition_to_be_realized(monkeypatch, 
     compile_weighted_sum(m, [(x, c) for x, c in zip(xs, [2, 3, 5])], 7, ">=")
 
 
-@pytest.mark.parametrize("clauses,auxiliaries,selected", [(10, 5, True), (11, 5, False), (10, 6, False)])
+@pytest.mark.parametrize(
+    "clauses,auxiliaries,selected", [(10, 5, True), (11, 5, False), (10, 6, False)]
+)
 def test_candidate_margin_and_private_ids(monkeypatch, clauses, auxiliaries, selected):
     m = Model()
     xs = m.int_vector("x", 3, 0, 3)
@@ -120,8 +127,19 @@ def test_cached_candidate_preserves_signed_shifted_arithmetic(monkeypatch, mode,
     with Solver(bootstrap_with=cnf.clauses) as solver:
         for values in itertools.product(*(range(x.lb, x.ub + 1) for x in xs)):
             truth = op(2 * values[0] - 3 * values[1] + 5 * values[2] + 7, 5)
-            atoms = [m._lit_to_dimacs(atom) for x, value in zip(xs, values)
-                     for atom in x._exact_value_atoms(value)]
+            atoms = [
+                m._lit_to_dimacs(atom)
+                for x, value in zip(xs, values)
+                for atom in x._exact_value_atoms(value)
+            ]
             for enabled in (False, True):
-                expected = truth if mode == "plain" else not enabled or truth if mode == "only_if" else enabled == truth
-                assert solver.solve(assumptions=atoms + [gate.id if enabled else -gate.id]) == expected
+                expected = (
+                    truth
+                    if mode == "plain"
+                    else not enabled or truth
+                    if mode == "only_if"
+                    else enabled == truth
+                )
+                assert (
+                    solver.solve(assumptions=atoms + [gate.id if enabled else -gate.id]) == expected
+                )

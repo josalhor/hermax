@@ -151,12 +151,14 @@ def test_int_unary_width_matches_inclusive_upper_bound_span():
     assert isinstance(expr, PBExpr)
     assert len(expr.terms) == 1
     assert expr.int_terms == [(1, speed)]
-    assert len(expr._realize_int_terms(model).terms) == 1 + (4 - 0)
+    with model.physical_inspection():
+        assert len(expr._realize_int_terms(model).terms) == 1 + (4 - 0)
 
     scaled = 3 * speed
     assert isinstance(scaled, PBExpr)
     assert scaled.int_terms == [(3, speed)]
-    scaled = scaled._realize_int_terms(model)
+    with model.physical_inspection():
+        scaled = scaled._realize_int_terms(model)
     assert len(scaled.terms) == (4 - 0)
     assert all(term.coefficient == 3 for term in scaled.terms)
 
@@ -169,6 +171,81 @@ def test_int_accepts_fixed_domain_and_rejects_inverted_domain():
 
     with pytest.raises(ValueError):
         model.int("y", lb=6, ub=5)
+
+
+def test_single_compiler_lazy_schedule_preserves_incremental_compile():
+    baseline = Model()
+    baseline.set_integer_binary_threshold(None)
+    baseline.set_eager_compilation(True)
+    x = baseline.int("x", 0, 5)
+    y = baseline.int("y", 0, 5)
+    baseline &= x + 1 <= y
+    baseline.compile()
+    baseline_clauses = len(baseline.to_cnf().clauses)
+
+    adapted = Model()
+    adapted.set_integer_binary_threshold(None)
+    assert not hasattr(adapted, "set_static_arithmetic")
+    ax = adapted.int("x", 0, 5)
+    ay = adapted.int("y", 0, 5)
+    adapted &= ax + 1 <= ay
+    adapted.compile()
+    compiled = adapted.to_cnf()
+    assert len(compiled.clauses) <= baseline_clauses
+    adapted.compile()
+    assert len(adapted.to_cnf().clauses) == len(compiled.clauses)
+
+
+def test_guarded_rows_affine_partitions_are_enabled_and_bounded():
+    model = Model()
+    model.set_integer_binary_threshold(None)
+    x = model.int("x", 1, 5)
+    y = model.int("y", -5, 5)
+    guards = [model.bool(f"g{i}") for i in range(3)]
+
+    model &= sum(guards) == 1
+    model &= (2 * y == 2 * x).only_if(guards[0])
+    model &= (y == -x).only_if(guards[1])
+    model &= (y + 1 == x).only_if(guards[2])
+    model &= x + y == 0
+    model.compile()
+
+    assert model._semantic.last["analysis_intake_work"] > 0
+    assert model._semantic.last["analysis_partition_blocks"] > 0
+    assert len(model._semantic.session.facts.guarded.rows) == 3
+    result = model.solve()
+    assert result.ok and result[guards[1]]
+
+
+def test_guarded_affine_progression_compacts_downstream_integer():
+    model = Model()
+    model.set_integer_binary_threshold(None)
+    x, w, p = (model.int(name, 0, 10) for name in ("x", "w", "p"))
+    y, z = (model.int(name, 0, 22) for name in ("y", "z"))
+    b, c, g = (model.bool(name) for name in ("b", "c", "g"))
+
+    model &= (y == 2*x).only_if(~b)
+    model &= (y == 2*x + 2).only_if(b)
+    model &= (z == 2*w).only_if(~c)
+    model &= (z == 2*w + 2).only_if(c)
+    model &= (y == z).only_if(~g)
+    model &= (y == z + 1).only_if(g)
+    model &= (p == 0).only_if(~g)
+    model &= (p == x).only_if(g)
+    model.compile()
+
+    # Parity rules out g, so p needs no physical integer span.
+    facts = model._semantic.session.facts
+    d = facts.domains[model._semantic.owners[("bool", g.id)]]
+    assert d.lo == d.hi == 0
+    assert model._semantic.last["compact_span_removed"] >= 10
+    cnf = model.to_cnf()
+    assert cnf.nv <= 68
+    assert len(cnf.clauses) <= 235
+    result = model.solve()
+    assert result.ok and result[p] == 0
+    assert model.solve(assumptions=[p > 0]).status == "unsat"
+    assert model.solve(assumptions=[g]).status == "unsat"
 
 
 @pytest.mark.parametrize("value", [-1, 5])
@@ -196,3 +273,125 @@ def test_enum_equality_between_two_enums_is_clausegroup_todo_shape():
     eq = color1 == color2
     assert isinstance(eq, ClauseGroup)
     # Exact clause shape intentionally unspecified for now.
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("eager", [False, True])
+def test_broken_weights_guard_intake(threshold, eager):
+    model = Model()
+    model.set_integer_binary_threshold(threshold)
+    model.set_eager_compilation(eager)
+    x = model.int("weight", 1, 5)
+    y = model.int("contribution", -5, 5)
+    guards = model.bool_vector("pan", 3)
+    model &= guards.exactly_one()
+    # These are the three native descriptor shapes used in Rosetta.
+    model &= (y == x).only_if(guards[0])
+    model &= (y + x == 0).only_if(guards[1])
+    model &= (y == 0).only_if(guards[2])
+    if not eager:
+        assert not model._semantic.session.facts.guarded.rows
+    model &= x + y == 0
+    model.compile()
+    facts = model._semantic.session.facts
+    assert len(facts.guarded.rows) == 3
+    assert model._semantic.last.get("analysis_partition_blocks", 0) > 0
+    for i, guard in enumerate(guards):
+        atom = model._semantic.owners[("bool", guard.id)]
+        assert facts.domains[atom].lo == facts.domains[atom].hi == int(i == 1)
+    result = model.solve()
+    assert result.ok and result[guards[1]]
+    assert model.solve(assumptions=[guards[0]]).status == "unsat"
+    assert model.solve(assumptions=[guards[2]]).status == "unsat"
+
+
+def test_guarded_clause_is_snapshotted_on_post():
+    model = Model()
+    x = model.int("x", -2, 2)
+    g = model.bool("g")
+    extra = model.bool("extra")
+    c = (x == 0).only_if(g)
+    model &= c
+    c.append(extra, inplace=True)
+    model &= g
+    model &= extra
+    model.compile()
+    assert model.solve(assumptions=[x == 1]).status == "unsat"
+
+def test_eager_compilation_option_flushes_existing_batch():
+    model = Model()
+    x = model.int("x", 0, 5)
+    y = model.int("y", 0, 5)
+    model &= x + y == 4
+    session = model._semantic.session
+    assert len(session.pending) == 1
+    model.set_eager_compilation(True)
+    assert not session.pending
+    model &= x - y == 0
+    assert not session.pending
+    model.set_eager_compilation(False)
+    model &= x <= y
+    assert len(session.pending) == 1
+    model.compile()
+    assert not session.pending
+    assert model.solve().ok
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_native_integer_comparisons_share_affine_intake(threshold):
+    model = Model()
+    model.set_integer_binary_threshold(threshold)
+    x = model.int("x", 0, 5)
+    y = model.int("y", 0, 5)
+    before = model._top_id(), len(model._hard)
+    direct = x == y
+    affine = x - y == 0
+    assert (model._top_id(), len(model._hard)) == before
+    model &= direct
+    model &= affine
+    entries = model._semantic.session.pending
+    assert len(entries) == 2
+    assert entries[0][0].row == entries[1][0].row
+    assert entries[0][0].hard and entries[1][0].hard
+    model.compile()
+    assert model.solve(assumptions=[x == 1, y == 2]).status == "unsat"
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("direct", [False, True])
+def test_affine_reification_is_a_single_symbolic_posting(threshold, direct):
+    model = Model()
+    model.set_integer_binary_threshold(threshold)
+    x = model.int("x", 0, 2)
+    y = model.int("y", 0, 2)
+    flag = model.bool("flag")
+    before = model._top_id(), len(model._hard)
+    relation = x == y if direct else x - y == 0
+    constraint = relation.iff(flag)
+    assert (model._top_id(), len(model._hard)) == before
+    model &= constraint
+    entries = model._semantic.session.pending
+    assert len(entries) == 2
+    assert all(not e.hard for e, _ in entries)
+    assert entries[0][0].guard is not None
+    assert entries[1][0].guard is None  # disequality remains opaque
+    model.compile()
+    for a, b, g in [(0, 0, True), (0, 1, False), (1, 1, False), (1, 2, True)]:
+        result = model.solve(assumptions=[x == a, y == b, flag if g else ~flag])
+        assert result.ok == ((a == b) == g)
+
+
+def test_scoped_posting_snapshots_signed_guards():
+    model = Model()
+    x = model.int("x", 0, 2)
+    y = model.int("y", 0, 2)
+    g = model.bool("g")
+    from hermax.model.expressions import Literal
+
+    # A caller-owned literal wrapper must not change a queued implication.
+    alias = Literal(model, g.id, g.name, True)
+    model &= (x == y).only_if(alias)
+    alias.polarity = False
+    model &= g
+    model.compile()
+    assert model.solve(assumptions=[x == 0, y == 1]).status == "unsat"

@@ -34,11 +34,11 @@
 #include <setjmp.h>
 #include <signal.h>
 
-typedef void (*hermax_ctrlc_on_signal_fn)(int signum, void *state);
+typedef void (*hermax_ctrlc_on_signal_fn)(int signum, void* state);
 
 typedef struct hermax_ctrlc_guard_config {
     hermax_ctrlc_on_signal_fn on_signal;
-    void *state;
+    void* state;
 } hermax_ctrlc_guard_config;
 
 typedef struct hermax_ctrlc_guard {
@@ -58,10 +58,10 @@ enum hermax_ctrlc_enter_result {
 /* Each extension receives isolated state.  Cross-extension concurrent native
  * solves are intentionally not supported by this first, process-signal based
  * implementation. */
-static hermax_ctrlc_guard *hermax_ctrlc_active_guard = 0;
+static hermax_ctrlc_guard* hermax_ctrlc_active_guard = 0;
 
 static void hermax_ctrlc_signal_handler(int signum) {
-    hermax_ctrlc_guard *guard = hermax_ctrlc_active_guard;
+    hermax_ctrlc_guard* guard = hermax_ctrlc_active_guard;
     if (guard == 0 || !guard->active) {
         return;
     }
@@ -73,11 +73,8 @@ static void hermax_ctrlc_signal_handler(int signum) {
     siglongjmp(guard->jump_buffer, 1);
 }
 
-static int hermax_ctrlc_guard_enter_impl(
-    hermax_ctrlc_guard *guard,
-    const hermax_ctrlc_guard_config *config,
-    int escaped
-) {
+static int hermax_ctrlc_guard_enter_impl(hermax_ctrlc_guard* guard,
+                                         const hermax_ctrlc_guard_config* config, int escaped) {
     if (guard == 0) {
         errno = EINVAL;
         return HERMAX_CTRLC_UNAVAILABLE;
@@ -102,9 +99,7 @@ static int hermax_ctrlc_guard_enter_impl(
         return HERMAX_CTRLC_UNAVAILABLE;
     }
 
-    guard->config = config == 0
-        ? hermax_ctrlc_guard_config{0, 0}
-        : *config;
+    guard->config = config == 0 ? hermax_ctrlc_guard_config{0, 0} : *config;
     guard->interrupted = 0;
     guard->active = 0;
 
@@ -125,10 +120,10 @@ static int hermax_ctrlc_guard_enter_impl(
 
 /* sigsetjmp must execute in the binding frame that will receive siglongjmp;
  * wrapping it in an ordinary function would jump into a returned stack frame. */
-#define hermax_ctrlc_guard_enter(guard, config) \
+#define hermax_ctrlc_guard_enter(guard, config)                                                    \
     hermax_ctrlc_guard_enter_impl((guard), (config), sigsetjmp((guard)->jump_buffer, 1))
 
-static void hermax_ctrlc_guard_leave(hermax_ctrlc_guard *guard) {
+static void hermax_ctrlc_guard_leave(hermax_ctrlc_guard* guard) {
     if (guard == 0 || !guard->active) {
         return;
     }
@@ -154,11 +149,11 @@ static void hermax_ctrlc_guard_leave(hermax_ctrlc_guard *guard) {
 #include <windows.h>
 #include <signal.h>
 
-typedef void (*hermax_ctrlc_on_signal_fn)(int signum, void *state);
+typedef void (*hermax_ctrlc_on_signal_fn)(int signum, void* state);
 
 typedef struct hermax_ctrlc_guard_config {
     hermax_ctrlc_on_signal_fn on_signal;
-    void *state;
+    void* state;
 } hermax_ctrlc_guard_config;
 
 typedef struct hermax_ctrlc_guard {
@@ -173,14 +168,14 @@ enum hermax_ctrlc_enter_result {
     HERMAX_CTRLC_UNAVAILABLE = -1,
 };
 
-static hermax_ctrlc_guard *hermax_ctrlc_active_guard = 0;
+static hermax_ctrlc_guard* hermax_ctrlc_active_guard = 0;
 
 static BOOL WINAPI hermax_ctrlc_console_handler(DWORD event_type) {
     if (event_type != CTRL_C_EVENT && event_type != CTRL_BREAK_EVENT) {
         return FALSE;
     }
 
-    hermax_ctrlc_guard *guard = hermax_ctrlc_active_guard;
+    hermax_ctrlc_guard* guard = hermax_ctrlc_active_guard;
     if (guard == 0 || InterlockedCompareExchange(&guard->active, 0, 0) == 0) {
         return FALSE;
     }
@@ -199,16 +194,13 @@ static BOOL WINAPI hermax_ctrlc_console_handler(DWORD event_type) {
     return TRUE;
 }
 
-static int hermax_ctrlc_guard_enter_impl(
-    hermax_ctrlc_guard *guard, const hermax_ctrlc_guard_config *config, int
-) {
+static int hermax_ctrlc_guard_enter_impl(hermax_ctrlc_guard* guard,
+                                         const hermax_ctrlc_guard_config* config, int) {
     if (guard == 0 || hermax_ctrlc_active_guard != 0) {
         return HERMAX_CTRLC_UNAVAILABLE;
     }
 
-    guard->config = config == 0
-        ? hermax_ctrlc_guard_config{0, 0}
-        : *config;
+    guard->config = config == 0 ? hermax_ctrlc_guard_config{0, 0} : *config;
     InterlockedExchange(&guard->interrupted, 0);
     InterlockedExchange(&guard->active, 1);
     hermax_ctrlc_active_guard = guard;
@@ -220,10 +212,9 @@ static int hermax_ctrlc_guard_enter_impl(
     return HERMAX_CTRLC_ENTERED;
 }
 
-#define hermax_ctrlc_guard_enter(guard, config) \
-    hermax_ctrlc_guard_enter_impl((guard), (config), 0)
+#define hermax_ctrlc_guard_enter(guard, config) hermax_ctrlc_guard_enter_impl((guard), (config), 0)
 
-static void hermax_ctrlc_guard_leave(hermax_ctrlc_guard *guard) {
+static void hermax_ctrlc_guard_leave(hermax_ctrlc_guard* guard) {
     if (guard == 0 || InterlockedCompareExchange(&guard->active, 0, 0) == 0) {
         return;
     }

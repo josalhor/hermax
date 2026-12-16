@@ -33,7 +33,5 @@ def test_native_ctrlc_guard_escapes_and_restores_previous_handler(tmp_path: Path
     )
     assert compile_result.returncode == 0, compile_result.stderr
 
-    run_result = subprocess.run(
-        [str(executable)], capture_output=True, text=True, check=False
-    )
+    run_result = subprocess.run([str(executable)], capture_output=True, text=True, check=False)
     assert run_result.returncode == 0, run_result.stderr

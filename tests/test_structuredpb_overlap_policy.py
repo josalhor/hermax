@@ -61,12 +61,14 @@ def test_dynamic_future_known_case_expected_partition_and_better_amo_cap(pbamo_m
     )
 
     assert improved == [[1, 2, 4], [3, 5, 6]]
-    assert pbamo_module.amo_upper_bound(weights, improved, lits=lits) < pbamo_module.amo_upper_bound(
-        weights, baseline, lits=lits
-    )
+    assert pbamo_module.amo_upper_bound(
+        weights, improved, lits=lits
+    ) < pbamo_module.amo_upper_bound(weights, baseline, lits=lits)
 
 
-def test_dynamic_future_returns_valid_partition_on_deterministic_overlap_cases(pbamo_module) -> None:
+def test_dynamic_future_returns_valid_partition_on_deterministic_overlap_cases(
+    pbamo_module,
+) -> None:
     cases = [
         {
             "lits": [1, 2, 3, 4, 5],

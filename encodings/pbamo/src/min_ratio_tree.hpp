@@ -152,10 +152,9 @@ Node* merge_min_ratio_tree(std::vector<Node*> nodes, Score score, Merge merge,
                 ? std::size_t{0}
                 : static_cast<std::size_t>(product.second);
         const auto size = a == full || b == full
-            ? nodes[domains[full].members[domains[full].head]]->vals.size()
-            : score(nodes[pair.first], nodes[pair.second]);
-        return Entry{size, denominator, pair.first,
-                     pair.second};
+                              ? nodes[domains[full].members[domains[full].head]]->vals.size()
+                              : score(nodes[pair.first], nodes[pair.second]);
+        return Entry{size, denominator, pair.first, pair.second};
     };
     auto make_queue = [&]() {
         std::vector<Entry> initial;

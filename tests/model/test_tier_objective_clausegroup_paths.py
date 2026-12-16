@@ -35,4 +35,3 @@ def test_tier_objective_multiliteral_clause_violation_penalty_soundness():
     assert r[a] is True
     assert r.cost == 4
     assert r.tier_costs == [4]
-

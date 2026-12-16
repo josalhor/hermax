@@ -20,10 +20,10 @@ def _import_backend():
 
 
 class IMaxHSSolver(NativeIncrementalSolverBase):
-
     @classmethod
     def version(cls):
-        return 'git:eabe77b36ecdbc849bd0dcb57c022f49d20a0ad8'
+        return "git:eabe77b36ecdbc849bd0dcb57c022f49d20a0ad8"
+
     @classmethod
     def is_available(cls) -> bool:
         if os.environ.get("FORCE_IMAXHS_NOT_COMPILED", "").strip() == "1":
@@ -34,8 +34,7 @@ class IMaxHSSolver(NativeIncrementalSolverBase):
     def __init__(self, formula: Optional[WCNF] = None, *args, **kwargs):
         if not self.is_available():
             raise RuntimeError(
-                "IMaxHS native module is not available in this build "
-                "(likely built without CPLEX)."
+                "IMaxHS native module is not available in this build (likely built without CPLEX)."
             )
         backend = _import_backend()
         self.solver = backend.IMaxHS()

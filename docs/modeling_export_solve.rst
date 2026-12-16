@@ -181,7 +181,17 @@ Backend transition rules:
 Performance testing
 -------------------
 
-Some constraints are compiled as the model is built, others are deferred.
+By default, the compiler batches symbolic integer constraints and selects
+integer representations after bounded arithmetic preprocessing. Declared
+integer bounds and indexing origins remain unchanged even when a smaller
+physical encoding is selected. Export, preparation, and solving finish
+pending compilation automatically.
+
+Use ``model.set_eager_compilation(True)`` to allocate integers at declaration
+and commit after each posting, or ``model.set_eager_compilation(False)`` for batching. Both schedules use the same
+compiler; eager mode has fewer opportunities for cross-constraint reasoning.
+Explicit clause inspection can materialize a representation earlier.
+
 To measure compilation, start timing before creating the model and stop
 after ``model.compile()``. To exclude formula loading and solver
 initialization from the solving time, call ``model.prepare(solver=...)``

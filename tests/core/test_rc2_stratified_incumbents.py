@@ -58,7 +58,9 @@ def test_rc2_wrapper_uses_stratified_solver(monkeypatch):
 
     def construct(*args, **kwargs):
         instance = real_solver(*args, **kwargs)
-        constructions.append((type(instance.oracle.solver).__name__, instance.adapt, instance.exhaust))
+        constructions.append(
+            (type(instance.oracle.solver).__name__, instance.adapt, instance.exhaust)
+        )
         return instance
 
     monkeypatch.setattr(rc2_reentrant, "RC2Stratified", construct)
@@ -90,8 +92,9 @@ def test_single_weight_level_can_return_a_feasible_incumbent():
     model &= a | b
     model.obj += a
     model.obj += b
-    result = model.solve(solver=SlowAfterIncumbentRC2, incremental=False,
-                         time_limit=1, assumptions=[~a])
+    result = model.solve(
+        solver=SlowAfterIncumbentRC2, incremental=False, time_limit=1, assumptions=[~a]
+    )
     assert result.status == "interrupted_sat"
     assert result[a] is False and result[b] is True
     assert result.cost == 1
@@ -136,8 +139,12 @@ def test_timed_model_keeps_soft_clause_variables_distinct_from_auxiliaries():
 
 
 def test_first_valid_policy_stops_on_live_incumbent():
-    solver = PortfolioSolver([SlowAfterIncumbentRC2], selection_policy="first_valid",
-                             overall_time_limit_s=5, per_solver_time_limit_s=5)
+    solver = PortfolioSolver(
+        [SlowAfterIncumbentRC2],
+        selection_policy="first_valid",
+        overall_time_limit_s=5,
+        per_solver_time_limit_s=5,
+    )
     solver.add_clause([1, 2])
     solver.add_soft_unit(-1, 100)
     solver.add_soft_unit(-2, 1)
@@ -153,18 +160,29 @@ def test_first_valid_policy_stops_on_live_incumbent():
 def test_stratified_optimum_matches_brute_force():
     randomizer = random.Random(17)
     for _ in range(50):
-        hard = [[randomizer.choice((-1, 1)) * randomizer.randint(1, 4)
-                 for _ in range(2)] for _ in range(3)]
-        soft = [([randomizer.choice((-1, 1)) * randomizer.randint(1, 4)
-                  for _ in range(randomizer.randint(1, 2))], randomizer.randint(1, 20))
-                for _ in range(5)]
+        hard = [
+            [randomizer.choice((-1, 1)) * randomizer.randint(1, 4) for _ in range(2)]
+            for _ in range(3)
+        ]
+        soft = [
+            (
+                [
+                    randomizer.choice((-1, 1)) * randomizer.randint(1, 4)
+                    for _ in range(randomizer.randint(1, 2))
+                ],
+                randomizer.randint(1, 20),
+            )
+            for _ in range(5)
+        ]
         solver = RC2Reentrant()
         for clause in hard:
             solver.add_clause(clause)
         for clause, weight in soft:
             solver.add_clause(clause, weight)
-        candidates = [check_model([i if bit else -i for i, bit in enumerate(bits, 1)], hard, soft)
-                      for bits in product((False, True), repeat=4)]
+        candidates = [
+            check_model([i if bit else -i for i, bit in enumerate(bits, 1)], hard, soft)
+            for bits in product((False, True), repeat=4)
+        ]
         costs = [candidate.recomputed_cost for candidate in candidates if candidate.hards_ok]
         try:
             if costs:
@@ -183,10 +201,19 @@ def test_portfolio_waits_for_full_report_and_rejects_invalid_incumbent():
     solver.add_clause([1])
     with tempfile.NamedTemporaryFile(delete=False) as stream:
         path = stream.name
-    worker = _WorkerProc(solver_name="test", worker_class_path="test", proc=None,
-                         stdout_file=tempfile.TemporaryFile(), stderr_file=tempfile.TemporaryFile(),
-                         start_s=0, deadline_s=1, timeout_s=1, grace_s=0,
-                         request_assumptions=[], incumbent_path=path)
+    worker = _WorkerProc(
+        solver_name="test",
+        worker_class_path="test",
+        proc=None,
+        stdout_file=tempfile.TemporaryFile(),
+        stderr_file=tempfile.TemporaryFile(),
+        start_s=0,
+        deadline_s=1,
+        timeout_s=1,
+        grace_s=0,
+        request_assumptions=[],
+        incumbent_path=path,
+    )
     frame = _dumps_frame({"model": [-1], "cost": 0})
     try:
         with open(path, "ab") as stream:
@@ -212,10 +239,19 @@ def test_portfolio_accepts_fractional_incumbent_report():
     with tempfile.NamedTemporaryFile(delete=False) as stream:
         path = stream.name
         stream.write(_dumps_frame({"model": [1], "cost": 0.375}))
-    worker = _WorkerProc(solver_name="test", worker_class_path="test", proc=None,
-                         stdout_file=tempfile.TemporaryFile(), stderr_file=tempfile.TemporaryFile(),
-                         start_s=0, deadline_s=1, timeout_s=1, grace_s=0,
-                         request_assumptions=[], incumbent_path=path)
+    worker = _WorkerProc(
+        solver_name="test",
+        worker_class_path="test",
+        proc=None,
+        stdout_file=tempfile.TemporaryFile(),
+        stderr_file=tempfile.TemporaryFile(),
+        start_s=0,
+        deadline_s=1,
+        timeout_s=1,
+        grace_s=0,
+        request_assumptions=[],
+        incumbent_path=path,
+    )
     try:
         candidates = solver._read_incumbents(worker)
         assert len(candidates) == 1
@@ -234,15 +270,26 @@ def test_queued_incumbents_check_best_actual_cost_first(monkeypatch):
         # Cheapest assignment is invalid; claimed costs must not determine order.
         for model, cost in [([1, 2], -100), ([-1, -2], 0), ([1, -2], 999)]:
             stream.write(_dumps_frame({"model": model, "cost": cost}))
-    worker = _WorkerProc(solver_name="test", worker_class_path="test", proc=None,
-                         stdout_file=tempfile.TemporaryFile(), stderr_file=tempfile.TemporaryFile(),
-                         start_s=0, deadline_s=1, timeout_s=1, grace_s=0,
-                         request_assumptions=[], incumbent_path=path)
+    worker = _WorkerProc(
+        solver_name="test",
+        worker_class_path="test",
+        proc=None,
+        stdout_file=tempfile.TemporaryFile(),
+        stderr_file=tempfile.TemporaryFile(),
+        start_s=0,
+        deadline_s=1,
+        timeout_s=1,
+        grace_s=0,
+        request_assumptions=[],
+        incumbent_path=path,
+    )
     original = solver._validate_candidate
     seen = []
+
     def validate(w, status, model, cost):
         seen.append(model)
         return original(w, status, model, cost)
+
     monkeypatch.setattr(solver, "_validate_candidate", validate)
     try:
         candidates = solver._read_incumbents(worker)

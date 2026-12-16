@@ -36,7 +36,7 @@ def test_literal_eq_ne_general_behavior():
     a = m.bool("a")
     b = m.bool("b")
 
-    eq = (a == b)
+    eq = a == b
     assert isinstance(eq, ClauseGroup)
     assert len(eq._clauses) == 2
 

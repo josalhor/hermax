@@ -31,15 +31,24 @@ class Grammar:
         bool_count = self.rng.randint(1, 3)
         int_count = self.rng.randint(1, 3)
         domains = tuple(self._domain() for _ in range(int_count))
-        enum_choices = () if self.rng.random() < 0.55 else (tuple(self.rng.sample(["red", "green", "blue"], self.rng.randint(2, 3))),)
-        constraints = tuple(self._constraint(bool_count, domains, enum_choices) for _ in range(self.rng.randint(1, 3)))
+        enum_choices = (
+            ()
+            if self.rng.random() < 0.55
+            else (tuple(self.rng.sample(["red", "green", "blue"], self.rng.randint(2, 3))),)
+        )
+        constraints = tuple(
+            self._constraint(bool_count, domains, enum_choices)
+            for _ in range(self.rng.randint(1, 3))
+        )
         return Case(bool_count, domains, constraints, enum_choices)
 
     def _domain(self) -> tuple[int, int]:
         lb = self.rng.choice([-2, -1, 0, 1])
         return lb, lb + self.rng.randint(1, 3)
 
-    def _atom(self, bool_count: int, int_count: int) -> Const | BoolAtom | IntAtom | ScaledInt | WeightedBool:
+    def _atom(
+        self, bool_count: int, int_count: int
+    ) -> Const | BoolAtom | IntAtom | ScaledInt | WeightedBool:
         kind = self.rng.choice(["const", "bool", "int", "scaled", "weighted_bool"])
         if kind == "const":
             return Const(self.rng.randint(-3, 3))
@@ -49,14 +58,20 @@ class Grammar:
             return IntAtom(self.rng.randrange(int_count))
         if kind == "scaled":
             return ScaledInt(self.rng.randrange(int_count), self.rng.choice([1, 2, 3]))
-        return WeightedBool(self.rng.choice([-2, -1, 1, 2, 3]), BoolAtom(self.rng.randrange(bool_count), self.rng.choice([False, True])))
+        return WeightedBool(
+            self.rng.choice([-2, -1, 1, 2, 3]),
+            BoolAtom(self.rng.randrange(bool_count), self.rng.choice([False, True])),
+        )
 
     def _value(self, bool_count: int, int_count: int) -> Value:
         width = self.rng.randint(1, self.max_width)
         if width == 1:
             return self._atom(bool_count, int_count)
         start = self._atom(bool_count, int_count)
-        steps = [(self.rng.choice(["+", "-"]), self._atom(bool_count, int_count)) for _ in range(width - 1)]
+        steps = [
+            (self.rng.choice(["+", "-"]), self._atom(bool_count, int_count))
+            for _ in range(width - 1)
+        ]
         if isinstance(start, Const) and all(isinstance(value, Const) for _op, value in steps):
             steps[-1] = (steps[-1][0], IntAtom(self.rng.randrange(int_count)))
         return SequenceExpr(start, tuple(steps))
@@ -126,7 +141,9 @@ class Grammar:
         )[0]
         atom = lambda: BoolAtom(self.rng.randrange(bool_count), self.rng.choice([False, True]))
         if mode == "only_if":
-            gates = tuple(atom() for _ in range(self.rng.choices([0, 1, 2], weights=[55, 30, 15], k=1)[0]))
+            gates = tuple(
+                atom() for _ in range(self.rng.choices([0, 1, 2], weights=[55, 30, 15], k=1)[0])
+            )
             return Comparison(op, lhs, rhs, gates=gates)
         if mode == "literal_implies":
             return Comparison(op, lhs, rhs, mode=mode, antecedent=(atom(),))
@@ -140,7 +157,11 @@ class Grammar:
         if self.rng.random() < 0.55:
             lb, ub = domains[index]
             constant = Const(self.rng.randint(lb, ub))
-            return NativeIntComparison(op, IntAtom(index), constant) if self.rng.random() < 0.5 else NativeIntComparison(op, constant, IntAtom(index))
+            return (
+                NativeIntComparison(op, IntAtom(index), constant)
+                if self.rng.random() < 0.5
+                else NativeIntComparison(op, constant, IntAtom(index))
+            )
         return NativeIntComparison(op, IntAtom(index), IntAtom(self.rng.randrange(len(domains))))
 
     def _bool_clause(self, bool_count: int) -> BoolClauseConstraint:
@@ -161,11 +182,19 @@ class Grammar:
         indices = tuple(self.rng.sample(range(len(domains)), k=min(2, len(domains))))
         kind = self.rng.choice(["min", "max"])
         lo, hi = self._aggregate_domain(kind, indices, domains)
-        rhs = Const(self.rng.randint(lo, hi)) if self.rng.random() < 0.65 else IntAtom(self.rng.randrange(len(domains)))
-        return AggregateComparison(kind, indices, self.rng.choice(["==", "!=", "<", "<=", ">", ">="]), rhs)
+        rhs = (
+            Const(self.rng.randint(lo, hi))
+            if self.rng.random() < 0.65
+            else IntAtom(self.rng.randrange(len(domains)))
+        )
+        return AggregateComparison(
+            kind, indices, self.rng.choice(["==", "!=", "<", "<=", ">", ">="]), rhs
+        )
 
     @staticmethod
-    def _aggregate_domain(kind: str, indices: tuple[int, ...], domains: tuple[tuple[int, int], ...]) -> tuple[int, int]:
+    def _aggregate_domain(
+        kind: str, indices: tuple[int, ...], domains: tuple[tuple[int, int], ...]
+    ) -> tuple[int, int]:
         selected = [domains[index] for index in indices]
         if kind == "max":
             return max(lb for lb, _ub in selected), max(ub for _lb, ub in selected)
@@ -173,7 +202,12 @@ class Grammar:
             return min(lb for lb, _ub in selected), min(ub for _lb, ub in selected)
         raise ValueError(f"Unknown aggregate kind: {kind!r}")
 
-    def _constraint(self, bool_count: int, domains: tuple[tuple[int, int], ...], enum_choices: tuple[tuple[str, ...], ...]):
+    def _constraint(
+        self,
+        bool_count: int,
+        domains: tuple[tuple[int, int], ...],
+        enum_choices: tuple[tuple[str, ...], ...],
+    ):
         choices = ["pb", "native", "clause", "reified", "aggregate"]
         weights = [45, 25, 15, 10, 5]
         if enum_choices:

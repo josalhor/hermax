@@ -177,11 +177,7 @@ def run_wifi_once(
             proc.kill()
             break
 
-        if (
-            stall_timeout_s > 0
-            and (now - last_output_t) > stall_timeout_s
-            and proc.poll() is None
-        ):
+        if stall_timeout_s > 0 and (now - last_output_t) > stall_timeout_s and proc.poll() is None:
             status = "STALL"
             reason = f"no stdout for {stall_timeout_s:.1f}s"
             proc.kill()
@@ -329,7 +325,9 @@ def is_easier_or_equal(a: tuple[int, float, int], b: tuple[int, float, int]) -> 
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Find wifi.py scratch-mode configs with 5-10s/query timing.")
+    ap = argparse.ArgumentParser(
+        description="Find wifi.py scratch-mode configs with 5-10s/query timing."
+    )
     ap.add_argument("--wifi-script", default="examples/wifi.py")
     ap.add_argument("--nodes", default="35,40,45,50,55,60")
     ap.add_argument("--edge-probs", default="0.15,0.2,0.25,0.3")
@@ -338,11 +336,17 @@ def main() -> int:
     ap.add_argument("--seeds", default="42,1337,2025", help="comma-separated seeds")
     ap.add_argument("--target-min", type=float, default=5.0)
     ap.add_argument("--target-max", type=float, default=10.0)
-    ap.add_argument("--required-ratio", type=float, default=1.0, help="required fraction in target band")
+    ap.add_argument(
+        "--required-ratio", type=float, default=1.0, help="required fraction in target band"
+    )
     ap.add_argument("--query-timeout", type=float, default=20.0, help="per-query timeout (seconds)")
     ap.add_argument("--run-timeout", type=float, default=120.0, help="per-run timeout (seconds)")
-    ap.add_argument("--stall-timeout", type=float, default=20.0, help="kill if no stdout for this many seconds")
-    ap.add_argument("--max-candidates", type=int, default=0, help="0 = all, otherwise stop after N candidates")
+    ap.add_argument(
+        "--stall-timeout", type=float, default=20.0, help="kill if no stdout for this many seconds"
+    )
+    ap.add_argument(
+        "--max-candidates", type=int, default=0, help="0 = all, otherwise stop after N candidates"
+    )
     ap.add_argument("--out-json", default="tests/_wifi_tuning_results.json")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument(
@@ -394,10 +398,11 @@ def main() -> int:
             hard_dom = next((x for x in too_hard_frontier if is_harder_or_equal(cfg, x)), None)
             if hard_dom is not None:
                 skipped_count += 1
-                reason = (
-                    f"dominated by too-hard config nodes={hard_dom[0]} edge_prob={hard_dom[1]} freqs={hard_dom[2]}"
+                reason = f"dominated by too-hard config nodes={hard_dom[0]} edge_prob={hard_dom[1]} freqs={hard_dom[2]}"
+                print(
+                    f"\n[{idx}/{len(combos)}] nodes={n} edge_prob={p} freqs={f} -> SKIP ({reason})",
+                    flush=True,
                 )
-                print(f"\n[{idx}/{len(combos)}] nodes={n} edge_prob={p} freqs={f} -> SKIP ({reason})", flush=True)
                 s = ConfigSummary(
                     nodes=n,
                     edge_prob=p,
@@ -432,10 +437,11 @@ def main() -> int:
             easy_dom = next((x for x in too_easy_frontier if is_easier_or_equal(cfg, x)), None)
             if easy_dom is not None:
                 skipped_count += 1
-                reason = (
-                    f"dominated by too-easy config nodes={easy_dom[0]} edge_prob={easy_dom[1]} freqs={easy_dom[2]}"
+                reason = f"dominated by too-easy config nodes={easy_dom[0]} edge_prob={easy_dom[1]} freqs={easy_dom[2]}"
+                print(
+                    f"\n[{idx}/{len(combos)}] nodes={n} edge_prob={p} freqs={f} -> SKIP ({reason})",
+                    flush=True,
                 )
-                print(f"\n[{idx}/{len(combos)}] nodes={n} edge_prob={p} freqs={f} -> SKIP ({reason})", flush=True)
                 s = ConfigSummary(
                     nodes=n,
                     edge_prob=p,
@@ -530,8 +536,12 @@ def main() -> int:
     ranked = sorted(summaries, key=lambda x: score_summary(x, target_mid))
 
     print("\nTop candidates")
-    print("nodes | edge_prob | freqs | status | within_ratio | median_s | stdev_s | min_s | max_s | failures")
-    print("----- | --------- | ----- | ------ | ----------- | -------- | ------- | ----- | ----- | --------")
+    print(
+        "nodes | edge_prob | freqs | status | within_ratio | median_s | stdev_s | min_s | max_s | failures"
+    )
+    print(
+        "----- | --------- | ----- | ------ | ----------- | -------- | ------- | ----- | ----- | --------"
+    )
     for s in ranked[:10]:
         print(
             f"{s.nodes:>5} | {s.edge_prob:>9.3f} | {s.freqs:>5} | {s.status:>6} | "
@@ -542,7 +552,10 @@ def main() -> int:
     acceptable = [
         s
         for s in ranked
-        if s.status == "PASS" and (not s.skipped) and s.within_ratio >= args.required_ratio and s.queries > 0
+        if s.status == "PASS"
+        and (not s.skipped)
+        and s.within_ratio >= args.required_ratio
+        and s.queries > 0
     ]
     if acceptable:
         best = acceptable[0]

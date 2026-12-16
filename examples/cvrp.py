@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 from hermax.model import Model, ObjectiveTerm, BoolMatrix, IntVector
 
+
 @dataclass(frozen=True)
 class CVRPInstance:
     demands: list[int]
@@ -13,13 +14,13 @@ class CVRPInstance:
     def N(self) -> int:
         return len(self.demands)
 
+
 def encode_cvrp(
     m: Model, inst: CVRPInstance
 ) -> tuple[BoolMatrix, IntVector, dict[tuple[int, int], ObjectiveTerm]]:
-    
     edges = m.bool_matrix("edge", inst.N, inst.N)
     loads = m.int_vector("load", inst.N, lb=0, ub=inst.capacity)
-    
+
     m &= sum(edges.row(0)) == inst.num_vehicles
     m &= sum(edges.col(0)) == inst.num_vehicles
     m &= loads[0] == 0
@@ -28,7 +29,7 @@ def encode_cvrp(
 
     for i in range(inst.N):
         m &= ~edges[i][i]
-        
+
         if i > 0:
             m &= edges.row(i).exactly_one()
             m &= edges.col(i).exactly_one()
@@ -37,7 +38,7 @@ def encode_cvrp(
         for j in range(1, inst.N):
             if i != j:
                 m &= (loads[i] + inst.demands[j] <= loads[j]).only_if(edges[i][j])
-                
+
         for j in range(inst.N):
             if i != j:
                 # Keep handles for later weight updates.
@@ -45,31 +46,25 @@ def encode_cvrp(
 
     return edges, loads, edge_refs
 
+
 def print_solution(title: str, res, edges: BoolMatrix, loads: IntVector, N: int):
     print(f"\n=== {title} ===")
     if not res.ok:
         print("Status: UNSAT or Failed")
         return
-    
+
     print(f"Optimal Cost: {res.cost}")
     for i in range(N):
         for j in range(N):
             if res[edges[i][j]]:
                 print(f"  Route: {i} -> {j} | Load after {j}: {res[loads[j]]}")
 
+
 def run_paper_example():
     coords = [(0, 0), (2, 4), (5, 2), (7, 6), (1, 5)]
-    distances = [
-        [int(math.hypot(a[0]-b[0], a[1]-b[1]) * 10) for b in coords] 
-        for a in coords
-    ]
-    
-    inst = CVRPInstance(
-        demands=[0, 4, 5, 3, 5], 
-        capacity=10, 
-        num_vehicles=2, 
-        distances=distances
-    )
+    distances = [[int(math.hypot(a[0] - b[0], a[1] - b[1]) * 10) for b in coords] for a in coords]
+
+    inst = CVRPInstance(demands=[0, 4, 5, 3, 5], capacity=10, num_vehicles=2, distances=distances)
 
     m = Model()
     edges, loads, edge_refs = encode_cvrp(m, inst)
@@ -88,6 +83,7 @@ def run_paper_example():
     m.obj.update(edge_refs[(0, 1)], weight=999)
     res3 = m.solve()
     print_solution("Weight Update: Edge 0 -> 1 Avoided", res3, edges, loads, inst.N)
+
 
 if __name__ == "__main__":
     run_paper_example()

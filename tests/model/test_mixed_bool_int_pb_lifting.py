@@ -22,7 +22,7 @@ def test_bool_plus_int_pb_lifting_lb_zero_matches_intended_semantics():
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=0, ub=4)
-    m &= (a + x <= 0)
+    m &= a + x <= 0
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -35,7 +35,7 @@ def test_bool_plus_weighted_int_pb_lifting_lb_zero_matches_intended_semantics():
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=0, ub=4)
-    m &= (a + 2 * x <= 1)
+    m &= a + 2 * x <= 1
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -50,7 +50,7 @@ def test_bool_plus_int_pb_lifting_nonzero_lb_respects_actual_integer_values_unsa
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a + x <= 2)
+    m &= a + x <= 2
 
     r = m.solve()
     assert r.status == "unsat"
@@ -63,7 +63,7 @@ def test_bool_plus_weighted_int_pb_lifting_nonzero_lb_respects_actual_integer_va
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a + 2 * x <= 5)
+    m &= a + 2 * x <= 5
 
     r = m.solve()
     assert r.status == "unsat"
@@ -76,7 +76,7 @@ def test_bool_plus_int_pb_lifting_nonzero_lb_sat_case_decoded_solution_satisfies
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a + x <= 4)
+    m &= a + x <= 4
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -91,7 +91,7 @@ def test_bool_plus_weighted_int_pb_lifting_nonzero_lb_sat_case_decoded_solution_
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a + 2 * x <= 7)
+    m &= a + 2 * x <= 7
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -104,7 +104,7 @@ def test_mixed_bool_int_pb_lifting_with_explicit_offsets_on_both_sides():
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a + x + 2 <= 8)
+    m &= a + x + 2 <= 8
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -116,7 +116,7 @@ def test_mixed_bool_int_pb_lifting_with_negative_offset_and_weighted_int():
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (1 + a + 2 * x - 3 <= 5)
+    m &= 1 + a + 2 * x - 3 <= 5
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"
@@ -132,7 +132,7 @@ def test_bool_minus_int_pb_lifting_nonzero_lb_respects_sign_and_offset_unsat_cas
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=6)
-    m &= (a - x <= -7)
+    m &= a - x <= -7
     assert m.solve().status == "unsat"
 
 
@@ -141,7 +141,7 @@ def test_bool_minus_int_pb_lifting_nonzero_lb_respects_sign_and_offset_sat_case(
     m = Model()
     a = m.bool("a")
     x = m.int("x", lb=3, ub=7)
-    m &= (a - x <= -5)
+    m &= a - x <= -5
 
     status, aval, xval = _solve_status_and_decode(m, a, x)
     assert status != "unsat"

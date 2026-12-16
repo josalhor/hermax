@@ -30,7 +30,8 @@ from __future__ import annotations
 
 import os
 import sys
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import math
 from dataclasses import dataclass
 from typing import List, Tuple, Optional, Iterable, Set, Dict, Callable, Type
@@ -43,17 +44,18 @@ from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus
 from pysat.solvers import Solver
 
 
-
 # --------- Utility to dynamically load the IPAMIR solver class ----------
 def _load_ipamir_solver_class() -> type:
     # spec = os.environ.get("IPAMIR_SOLVER", "rc2_reentrant:RC2Reentrant")
     spec = os.environ.get("IPAMIR_SOLVER", "urmaxsat_solver:UWrMaxSATSolver")
-    
+
     # fallbacks allowed: urmaxsat_solver:UWrMaxSATSolver
     tried = []
+
     def load(spec_str: str):
         mod_name, cls_name = spec_str.split(":")
         import importlib
+
         mod = importlib.import_module(mod_name)
         return getattr(mod, cls_name)
 
@@ -66,7 +68,9 @@ def _load_ipamir_solver_class() -> type:
                 return load(fallback)
             except Exception as e2:
                 tried.append((fallback, str(e2)))
-        msg = "Failed to import any IPAMIR solver class:\n" + "\n".join(f"  {s}: {err}" for s, err in tried)
+        msg = "Failed to import any IPAMIR solver class:\n" + "\n".join(
+            f"  {s}: {err}" for s, err in tried
+        )
         raise ImportError(msg)
 
 
@@ -74,7 +78,11 @@ def _load_ipamir_solver_class() -> type:
 @dataclass
 class VarCounter:
     n: int  # 1-based var ids; this counter will be incremented to allocate new vars
+
+
 from pysat.card import ITotalizer
+
+
 def _max_var(clauses: List[List[int]], lits: List[int]) -> int:
     m = 0
     for c in clauses:
@@ -87,6 +95,7 @@ def _max_var(clauses: List[List[int]], lits: List[int]) -> int:
         if v > m:
             m = v
     return m
+
 
 class Totalizer:
     """
@@ -135,7 +144,7 @@ class Totalizer:
 
         self._t.increase(ubound=target, top_id=self.vc.n)
         if getattr(self._t, "nof_new", 0) > 0:
-            self._emit_many(self._t.cnf.clauses[-self._t.nof_new:])
+            self._emit_many(self._t.cnf.clauses[-self._t.nof_new :])
 
         self.out_lits = list(self._t.rhs)
         self.upper = target
@@ -154,7 +163,7 @@ class Totalizer:
             # Grow rhs to include this index
             self._t.increase(ubound=bound, top_id=self.vc.n)
             if getattr(self._t, "nof_new", 0) > 0:
-                self._emit_many(self._t.cnf.clauses[-self._t.nof_new:])
+                self._emit_many(self._t.cnf.clauses[-self._t.nof_new :])
             self.out_lits = list(self._t.rhs)
             self.vc.n = max(self.vc.n, _max_var(self._t.cnf.clauses, self.out_lits))
 
@@ -171,10 +180,11 @@ class Totalizer:
             for c in clauses:
                 self.maxsat.add_clause(c)
 
+
 # --------- Parser and algorithm (translated from ipamirbioptsat.cpp) ---------
-def _parse_bicnf(path: str,
-                 inc_solver: IPAMIRSolver,
-                 sat_solver: Solver) -> Tuple[int, List[int], List[int]]:
+def _parse_bicnf(
+    path: str, inc_solver: IPAMIRSolver, sat_solver: Solver
+) -> Tuple[int, List[int], List[int]]:
     """
     Reads the custom bicnf-like file:
       h <lits...> 0
@@ -191,11 +201,11 @@ def _parse_bicnf(path: str,
     with open(path, "r", encoding="utf-8") as f:
         for raw in f:
             line = raw.strip()
-            if not line or line[0] == 'c':
+            if not line or line[0] == "c":
                 continue
             toks = line.split()
             tag = toks[0]
-            if tag == 'h':
+            if tag == "h":
                 # collect until 0 terminator
                 lits: List[int] = []
                 for t in toks[1:]:
@@ -212,9 +222,9 @@ def _parse_bicnf(path: str,
                     # empty hard clause => UNSAT
                     inc_solver.add_clause([])
                     sat_solver.add_clause([1, -1])  # force UNSAT via contradiction
-            elif tag == '1':
+            elif tag == "1":
                 # format: 1 w lit 0
-                if len(toks) != 4 or toks[-1] != '0':
+                if len(toks) != 4 or toks[-1] != "0":
                     raise ValueError(f"Bad line: {line}")
                 w = int(toks[1])
                 l = int(toks[2])
@@ -223,9 +233,9 @@ def _parse_bicnf(path: str,
                 inc_solver.add_soft_unit(-l, w)
                 # expand for counting in SAT-side totalizers
                 increasing.extend([l] * w)
-            elif tag == '2':
+            elif tag == "2":
                 # format: 2 w lit 0
-                if len(toks) != 4 or toks[-1] != '0':
+                if len(toks) != 4 or toks[-1] != "0":
                     raise ValueError(f"Bad line: {line}")
                 w = int(toks[1])
                 l = int(toks[2])
@@ -241,11 +251,13 @@ def _count_true(model_set: Set[int], lits: Iterable[int]) -> int:
     return sum(1 for l in lits if l in model_set)
 
 
-def bioptsat(inc_solver: IPAMIRSolver,
-             sat_solver: Solver,
-             n_vars: int,
-             increasing: List[int],
-             decreasing: List[int]) -> bool:
+def bioptsat(
+    inc_solver: IPAMIRSolver,
+    sat_solver: Solver,
+    n_vars: int,
+    increasing: List[int],
+    decreasing: List[int],
+) -> bool:
     """
     Port of bioptsat(...) from C++ to Python.  :contentReference[oaicite:5]{index=5}
     """
@@ -258,9 +270,9 @@ def bioptsat(inc_solver: IPAMIRSolver,
 
     while True:
         # Increasing objective: solve MaxSAT
-        print('c Incremental call')
+        print("c Incremental call")
         ok = inc_solver.solve()
-        print('c Incremental call done')
+        print("c Incremental call done")
         st = inc_solver.get_status()
         # print('a')
         if st == SolveStatus.UNSAT:
@@ -269,7 +281,7 @@ def bioptsat(inc_solver: IPAMIRSolver,
         if st not in (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT):
             print("c ERROR: increasing objective call should always get UNSAT or OPTIMAL")
             return False
-        
+
         # print('b')
         # IPAMIR obj value = sum of weights of soft literals set to TRUE
         inc_bound = int(inc_solver.get_cost())
@@ -282,7 +294,9 @@ def bioptsat(inc_solver: IPAMIRSolver,
         # print('e')
 
         if dec_bound <= 0:
-            print(f"c SOLUTION: pareto-optimal solution found for objective values inc={inc_bound}, and dec={dec_bound}")
+            print(
+                f"c SOLUTION: pareto-optimal solution found for objective values inc={inc_bound}, and dec={dec_bound}"
+            )
             print("c INFO: there are no more pareto-optimal solutions (dec=0)")
             return True
 
@@ -346,7 +360,9 @@ def bioptsat(inc_solver: IPAMIRSolver,
                 sat_assumptions.append(-inc_tot.get_out_lit(inc_bound))
 
         # Report Pareto point
-        print(f"c SOLUTION: pareto-optimal solution found for objective values inc={inc_bound}, and dec={dec_bound}")
+        print(
+            f"c SOLUTION: pareto-optimal solution found for objective values inc={inc_bound}, and dec={dec_bound}"
+        )
 
         if dec_bound <= 0:
             print("c INFO: there are no more pareto-optimal solutions (dec=0)")
@@ -380,7 +396,6 @@ def main(argv: List[str], solver_cls: Type[IPAMIRSolver] = None) -> int:
     else:
         IPAMIR = _load_ipamir_solver_class()
     inc = IPAMIR()  # IPAMIR MaxSAT solver
-
 
     # PySAT SAT solver
     sat = Solver(name="Glucose42")

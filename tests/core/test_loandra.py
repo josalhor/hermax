@@ -12,8 +12,8 @@ def _require_loandra():
 def test_loandra_basic_weighted_smoke():
     _require_loandra()
     s = Loandra(default_time_limit=4.0, time_limit_grace=0.5)
-    s.add_clause([1])          # hard
-    s.add_soft_unit(-1, 3)     # pay if x1 = true
+    s.add_clause([1])  # hard
+    s.add_soft_unit(-1, 3)  # pay if x1 = true
     ok = s.solve()
     assert ok is True
     assert is_feasible(s.get_status())

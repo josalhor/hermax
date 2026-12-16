@@ -12,9 +12,10 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
     UWrMaxSAT: an efficient MaxSAT solver.
     This solver provides native incremental support through the IPAMIR interface.
 
-    UWrMaxSAT is known for its efficiency in handling various MaxSAT instances, 
+    UWrMaxSAT is known for its efficiency in handling various MaxSAT instances,
     combining modern SAT solving techniques with effective MaxSAT algorithms.
     """
+
     @classmethod
     def version(cls):
         return "2.0.6"
@@ -25,7 +26,7 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
         self._interrupted_released = False
         self._last_solve_result: Optional[int] = None
         # Track softs so we can compute cost from the exposed model
-        self._anon_soft_by_lit: dict[int, int] = {}   # literal -> weight (last-wins)
+        self._anon_soft_by_lit: dict[int, int] = {}  # literal -> weight (last-wins)
         super().__init__(formula=formula, *args, **kwargs)
 
     def _require_open(self) -> None:
@@ -36,14 +37,12 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
             )
         super()._require_open()
 
-    
     def add_clause(self, clause: List[int]) -> None:
         self._require_open()
         cl = self._normalize_clause(clause)
         self.solver.addClause([int(x) for x in cl], None)
         self._record_hard_clause(cl)
         self._invalidate_solution()
-
 
     def set_soft(self, lit: int, weight: int) -> None:
         self._require_open()
@@ -126,7 +125,6 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
         self._maybe_raise_on_abnormal(raise_on_abnormal)
         return is_feasible(self._status)
 
-
     # ---------- Accessors ----------
 
     def _compute_cost_from_model(self, model: List[int]) -> int:
@@ -139,7 +137,6 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
             if not sat:
                 cost += int(w)
         return int(cost)
-
 
     def signature(self) -> str:
         return self._signature

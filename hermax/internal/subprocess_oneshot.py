@@ -39,7 +39,11 @@ def is_usable_response_after_time_limit(response: Optional[Dict[str, Any]]) -> b
     if not isinstance(response, dict) or response.get("ok") is not True:
         return False
     status = response.get("status")
-    return isinstance(status, int) and not isinstance(status, bool) and status in _TIMED_TERMINAL_STATUSES
+    return (
+        isinstance(status, int)
+        and not isinstance(status, bool)
+        and status in _TIMED_TERMINAL_STATUSES
+    )
 
 
 @dataclass
@@ -159,7 +163,13 @@ def run_oneshot_worker(
         except Exception as e:
             protocol_error = f"{type(e).__name__}: {e}"
 
-    ok = bool(response and response.get("ok") is True and code == 0 and protocol_error is None and not timed_out)
+    ok = bool(
+        response
+        and response.get("ok") is True
+        and code == 0
+        and protocol_error is None
+        and not timed_out
+    )
     return OneShotRunResult(
         ok=ok,
         response=response if isinstance(response, dict) else None,

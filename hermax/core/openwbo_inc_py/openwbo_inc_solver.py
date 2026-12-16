@@ -1,4 +1,5 @@
 """Compatibility name for the isolated, journal-backed OpenWBOInc adapter."""
+
 from .openwbo_inc_subprocess import OpenWBOInc
 
 

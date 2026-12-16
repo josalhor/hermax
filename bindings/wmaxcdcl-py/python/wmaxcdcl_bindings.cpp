@@ -7,48 +7,48 @@
 #include <stdexcept>
 #include <vector>
 typedef struct {
-    PyObject_HEAD wmaxcdcl_native::Solver *solver;
+    PyObject_HEAD wmaxcdcl_native::Solver* solver;
 } PyWMaxCDCL;
 static PyTypeObject WMaxCDCLType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate_exception() {
     try {
         throw;
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *wm_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* wm_new(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
-    auto *self = reinterpret_cast<PyWMaxCDCL *>(t->tp_alloc(t, 0));
+    auto* self = reinterpret_cast<PyWMaxCDCL*>(t->tp_alloc(t, 0));
     if (!self)
         return nullptr;
     self->solver = nullptr;
     try {
         self->solver = new wmaxcdcl_native::Solver();
     } catch (...) {
-        Py_DECREF(reinterpret_cast<PyObject *>(self));
+        Py_DECREF(reinterpret_cast<PyObject*>(self));
         translate_exception();
         return nullptr;
     }
-    return reinterpret_cast<PyObject *>(self);
+    return reinterpret_cast<PyObject*>(self);
 }
-static void wm_dealloc(PyWMaxCDCL *self) {
+static void wm_dealloc(PyWMaxCDCL* self) {
     delete self->solver;
     self->solver = nullptr;
-    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject *>(self));
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
-static int to_ints(PyObject *obj, std::vector<int> &out, const char *msg) {
-    PyObject *seq = PySequence_Fast(obj, msg);
+static int to_ints(PyObject* obj, std::vector<int>& out, const char* msg) {
+    PyObject* seq = PySequence_Fast(obj, msg);
     if (!seq)
         return -1;
     Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
@@ -75,10 +75,10 @@ static int to_ints(PyObject *obj, std::vector<int> &out, const char *msg) {
     Py_DECREF(seq);
     return 0;
 }
-static PyObject *wm_new_var(PyWMaxCDCL *self, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"decisionVar", nullptr};
+static PyObject* wm_new_var(PyWMaxCDCL* self, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"decisionVar", nullptr};
     int decision = 1;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:newVar", const_cast<char **>(names),
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:newVar", const_cast<char**>(names),
                                      &decision))
         return nullptr;
     try {
@@ -88,10 +88,10 @@ static PyObject *wm_new_var(PyWMaxCDCL *self, PyObject *args, PyObject *kwargs) 
         return nullptr;
     }
 }
-static PyObject *wm_add_clause(PyWMaxCDCL *self, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"clause", "weight", nullptr};
+static PyObject* wm_add_clause(PyWMaxCDCL* self, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"clause", "weight", nullptr};
     PyObject *clause, *weight = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O:addClause", const_cast<char **>(names),
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O:addClause", const_cast<char**>(names),
                                      &clause, &weight))
         return nullptr;
     std::vector<int> lits;
@@ -111,7 +111,7 @@ static PyObject *wm_add_clause(PyWMaxCDCL *self, PyObject *args, PyObject *kwarg
         return nullptr;
     }
 }
-static PyObject *wm_set_vars(PyWMaxCDCL *self, PyObject *arg) {
+static PyObject* wm_set_vars(PyWMaxCDCL* self, PyObject* arg) {
     unsigned long n = PyLong_AsUnsignedLong(arg);
     if (n == static_cast<unsigned long>(-1) && PyErr_Occurred())
         return nullptr;
@@ -127,7 +127,7 @@ static PyObject *wm_set_vars(PyWMaxCDCL *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *wm_prepare(PyWMaxCDCL *self, PyObject *) {
+static PyObject* wm_prepare(PyWMaxCDCL* self, PyObject*) {
     try {
         self->solver->prepare();
         Py_RETURN_NONE;
@@ -136,10 +136,10 @@ static PyObject *wm_prepare(PyWMaxCDCL *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *wm_solve(PyWMaxCDCL *self, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"assumptions", nullptr};
-    PyObject *obj = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:solve", const_cast<char **>(names), &obj))
+static PyObject* wm_solve(PyWMaxCDCL* self, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"assumptions", nullptr};
+    PyObject* obj = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:solve", const_cast<char**>(names), &obj))
         return nullptr;
     std::vector<int> a;
     if (obj != Py_None && to_ints(obj, a, "assumptions must be an iterable of integers") < 0)
@@ -159,7 +159,7 @@ static PyObject *wm_solve(PyWMaxCDCL *self, PyObject *args, PyObject *kwargs) {
     }
     return PyBool_FromLong(result);
 }
-static PyObject *wm_cost(PyWMaxCDCL *self, PyObject *) {
+static PyObject* wm_cost(PyWMaxCDCL* self, PyObject*) {
     try {
         return PyLong_FromLongLong(self->solver->get_cost());
     } catch (...) {
@@ -167,7 +167,7 @@ static PyObject *wm_cost(PyWMaxCDCL *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *wm_value(PyWMaxCDCL *self, PyObject *arg) {
+static PyObject* wm_value(PyWMaxCDCL* self, PyObject* arg) {
     long lit = PyLong_AsLong(arg);
     if (lit == -1 && PyErr_Occurred())
         return nullptr;
@@ -182,14 +182,14 @@ static PyObject *wm_value(PyWMaxCDCL *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *wm_model(PyWMaxCDCL *self, PyObject *) {
+static PyObject* wm_model(PyWMaxCDCL* self, PyObject*) {
     try {
         auto model = self->solver->get_model();
-        PyObject *list = PyList_New(model.size());
+        PyObject* list = PyList_New(model.size());
         if (!list)
             return nullptr;
         for (size_t i = 0; i < model.size(); ++i) {
-            PyObject *v = PyLong_FromLong(model[i]);
+            PyObject* v = PyLong_FromLong(model[i]);
             if (!v) {
                 Py_DECREF(list);
                 return nullptr;
@@ -224,11 +224,11 @@ PyMODINIT_FUNC PyInit_wmaxcdcl() {
     WMaxCDCLType.tp_methods = methods;
     if (PyType_Ready(&WMaxCDCLType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     Py_INCREF(&WMaxCDCLType);
-    if (PyModule_AddObject(m, "WMaxCDCL", reinterpret_cast<PyObject *>(&WMaxCDCLType)) < 0) {
+    if (PyModule_AddObject(m, "WMaxCDCL", reinterpret_cast<PyObject*>(&WMaxCDCLType)) < 0) {
         Py_DECREF(&WMaxCDCLType);
         Py_DECREF(m);
         return nullptr;

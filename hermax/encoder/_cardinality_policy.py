@@ -30,7 +30,7 @@ def sequential_size(count: int, bound: int) -> tuple[int, int]:
 
 @lru_cache(maxsize=4096)
 def shared_equality_size(count: int, bound: int) -> tuple[int, int]:
-    return _pbamo._unit_equality_size(count, min(bound, count-bound))
+    return _pbamo._unit_equality_size(count, min(bound, count - bound))
 
 
 def _dominates(candidate, current):
@@ -40,7 +40,8 @@ def _dominates(candidate, current):
 
 def prefer_sequential(count: int, bound: int) -> bool:
     return 1 < bound < count - 1 and _dominates(
-        sequential_size(count, bound), modulo_size(count, bound),
+        sequential_size(count, bound),
+        modulo_size(count, bound),
     )
 
 
@@ -69,16 +70,32 @@ def prefer_shared_equality(count: int, bound: int) -> bool:
     )
 
 
+def paired_atmost_two_size(count: int) -> tuple[int, int] | None:
+    if not 6 <= count <= 128:
+        return None
+    singles = 1 if count % 2 else 2
+    pairs = (count - singles) // 2
+    return 3 * pairs - 3, 9 * pairs - 9 + (1 if singles == 1 else 4)
+
+
 def reified_equality_lower_bound(count: int, bound: int) -> tuple[int, int]:
     """Lower bound for equality reification with 2 <= bound <= count - 2."""
-    equality = (shared_equality_size(count, bound) if prefer_shared_equality(count, bound)
-                else _modulo_equality_size(count, bound))
+    equality = (
+        shared_equality_size(count, bound)
+        if prefer_shared_equality(count, bound)
+        else _modulo_equality_size(count, bound)
+    )
     sizes = [equality]
     for limit in (bound - 1, count - bound - 1):
         if limit == 1:
             # Conservative AMO bound, independent of the native policy cutoff.
             sizes.append((0, count - 1))
+        elif limit == 2 and (paired := paired_atmost_two_size(count)) is not None:
+            sizes.append(paired)
         else:
-            sizes.append(sequential_size(count, limit) if prefer_sequential(count, limit)
-                         else modulo_size(count, limit))
+            sizes.append(
+                sequential_size(count, limit)
+                if prefer_sequential(count, limit)
+                else modulo_size(count, limit)
+            )
     return 1 + sum(size[0] for size in sizes), sum(size[1] for size in sizes)

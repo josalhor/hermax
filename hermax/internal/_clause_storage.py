@@ -61,6 +61,9 @@ class ClauseStorage:
             return self._wrap(self._storage.with_literal(literal))
         return self._wrap(self._storage.with_literal(literal, rows))
 
+    def realize_pending(self, pending, realized, callback, model):
+        return self._storage.realize_pending(pending, realized, callback, model)
+
     def iter_from(self, first):
         return self._storage.iter_from(first)
 

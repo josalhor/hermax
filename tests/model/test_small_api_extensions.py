@@ -15,7 +15,9 @@ def test_integer_unary_minus_reuses_scalar_arithmetic(value):
     assert m._next_id == top and len(m._hard) == hard
     m &= x == value
     m.obj = negative
-    result = m.solve()
+    # A fully folded zero objective is a hard-only SAT problem in auto mode.
+    # Explicit optimization still has to report the exact numeric cost.
+    result = m.solve(backend="maxsat")
     assert result.cost == -value and result[negative] == -value
 
 
@@ -114,11 +116,7 @@ def test_maximum_materializes_existing_lazy_integer_operations(kind):
     x = m.int("x", 0, 6)
     y = m.int("y", 0, 4)
     operation = (
-        x // 2
-        if kind == "division"
-        else x.scale(-1)
-        if kind == "scale"
-        else m.vector([x, y]).max()
+        x // 2 if kind == "division" else x.scale(-1) if kind == "scale" else m.vector([x, y]).max()
     )
     maximum = m.max([operation, y])
     assert m.max([operation, y]) is maximum

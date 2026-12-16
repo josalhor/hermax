@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 import hermax.model as hm
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.internal.card import CardEnc
 from hermax.internal.pb import PBEnc
 from hermax.model import Model
@@ -25,13 +25,13 @@ def test_unary_adder_eq_fastpath_matches_bruteforce_small_domains():
         x = m.int("x", 0, 5)
         y = m.int("y", 0, 5)
         z = m.int("z", 0, 9)
-        m &= (x + y == z)
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (z == zv)
+        m &= x + y == z
+        m &= x == xv
+        m &= y == yv
+        m &= z == zv
         r = _solve(m)
-        expected = (xv + yv == zv)
-        assert (r.ok if expected else r.status == "unsat"), (xv, yv, zv)
+        expected = xv + yv == zv
+        assert r.ok if expected else r.status == "unsat", (xv, yv, zv)
 
 
 def test_unary_adder_eq_fastpath_matches_bruteforce_shifted_domains():
@@ -44,13 +44,13 @@ def test_unary_adder_eq_fastpath_matches_bruteforce_shifted_domains():
         x = m.int("x", 3, 8)
         y = m.int("y", -2, 3)
         z = m.int("z", 1, 10)
-        m &= (x + y == z)
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (z == zv)
+        m &= x + y == z
+        m &= x == xv
+        m &= y == yv
+        m &= z == zv
         r = _solve(m)
-        expected = (xv + yv == zv)
-        assert (r.ok if expected else r.status == "unsat"), (xv, yv, zv)
+        expected = xv + yv == zv
+        assert r.ok if expected else r.status == "unsat", (xv, yv, zv)
 
 
 def test_unary_adder_eq_fastpath_bypasses_pb_and_card(monkeypatch):
@@ -61,11 +61,13 @@ def test_unary_adder_eq_fastpath_bypasses_pb_and_card(monkeypatch):
         raise AssertionError("CardEnc should not be called for unary-adder equality fast path")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -75,10 +77,10 @@ def test_unary_adder_eq_fastpath_bypasses_pb_and_card(monkeypatch):
     x = m.int("x", 0, 12)
     y = m.int("y", 0, 8)
     z = m.int("z", 0, 19)
-    m &= (x + y == z)
-    m &= (x == 7)
-    m &= (y == 5)
-    m &= (z == 12)
+    m &= x + y == z
+    m &= x == 7
+    m &= y == 5
+    m &= z == 12
     r = _solve(m)
     assert r.ok
 
@@ -89,32 +91,32 @@ def test_unary_adder_eq_fastpath_skewed_sizes_still_solves():
     x = m.int("x", 0, 1200)
     y = m.int("y", 0, 500)
     z = m.int("z", 0, 1699)
-    m &= (x + y == z)
-    m &= (x == 777)
-    m &= (y == 211)
-    m &= (z == 988)
+    m &= x + y == z
+    m &= x == 777
+    m &= y == 211
+    m &= z == 988
     r = _solve(m)
     assert r.ok
 
 
 def test_unary_adder_eq_fastpath_unsat_when_sum_below_min_bound():
     m = Model()
-    x = m.int("x", 3, 8)    # min 3
-    y = m.int("y", 2, 7)    # min 2
+    x = m.int("x", 3, 8)  # min 3
+    y = m.int("y", 2, 7)  # min 2
     z = m.int("z", 0, 20)
-    m &= (x + y == z)
-    m &= (z == 4)           # below 3+2
+    m &= x + y == z
+    m &= z == 4  # below 3+2
     r = _solve(m)
     assert r.status == "unsat"
 
 
 def test_unary_adder_eq_fastpath_unsat_when_sum_above_max_bound():
     m = Model()
-    x = m.int("x", 0, 5)    # max 5
-    y = m.int("y", 0, 6)    # max 6
+    x = m.int("x", 0, 5)  # max 5
+    y = m.int("y", 0, 6)  # max 6
     z = m.int("z", 0, 20)
-    m &= (x + y == z)
-    m &= (z == 12)          # above 5+6
+    m &= x + y == z
+    m &= z == 12  # above 5+6
     r = _solve(m)
     assert r.status == "unsat"
 
@@ -124,10 +126,10 @@ def test_unary_adder_eq_fastpath_commutative_operands():
     x1 = m1.int("x", 0, 10)
     y1 = m1.int("y", 0, 10)
     z1 = m1.int("z", 0, 19)
-    m1 &= (x1 + y1 == z1)
-    m1 &= (x1 == 6)
-    m1 &= (y1 == 4)
-    m1 &= (z1 == 10)
+    m1 &= x1 + y1 == z1
+    m1 &= x1 == 6
+    m1 &= y1 == 4
+    m1 &= z1 == 10
     r1 = _solve(m1)
     assert r1.ok
 
@@ -135,10 +137,10 @@ def test_unary_adder_eq_fastpath_commutative_operands():
     x2 = m2.int("x", 0, 10)
     y2 = m2.int("y", 0, 10)
     z2 = m2.int("z", 0, 19)
-    m2 &= (y2 + x2 == z2)
-    m2 &= (x2 == 6)
-    m2 &= (y2 == 4)
-    m2 &= (z2 == 10)
+    m2 &= y2 + x2 == z2
+    m2 &= x2 == 6
+    m2 &= y2 == 4
+    m2 &= z2 == 10
     r2 = _solve(m2)
     assert r2.ok
 
@@ -160,10 +162,11 @@ def test_unary_adder_eq_fastpath_triggered_for_matching_shape(monkeypatch):
     x = m.int("x", 0, 9)
     y = m.int("y", 0, 7)
     z = m.int("z", 0, 15)
-    m &= (x + y == z)
-    m &= (x == 5)
-    m &= (y == 3)
-    m &= (z == 8)
+    m &= x + y == z
+    m.compile()
+    m &= x == 5
+    m &= y == 3
+    m &= z == 8
     r = _solve(m)
     assert r.ok
     assert seen["called"] >= 1
@@ -186,10 +189,10 @@ def test_unary_adder_eq_fastpath_not_used_for_weighted_coefficients(monkeypatch)
     x = m.int("x", 0, 6)
     y = m.int("y", 0, 6)
     z = m.int("z", 0, 18)
-    m &= (2 * x + y == z)  # not unary-adder shape
-    m &= (x == 2)
-    m &= (y == 4)
-    m &= (z == 8)
+    m &= 2 * x + y == z  # not unary-adder shape
+    m &= x == 2
+    m &= y == 4
+    m &= z == 8
     r = _solve(m)
     assert r.ok
     assert seen["matched"] == 0
@@ -210,10 +213,10 @@ def test_unary_adder_eq_fastpath_random_witnesses_small_domains():
         x = m.int("x", 0, 6)
         y = m.int("y", 0, 6)
         z = m.int("z", 0, 11)
-        m &= (x + y == z)
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (z == zv)
+        m &= x + y == z
+        m &= x == xv
+        m &= y == yv
+        m &= z == zv
         r = _solve(m)
-        expected = (xv + yv == zv)
-        assert (r.ok if expected else r.status == "unsat"), (xv, yv, zv)
+        expected = xv + yv == zv
+        assert r.ok if expected else r.status == "unsat", (xv, yv, zv)

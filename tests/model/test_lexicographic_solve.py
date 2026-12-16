@@ -547,7 +547,7 @@ def test_lex_two_tiers_with_unique_optimum_has_exact_assignment_incremental():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.tier_obj.add(a, weight=10, tier=0)
     m.tier_obj.add(b, weight=3, tier=1)
     r = _solve_ok(m, lex_strategy="incremental")
@@ -560,7 +560,7 @@ def test_lex_two_tiers_with_unique_optimum_has_exact_assignment_stratified():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.tier_obj.add(a, weight=10, tier=0)
     m.tier_obj.add(b, weight=3, tier=1)
     r = _solve_ok(m, lex_strategy="stratified")

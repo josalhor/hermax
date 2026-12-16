@@ -173,4 +173,3 @@ class WCNFuzz:
         wcnf = WeightedCNF(hard=hard, soft=soft, nvars=max(1, next_var - 1))
         wcnf.validate()
         return wcnf
-

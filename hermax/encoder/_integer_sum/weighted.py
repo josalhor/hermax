@@ -1,4 +1,5 @@
 """Weighted threshold PB encoding with bounded native output."""
+
 from collections.abc import Sequence
 
 from hermax.formula import CNFPlus
@@ -23,8 +24,16 @@ def encode_thresholds(
     if len(chains) != len(coefficients):
         raise ValueError("one coefficient per chain is required")
     return _encode(
-        ((literal, coefficient) for row, coefficient in zip(chains, coefficients) for literal in row),
-        bound, comparator, top_id, native.PB_BEST, _packed,
+        (
+            (literal, coefficient)
+            for row, coefficient in zip(chains, coefficients)
+            for literal in row
+        ),
+        bound,
+        comparator,
+        top_id,
+        native.PB_BEST,
+        _packed,
     )
 
 
@@ -40,9 +49,16 @@ def encode_binary_views(
     if len(views) != len(coefficients):
         raise ValueError("one coefficient per binary view is required")
     return _encode(
-        ((literal, coefficient * (1 << index))
-         for row, coefficient in zip(views, coefficients) for index, literal in enumerate(row)),
-        bound, comparator, top_id, native.PB_BDD, _packed,
+        (
+            (literal, coefficient * (1 << index))
+            for row, coefficient in zip(views, coefficients)
+            for index, literal in enumerate(row)
+        ),
+        bound,
+        comparator,
+        top_id,
+        native.PB_BDD,
+        _packed,
     )
 
 

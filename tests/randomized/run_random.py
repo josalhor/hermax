@@ -16,7 +16,9 @@ from tests.fuzzing.solver_registry import solver_ids
 STATUS_COLUMNS = ["PASS", "SKIP", "ERR", "CRASH", "TIMEOUT"]
 
 
-def _write_case(base_dir: Path, case_id: str, wcnf: WeightedCNF, kind: str = "case") -> tuple[Path, Path]:
+def _write_case(
+    base_dir: Path, case_id: str, wcnf: WeightedCNF, kind: str = "case"
+) -> tuple[Path, Path]:
     case_dir = base_dir / "cases"
     case_dir.mkdir(parents=True, exist_ok=True)
     json_path = case_dir / f"{case_id}.{kind}.json"
@@ -63,7 +65,9 @@ def _load_wcnf(path: Path) -> WeightedCNF:
     try:
         from pysat.formula import WCNF
     except Exception as exc:
-        raise RuntimeError("python-sat is required for tests.randomized (missing pysat.formula.WCNF).") from exc
+        raise RuntimeError(
+            "python-sat is required for tests.randomized (missing pysat.formula.WCNF)."
+        ) from exc
 
     w = WCNF(from_file=str(path))
     hard = [[int(l) for l in cl] for cl in w.hard]
@@ -174,8 +178,16 @@ def _feature_tags(
     nvars = max(1, int(wcnf.nvars))
     h_ratio = len(wcnf.hard) / nvars
     s_ratio = len(wcnf.soft) / nvars
-    tags.add("hard_ratio:low" if h_ratio <= 1.0 else ("hard_ratio:mid" if h_ratio <= 2.5 else "hard_ratio:high"))
-    tags.add("soft_ratio:low" if s_ratio <= 2.5 else ("soft_ratio:mid" if s_ratio <= 4.5 else "soft_ratio:high"))
+    tags.add(
+        "hard_ratio:low"
+        if h_ratio <= 1.0
+        else ("hard_ratio:mid" if h_ratio <= 2.5 else "hard_ratio:high")
+    )
+    tags.add(
+        "soft_ratio:low"
+        if s_ratio <= 2.5
+        else ("soft_ratio:mid" if s_ratio <= 4.5 else "soft_ratio:high")
+    )
     return sorted(tags)
 
 
@@ -257,9 +269,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--seed", type=int, default=1338)
     p.add_argument("--iterations", type=int, default=200)
     p.add_argument("--forever", action="store_true", help="run without iteration limit")
-    p.add_argument("--batch", type=int, default=20, help="cases to run before picking a new source instance")
+    p.add_argument(
+        "--batch", type=int, default=20, help="cases to run before picking a new source instance"
+    )
     p.add_argument("--per-solver-timeout", type=float, default=20.0)
-    p.add_argument("--overall-timeout", type=float, default=3600.0, help="0 disables overall timeout")
+    p.add_argument(
+        "--overall-timeout", type=float, default=3600.0, help="0 disables overall timeout"
+    )
     p.add_argument("--solvers", default=",".join(solver_ids()))
     p.add_argument("--data-dir", default="tests/data")
     p.add_argument("--interactive", action=argparse.BooleanOptionalAction, default=False)
@@ -390,7 +406,10 @@ def main() -> int:
                 else f"{i} cases"
             )
             if not args.interactive:
-                print(f"[random] begin case={case_id} source={current_base_path.name} progress={iter_progress}", flush=True)
+                print(
+                    f"[random] begin case={case_id} source={current_base_path.name} progress={iter_progress}",
+                    flush=True,
+                )
 
             def _on_progress(evt: dict) -> None:
                 nonlocal phase, solver_progress
@@ -412,7 +431,9 @@ def main() -> int:
                         cases_ran=i,
                         total_faults=total_faults,
                         current_case=last_case_id if last_case_id != "-" else case_id,
-                        current_source=last_source if last_source != "-" else current_base_path.name,
+                        current_source=last_source
+                        if last_source != "-"
+                        else current_base_path.name,
                         current_case_faults=last_case_faults,
                         phase=phase,
                         solver_progress=solver_progress,
@@ -462,18 +483,25 @@ def main() -> int:
                     reason = str(rec.get("error") or rec.get("fault")).splitlines()[0][:120]
                     skip_reason_counts[reason] = skip_reason_counts.get(reason, 0) + 1
 
-            case_faults = [r for r in summary["results"] if r.get("fault") and not str(r.get("fault")).startswith("SKIP_")]
+            case_faults = [
+                r
+                for r in summary["results"]
+                if r.get("fault") and not str(r.get("fault")).startswith("SKIP_")
+            ]
             total_faults += len(case_faults)
             last_case_id = case_id
             last_source = current_base_path.name
             last_case_faults = len(case_faults)
 
             considered = [
-                r for r in summary["results"]
+                r
+                for r in summary["results"]
                 if r.get("solver") not in ignored_for_all_failed and _classify_cell(r) != "SKIP"
             ]
             considered_statuses = {_classify_cell(r) for r in considered}
-            all_failed = bool(considered) and considered_statuses.issubset({"ERR", "CRASH", "TIMEOUT"})
+            all_failed = bool(considered) and considered_statuses.issubset(
+                {"ERR", "CRASH", "TIMEOUT"}
+            )
             if all_failed:
                 fault_hist: dict[str, int] = {}
                 delta_by_solver: dict[str, int | None] = {}
@@ -497,7 +525,9 @@ def main() -> int:
                     "case_features": case_features,
                     "considered_solvers": [r.get("solver") for r in considered],
                     "considered_statuses": {r.get("solver"): _classify_cell(r) for r in considered},
-                    "considered_fault_histogram": dict(sorted(fault_hist.items(), key=lambda kv: (-kv[1], kv[0]))),
+                    "considered_fault_histogram": dict(
+                        sorted(fault_hist.items(), key=lambda kv: (-kv[1], kv[0]))
+                    ),
                     "considered_o_solver_minus_o_model": delta_by_solver,
                     "case_summary": summary,
                     "paths": {
@@ -562,8 +592,12 @@ def main() -> int:
         "seed": args.seed,
         "matrix": solver_status_counts,
         "fault_totals": fault_counts,
-        "feature_fault_totals": dict(sorted(feature_fault_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "skip_reason_totals": dict(sorted(skip_reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "feature_fault_totals": dict(
+            sorted(feature_fault_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
+        "skip_reason_totals": dict(
+            sorted(skip_reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ),
         "interrupted": interrupted,
     }
     (out_dir / "final_summary.json").write_text(json.dumps(final, indent=2), encoding="utf-8")
@@ -584,7 +618,9 @@ def main() -> int:
             current_case_faults=last_case_faults,
             phase=phase,
             solver_progress=solver_progress,
-            iter_progress=f"{_progress_bar(i, args.iterations)} {i}/{args.iterations}" if not args.forever else f"{i} cases",
+            iter_progress=f"{_progress_bar(i, args.iterations)} {i}/{args.iterations}"
+            if not args.forever
+            else f"{i} cases",
             last_alert=last_alert,
             out_dir=out_dir,
         )

@@ -13,9 +13,17 @@ def reduce_case(case: Case, target: Mismatch) -> tuple[Case, Mismatch]:
     while changed and len(current.constraints) > 1:
         changed = False
         for index in range(len(current.constraints)):
-            candidate = Case(current.bool_count, current.int_domains, current.constraints[:index] + current.constraints[index + 1 :])
+            candidate = Case(
+                current.bool_count,
+                current.int_domains,
+                current.constraints[:index] + current.constraints[index + 1 :],
+            )
             mismatch = check_case(candidate)
-            if mismatch is not None and mismatch.kind == target.kind and mismatch.environment == target.environment:
+            if (
+                mismatch is not None
+                and mismatch.kind == target.kind
+                and mismatch.environment == target.environment
+            ):
                 current = candidate
                 target = mismatch
                 changed = True

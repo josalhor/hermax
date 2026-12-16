@@ -1,4 +1,8 @@
+from itertools import product
+from operator import eq, ge, gt, le, lt, ne
+
 import pytest
+from pysat.solvers import Solver
 
 from hermax.model import Model
 
@@ -31,7 +35,9 @@ def test_truncated_division_has_exact_projection(operation, threshold, bounds, d
 
 @pytest.mark.parametrize("operation", ["trunc_div", "trunc_mod"])
 @pytest.mark.parametrize("bad, error", [(0, ValueError), (True, ValueError), (3.0, TypeError)])
-def test_truncated_division_rejects_invalid_divisor_without_realizing_operand(operation, bad, error):
+def test_truncated_division_rejects_invalid_divisor_without_realizing_operand(
+    operation, bad, error
+):
     model = Model()
     x = model.int("x", -9, 9) // 2
     with pytest.raises(error):
@@ -72,10 +78,75 @@ def test_truncated_division_accepts_a_name_matching_anonymous_allocation(operati
     assert out.name == "_v1"
 
 
-@pytest.mark.parametrize("operation", ["trunc_div", "trunc_mod"])
-def test_truncated_division_rejects_a_variable_divisor(operation):
+def test_wide_division_materialization_limit():
     model = Model()
-    x = model.int("x", -9, 9)
-    divisor = model.int("d", 0, 3)
-    with pytest.raises(TypeError, match="Divisor must be an integer"):
-        getattr(model, operation)(x, divisor)
+    x = model.int("x", -20, 20)
+    divisor = model.int("d", 0, 17)
+    with pytest.raises(NotImplementedError, match="16 nonzero"):
+        model.trunc_div(x, divisor).value
+    with pytest.raises(NotImplementedError, match="16 nonzero"):
+        model.trunc_mod(x, divisor)
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("bounds", [(-9, 9), (1, 17), (-17, -1)])
+def test_wide_quotient_comparisons(threshold, bounds):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x, y = m.int("x", -11, 11), m.int("y", *bounds)
+    q = m.trunc_div(x, y)
+    checks = []
+    for op, cut in product((eq, ne, lt, le, gt, ge), (-2, -1, 0, 1, 2)):
+        flag = m.bool()
+        m &= op(q, cut).iff(flag)
+        checks.append((op, cut, flag.id))
+    assert q._value is None
+    with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
+        for a, b in product(range(-11, 12), range(y.lb, y.ub + 1)):
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for v, n in [(x, a), (y, b)]
+                for lit in v._exact_value_atoms(n)
+            ]
+            expected = [flag if b and op(int(a / b), cut) else -flag for op, cut, flag in checks]
+            assert solver.solve(assumptions=fixed + expected), (a, b)
+            for lit in expected:
+                assert not solver.solve(assumptions=fixed + [-lit]), (a, b, lit)
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_divisor_tails_and_undefined_defaults(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x, y = m.int("x", -3, 3), m.int("y", -25, 25)
+    q, r = m.trunc_div(x, y), m.trunc_mod(x, y)
+    value = q.value_or(-5)
+    assert r.value_or(0) is r.value
+    equal, different = m.bool(), m.bool()
+    m &= (~(q == 1)).iff(equal)
+    m &= (q != 1).iff(different)
+    for a, b in product(range(-3, 4), (-25, -4, -3, -1, 0, 1, 3, 4, 25)):
+        result = m.solve(assumptions=[x == a, y == b])
+        quotient = int(a / b) if b else 0
+        assert result.ok
+        assert result[value] == (quotient if b else -5)
+        assert result[r.value] == (a - b * quotient if b else 0)
+        assert result[equal] == (quotient != 1)
+        assert result[different] == (b != 0 and quotient != 1)
+
+
+def test_wide_division_guard_does_not_require_a_nonzero_divisor():
+    m = Model()
+    m.set_integer_binary_threshold(2)
+    x = m.int("x", -5, 5)
+    y = m.int("y", -1_000_000, 1_000_000)
+    guard = m.bool()
+    q = m.trunc_div(x, y)
+    condition = q == 2
+    assert m.solve(assumptions=[y == 0]).ok
+    m &= condition.only_if(guard)
+    assert m.solve(assumptions=[~guard, y == 0]).ok
+    assert not m.solve(assumptions=[guard, y == 0]).ok
+    assert m.solve(assumptions=[guard, x == -5, y == -2]).ok
+    assert not m.solve(assumptions=[guard, x == -5, y == 2]).ok
+    assert q._value is None

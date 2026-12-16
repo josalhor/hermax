@@ -1,4 +1,3 @@
-
 import pytest
 
 from pysat.examples.rc2 import RC2
@@ -30,7 +29,7 @@ def test_to_cnf_hard_only_roundtrip_solver_semantics():
 
     # a and (~a or b) force b. c remains free.
     m &= a
-    m &= (~a | b)
+    m &= ~a | b
 
     cnf = m.to_cnf()
     sat, raw = _solve_cnf(cnf)
@@ -43,7 +42,7 @@ def test_to_cnf_hard_only_roundtrip_solver_semantics():
     assert isinstance(dec[c], bool)
 
 
-def test_to_cnf_basic_clause_translation_and_variable_ids_are_exact():
+def test_to_cnf_simplifies_hard_clauses_and_preserves_variable_ids():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
@@ -52,12 +51,24 @@ def test_to_cnf_basic_clause_translation_and_variable_ids_are_exact():
     assert (a.id, b.id, c.id) == (1, 2, 3)
 
     m &= a
-    m &= (~a | b)
-    m &= (b | ~c)
+    m &= ~a | b
+    m &= b | ~c
 
     cnf = m.to_cnf()
-    assert cnf.clauses == [[1], [-1, 2], [2, -3]]
+    # The first unit reduces the second clause to b, which satisfies the third.
+    assert cnf.clauses == [[1], [2]]
     assert cnf.nv == 3
+
+    # Check every original assignment, including the now unused variable c.
+    from itertools import product
+
+    with PySATSolver(name="g4") as solver:
+        solver.append_formula(cnf.clauses)
+        for av, bv, cv in product((False, True), repeat=3):
+            assumptions = [lit.id if value else -lit.id
+                           for lit, value in ((a, av), (b, bv), (c, cv))]
+            expected = av and (not av or bv) and (bv or not cv)
+            assert solver.solve(assumptions=assumptions) == expected
 
 
 def test_to_cnf_rejects_soft_model_even_if_soft_is_boolean_constant():
@@ -229,15 +240,16 @@ def test_nullable_enum_instantiation_exports_amo_without_forcing_choice():
 def test_int_instantiation_emits_ladder_domain_clauses_in_expected_shape():
     m = Model()
     speed = m.int("speed", lb=0, ub=4)  # compact ladder => ub-lb=4 threshold lits
+    m.compile()
     ts = speed._threshold_lits
     assert [t.id for t in ts] == [1, 2, 3, 4]
 
     cnf = m.to_cnf()
     hard = {tuple(cl) for cl in cnf.clauses}
     expected = {
-        (-ts[1].id, ts[0].id),   # t1 -> t0
-        (-ts[2].id, ts[1].id),   # t2 -> t1
-        (-ts[3].id, ts[2].id),   # t3 -> t2
+        (-ts[1].id, ts[0].id),  # t1 -> t0
+        (-ts[2].id, ts[1].id),  # t2 -> t1
+        (-ts[3].id, ts[2].id),  # t3 -> t2
     }
     assert hard == expected
 
@@ -245,10 +257,11 @@ def test_int_instantiation_emits_ladder_domain_clauses_in_expected_shape():
 def test_mixed_container_instantiation_allocates_monotonic_noncolliding_ids():
     m = Model()
     bv = m.bool_vector("bv", length=3)
-    iv = m.int_vector("iv", length=2, lb=0, ub=5)          # 2 * 5 threshold lits
+    iv = m.int_vector("iv", length=2, lb=0, ub=5)  # 2 * 5 threshold lits
     ev = m.enum_vector("ev", length=2, choices=["r", "g"])  # 2 * 2 choice lits
-    mat = m.int_matrix("mat", rows=2, cols=2, lb=0, ub=3)    # 4 * 3 threshold lits
+    mat = m.int_matrix("mat", rows=2, cols=2, lb=0, ub=3)  # 4 * 3 threshold lits
 
+    m.compile()
     ids = []
     ids.extend([lit.id for lit in bv])  # 3
     for cell in iv:
@@ -260,17 +273,19 @@ def test_mixed_container_instantiation_allocates_monotonic_noncolliding_ids():
             ids.extend([lit.id for lit in mat._grid[r][c]._threshold_lits])  # 12
 
     assert len(ids) == 3 + 10 + 4 + 12
-    assert ids == sorted(ids)
+    # Booleans are reserved at declaration, integers at the barrier.
+    # Allocation order is therefore no longer container declaration order.
+    assert sorted(ids) == list(range(1, len(ids) + 1))
     assert len(ids) == len(set(ids))
     assert ids[0] == 1
-    assert ids[-1] == len(ids)
+    assert max(ids) == len(ids)
 
 
 def test_export_is_stable_across_repeated_calls_without_mutation():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.obj += 3 * ~a
 
     w1 = m.to_wcnf()
@@ -292,8 +307,8 @@ def test_export_after_encoder_generated_aux_variables_remains_solveable():
     xs = [m.bool(f"x{i}") for i in range(4)]
 
     # Force encoder-generated aux vars via cardinality and PB paths.
-    m &= (xs[0] + xs[1] + xs[2] <= 1)
-    m &= (2 * xs[1] + 3 * xs[3] >= 2)
+    m &= xs[0] + xs[1] + xs[2] <= 1
+    m &= 2 * xs[1] + 3 * xs[3] >= 2
     m &= xs[0]
 
     w = m.to_wcnf()

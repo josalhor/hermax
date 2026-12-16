@@ -9,8 +9,10 @@ from hermax.model import Model
 OPERATIONS = ["union", "intersection", "difference", "symmetric_difference"]
 
 
-@pytest.mark.parametrize("operation,clauses", [("union", 2000), ("intersection", 1000),
-                                              ("difference", 1500), ("symmetric_difference", 2000)])
+@pytest.mark.parametrize(
+    "operation,clauses",
+    [("union", 2000), ("intersection", 1000), ("difference", 1500), ("symmetric_difference", 2000)],
+)
 def test_disjoint_universes_use_only_necessary_set_operation_clauses(operation, clauses):
     m = Model()
     left = m.int_set("left", lb=1, ub=500)
@@ -26,9 +28,21 @@ def test_disjoint_universes_use_only_necessary_set_operation_clauses(operation, 
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
-@pytest.mark.parametrize("left_values,right_values", [([1, 2], [2, 3]),
-    ([], [1, 2]), ([1, 2], []), ([], []), ([1, 2], [1, 2]), ([1], [2]), ([1], [1, 2])])
-def test_set_operations_define_every_result_member_in_both_directions(operation, left_values, right_values):
+@pytest.mark.parametrize(
+    "left_values,right_values",
+    [
+        ([1, 2], [2, 3]),
+        ([], [1, 2]),
+        ([1, 2], []),
+        ([], []),
+        ([1, 2], [1, 2]),
+        ([1], [2]),
+        ([1], [1, 2]),
+    ],
+)
+def test_set_operations_define_every_result_member_in_both_directions(
+    operation, left_values, right_values
+):
     m = Model()
     left = m.int_set("left", values=left_values)
     right = m.int_set("right", values=right_values)
@@ -38,7 +52,7 @@ def test_set_operations_define_every_result_member_in_both_directions(operation,
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for bits in itertools.product((False, True), repeat=len(source)):
             a = {v for v, on in zip(left_values, bits) if on}
-            b = {v for v, on in zip(right_values, bits[len(left_values):]) if on}
+            b = {v for v, on in zip(right_values, bits[len(left_values) :]) if on}
             expected = getattr(a, operation)(b)
             fixed = [m._lit_to_dimacs(lit if on else ~lit) for lit, on in zip(source, bits)]
             assert solver.solve(assumptions=fixed)

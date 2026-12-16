@@ -6,12 +6,12 @@
 namespace structuredpb {
 
 class MddEncoder final : public Encoder {
-public:
+  public:
     std::string_view name() const override { return "mdd"; }
     EncodeResult encode(const GroupedLeqConstraint& constraint,
                         const EncodeOptions& options = {}) const override;
 };
 
-}  // namespace structuredpb
+} // namespace structuredpb
 
 #endif

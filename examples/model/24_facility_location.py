@@ -11,7 +11,7 @@ assign = m.enum_dict("assign", clients, choices=facilities, nullable=False)
 
 for client in clients:
     for facility in facilities:
-        m &= (~(assign[client] == facility) | open_facility[facility])
+        m &= ~(assign[client] == facility) | open_facility[facility]
 
 for facility, cap in {"north": 3, "south": 3}.items():
     m &= sum(assign[c] == facility for c in clients) <= cap

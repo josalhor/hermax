@@ -7,8 +7,8 @@ x2 = m.bool("x2")
 x3 = m.bool("x3")
 
 # Hard clauses
-m &= (x1 | x2)   # x1 OR x2: at least one of x1, x2 must be true
-m &= (~x1 | x3)  # (NOT x1) OR x3: if x1 is true, x3 must also be true
+m &= x1 | x2  # x1 OR x2: at least one of x1, x2 must be true
+m &= ~x1 | x3  # (NOT x1) OR x3: if x1 is true, x3 must also be true
 
 # Numeric costs
 ref_x1 = m.obj.add(x1, weight=6)  # pay 6 if x1=True

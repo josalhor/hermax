@@ -6,11 +6,11 @@ class MaxHSWrapperNative {
   public:
     MaxHSWrapperNative();
     ~MaxHSWrapperNative();
-    MaxHSWrapperNative(const MaxHSWrapperNative &) = delete;
-    MaxHSWrapperNative &operator=(const MaxHSWrapperNative &) = delete;
+    MaxHSWrapperNative(const MaxHSWrapperNative&) = delete;
+    MaxHSWrapperNative& operator=(const MaxHSWrapperNative&) = delete;
     int newVar();
     void setNInputVars(int n);
-    void addClause(const std::vector<int> &clause, std::optional<long long> weight);
+    void addClause(const std::vector<int>& clause, std::optional<long long> weight);
     bool solve();
     int status() const;
     long long cost();
@@ -18,6 +18,6 @@ class MaxHSWrapperNative {
 
   private:
     struct Impl;
-    Impl *impl_;
+    Impl* impl_;
 };
 #endif

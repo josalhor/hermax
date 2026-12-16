@@ -5,6 +5,7 @@ and disjoint exactly-one offsets reduce the runs before sorting. The sorted
 outputs are the integer's thresholds. This is a different propagation tradeoff
 from the support graph, so it is not silently selected by production routing.
 """
+
 from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 from math import gcd
@@ -23,7 +24,9 @@ class SortingPlan:
 
 
 def plan_sorting(
-    lits: Sequence[int], weights: Sequence[int], upper: int,
+    lits: Sequence[int],
+    weights: Sequence[int],
+    upper: int,
     exactly_one: Sequence[Sequence[int]] = (),
 ) -> SortingPlan | None:
     normalized = normalize_terms(lits, weights, upper, exactly_one)
@@ -38,7 +41,9 @@ def plan_sorting(
 
 
 def encode_sorting(
-    plan: SortingPlan, thresholds: Sequence[int], top_id: int,
+    plan: SortingPlan,
+    thresholds: Sequence[int],
+    top_id: int,
     values: Mapping[int, int] | None = None,
 ) -> CNFBuilder:
     cnf = CNFBuilder([], top_id)
@@ -46,13 +51,12 @@ def encode_sorting(
     if values is None:
         values = define_value_literals(thresholds, cnf)
     inputs = [
-        lit for layer in plan.layers for lit, weight in layer
-        for _ in range(weight // plan.scale)
+        lit for layer in plan.layers for lit, weight in layer for _ in range(weight // plan.scale)
     ]
     outputs = ComparatorNetwork(cnf).sort(inputs)
     for value, literal in enumerate(thresholds, 1):
         rank = (value - plan.shift + plan.scale - 1) // plan.scale
-        signal = True if rank <= 0 else outputs[rank-1] if rank <= len(outputs) else False
+        signal = True if rank <= 0 else outputs[rank - 1] if rank <= len(outputs) else False
         cnf.add(-literal, signal)
         cnf.add(literal, negate(signal))
     # Preserve the graph's root exclusions, including those from EO facts.

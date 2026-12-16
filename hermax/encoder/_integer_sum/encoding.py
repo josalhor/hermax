@@ -1,4 +1,5 @@
 """Private CNF building blocks for sums over existing integer thresholds."""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -49,9 +50,7 @@ def encode_order(
     if kind not in (LEAF, WHOLE):
         raise ValueError("expected an order-sum encoder")
     encode = native._encode_order_sum_packed if _packed else native.encode_order_sum
-    clauses, nv = encode(
-        chains, bound, top_id, int(kind == WHOLE), modulus
-    )
+    clauses, nv = encode(chains, bound, top_id, int(kind == WHOLE), modulus)
     if _packed:
         return EncodedConstraint(ClauseStorage._wrap(clauses), nv)
     cnf = CNFPlus()
@@ -121,9 +120,7 @@ def binary_pb(
     if comparator not in ("<=", ">=", "=="):
         raise ValueError("unsupported integer-sum comparison")
     total = sum(weights)
-    satisfied = (comparator == "<=" and bound >= total) or (
-        comparator == ">=" and bound <= 0
-    )
+    satisfied = (comparator == "<=" and bound >= total) or (comparator == ">=" and bound <= 0)
     impossible = (
         (comparator == "<=" and bound < 0)
         or (comparator == ">=" and bound > total)
@@ -133,8 +130,12 @@ def binary_pb(
         return EncodedConstraint(ClauseStorage(((),) if impossible else ()), top_id)
     top_id = max(top_id, max(map(abs, lits), default=0))
     return PBEnc.encode_prepared(
-        lits, weights, bound, {"<=": "<", ">=": ">", "==": "="}[comparator],
-        top_id, encoding,
+        lits,
+        weights,
+        bound,
+        {"<=": "<", ">=": ">", "==": "="}[comparator],
+        top_id,
+        encoding,
     )
 
 

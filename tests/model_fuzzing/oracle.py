@@ -67,16 +67,36 @@ def check_case(case: Case) -> Mismatch | None:
         actual = bool(result.ok)
         if actual != expected:
             kind = "unsound" if actual else "incomplete"
-            return Mismatch(kind, dict(env), expected, actual, "solver status disagrees with AST semantics")
+            return Mismatch(
+                kind, dict(env), expected, actual, "solver status disagrees with AST semantics"
+            )
 
         if actual:
             for index, literal in enumerate(bools):
                 if int(result[literal]) != env[f"b{index}"]:
-                    return Mismatch("decode", dict(env), expected, actual, f"b{index} did not retain its pinned value")
+                    return Mismatch(
+                        "decode",
+                        dict(env),
+                        expected,
+                        actual,
+                        f"b{index} did not retain its pinned value",
+                    )
             for index, variable in enumerate(ints):
                 if int(result[variable]) != env[f"i{index}"]:
-                    return Mismatch("decode", dict(env), expected, actual, f"i{index} did not retain its pinned value")
+                    return Mismatch(
+                        "decode",
+                        dict(env),
+                        expected,
+                        actual,
+                        f"i{index} did not retain its pinned value",
+                    )
             for index, variable in enumerate(enums):
                 if result[variable] != env[f"e{index}"]:
-                    return Mismatch("decode", dict(env), expected, actual, f"e{index} did not retain its pinned value")
+                    return Mismatch(
+                        "decode",
+                        dict(env),
+                        expected,
+                        actual,
+                        f"e{index} did not retain its pinned value",
+                    )
     return None

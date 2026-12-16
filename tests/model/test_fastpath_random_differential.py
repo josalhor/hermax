@@ -6,7 +6,7 @@ from typing import Callable
 import pytest
 
 import hermax.model as hm
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model import Model
 
 
@@ -21,13 +21,17 @@ def _status_bucket(status: str) -> str:
     return status
 
 
-def _rand_domain(rng: random.Random, *, min_lb: int = -3, max_lb: int = 3, min_span: int = 2, max_span: int = 6) -> tuple[int, int]:
+def _rand_domain(
+    rng: random.Random, *, min_lb: int = -3, max_lb: int = 3, min_span: int = 2, max_span: int = 6
+) -> tuple[int, int]:
     lb = rng.randint(min_lb, max_lb)
     span = rng.randint(min_span, max_span)
     return lb, lb + span
 
 
-def _extract_assignment(result, vars_int: dict[str, object], vars_bool: dict[str, object]) -> dict[str, int | bool]:
+def _extract_assignment(
+    result, vars_int: dict[str, object], vars_bool: dict[str, object]
+) -> dict[str, int | bool]:
     out: dict[str, int | bool] = {}
     for name, v in vars_int.items():
         out[name] = int(result[v])
@@ -37,7 +41,10 @@ def _extract_assignment(result, vars_int: dict[str, object], vars_bool: dict[str
 
 
 def _solve_with_path_control(
-    build_model: Callable[[], tuple[Model, dict[str, object], dict[str, object], Callable[[dict[str, int | bool]], bool]]],
+    build_model: Callable[
+        [],
+        tuple[Model, dict[str, object], dict[str, object], Callable[[dict[str, int | bool]], bool]],
+    ],
     *,
     fastpath_name: str,
     disable: bool,
@@ -70,7 +77,21 @@ def _run_random_differential(
     cases: int,
     fastpath_name: str,
     min_matches: int = 1,
-    make_case: Callable[[random.Random], tuple[Callable[[], tuple[Model, dict[str, object], dict[str, object], Callable[[dict[str, int | bool]], bool]]], str]],
+    make_case: Callable[
+        [random.Random],
+        tuple[
+            Callable[
+                [],
+                tuple[
+                    Model,
+                    dict[str, object],
+                    dict[str, object],
+                    Callable[[dict[str, int | bool]], bool],
+                ],
+            ],
+            str,
+        ],
+    ],
 ):
     rng = random.Random(rng_seed)
     total_matches = 0
@@ -116,22 +137,32 @@ def test_random_diff_univariate_fastpath():
             x = m.int("x", lb, ub)
             expr = a * x
             if op == "<=":
-                m &= (expr <= c)
+                m &= expr <= c
             elif op == "<":
-                m &= (expr < c)
+                m &= expr < c
             elif op == ">=":
-                m &= (expr >= c)
+                m &= expr >= c
             elif op == ">":
-                m &= (expr > c)
+                m &= expr > c
             else:
-                m &= (expr == c)
+                m &= expr == c
             if pin is not None:
-                m &= (x == pin)
+                m &= x == pin
 
             def truth(asg):
                 xv = int(asg["x"])
                 v = a * xv
-                ok = (v <= c) if op == "<=" else (v < c) if op == "<" else (v >= c) if op == ">=" else (v > c) if op == ">" else (v == c)
+                ok = (
+                    (v <= c)
+                    if op == "<="
+                    else (v < c)
+                    if op == "<"
+                    else (v >= c)
+                    if op == ">="
+                    else (v > c)
+                    if op == ">"
+                    else (v == c)
+                )
                 return ok and (pin is None or xv == pin)
 
             return m, {"x": x}, {}, truth
@@ -162,18 +193,18 @@ def test_random_diff_univariate_bool_fastpath():
             b = m.bool("b_flag")
             expr = a * x + w * b
             if op == "<=":
-                m &= (expr <= c)
+                m &= expr <= c
             elif op == "<":
-                m &= (expr < c)
+                m &= expr < c
             elif op == ">=":
-                m &= (expr >= c)
+                m &= expr >= c
             elif op == ">":
-                m &= (expr > c)
+                m &= expr > c
             else:
-                m &= (expr == c)
+                m &= expr == c
 
             if pin_x is not None:
-                m &= (x == pin_x)
+                m &= x == pin_x
             if pin_b is True:
                 m &= b
             elif pin_b is False:
@@ -183,8 +214,22 @@ def test_random_diff_univariate_bool_fastpath():
                 xv = int(asg["x"])
                 bv = 1 if bool(asg["b_flag"]) else 0
                 v = a * xv + w * bv
-                ok = (v <= c) if op == "<=" else (v < c) if op == "<" else (v >= c) if op == ">=" else (v > c) if op == ">" else (v == c)
-                return ok and (pin_x is None or xv == pin_x) and (pin_b is None or bool(asg["b_flag"]) == pin_b)
+                ok = (
+                    (v <= c)
+                    if op == "<="
+                    else (v < c)
+                    if op == "<"
+                    else (v >= c)
+                    if op == ">="
+                    else (v > c)
+                    if op == ">"
+                    else (v == c)
+                )
+                return (
+                    ok
+                    and (pin_x is None or xv == pin_x)
+                    and (pin_b is None or bool(asg["b_flag"]) == pin_b)
+                )
 
             return m, {"x": x}, {"b_flag": b}, truth
 
@@ -215,25 +260,35 @@ def test_random_diff_bivariate_fastpath():
             y = m.int("y", yl, yu)
             expr = a * x + b * y
             if op == "<=":
-                m &= (expr <= c)
+                m &= expr <= c
             elif op == "<":
-                m &= (expr < c)
+                m &= expr < c
             elif op == ">=":
-                m &= (expr >= c)
+                m &= expr >= c
             elif op == ">":
-                m &= (expr > c)
+                m &= expr > c
             else:
-                m &= (expr == c)
+                m &= expr == c
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             if piny is not None:
-                m &= (y == piny)
+                m &= y == piny
 
             def truth(asg):
                 xv = int(asg["x"])
                 yv = int(asg["y"])
                 v = a * xv + b * yv
-                ok = (v <= c) if op == "<=" else (v < c) if op == "<" else (v >= c) if op == ">=" else (v > c) if op == ">" else (v == c)
+                ok = (
+                    (v <= c)
+                    if op == "<="
+                    else (v < c)
+                    if op == "<"
+                    else (v >= c)
+                    if op == ">="
+                    else (v > c)
+                    if op == ">"
+                    else (v == c)
+                )
                 return ok and (pinx is None or xv == pinx) and (piny is None or yv == piny)
 
             return m, {"x": x, "y": y}, {}, truth
@@ -264,22 +319,27 @@ def test_random_diff_trivariate_fastpath():
             y = m.int("y", yl, yu)
             z = m.int("z", zl, zu)
             if op == "<=":
-                m &= (x + y <= z)
+                m &= x + y <= z
             else:
-                m &= (x + y < z)
+                m &= x + y < z
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             if piny is not None:
-                m &= (y == piny)
+                m &= y == piny
             if pinz is not None:
-                m &= (z == pinz)
+                m &= z == pinz
 
             def truth(asg):
                 xv = int(asg["x"])
                 yv = int(asg["y"])
                 zv = int(asg["z"])
                 ok = (xv + yv <= zv) if op == "<=" else (xv + yv < zv)
-                return ok and (pinx is None or xv == pinx) and (piny is None or yv == piny) and (pinz is None or zv == pinz)
+                return (
+                    ok
+                    and (pinx is None or xv == pinx)
+                    and (piny is None or yv == piny)
+                    and (pinz is None or zv == pinz)
+                )
 
             return m, {"x": x, "y": y, "z": z}, {}, truth
 
@@ -310,22 +370,27 @@ def test_random_diff_trivariate_fastpath_shifted_domains():
             y = m.int("y", yl, yu)
             z = m.int("z", zl, zu)
             if op == "<=":
-                m &= (x + y + shift <= z)
+                m &= x + y + shift <= z
             else:
-                m &= (x + y + shift < z)
+                m &= x + y + shift < z
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             if piny is not None:
-                m &= (y == piny)
+                m &= y == piny
             if pinz is not None:
-                m &= (z == pinz)
+                m &= z == pinz
 
             def truth(asg):
                 xv = int(asg["x"])
                 yv = int(asg["y"])
                 zv = int(asg["z"])
                 ok = (xv + yv + shift <= zv) if op == "<=" else (xv + yv + shift < zv)
-                return ok and (pinx is None or xv == pinx) and (piny is None or yv == piny) and (pinz is None or zv == pinz)
+                return (
+                    ok
+                    and (pinx is None or xv == pinx)
+                    and (piny is None or yv == piny)
+                    and (pinz is None or zv == pinz)
+                )
 
             return m, {"x": x, "y": y, "z": z}, {}, truth
 
@@ -355,13 +420,13 @@ def test_random_diff_boolsum_bigm_fastpath():
             expr = sum(bits)
             rhs = k + mcoef * gate
             if op == "<=":
-                m &= (expr <= rhs)
+                m &= expr <= rhs
             elif op == "<":
-                m &= (expr < rhs)
+                m &= expr < rhs
             elif op == ">=":
-                m &= (expr >= rhs)
+                m &= expr >= rhs
             else:
-                m &= (expr > rhs)
+                m &= expr > rhs
             if gate_pin is True:
                 m &= gate
             elif gate_pin is False:
@@ -376,10 +441,13 @@ def test_random_diff_boolsum_bigm_fastpath():
                 total = sum(1 if bool(asg[f"b{i}"]) else 0 for i in range(n))
                 rhs_v = k + mcoef * (1 if bool(asg["gate"]) else 0)
                 ok = (
-                    (total <= rhs_v) if op == "<=" else
-                    (total < rhs_v) if op == "<" else
-                    (total >= rhs_v) if op == ">=" else
-                    (total > rhs_v)
+                    (total <= rhs_v)
+                    if op == "<="
+                    else (total < rhs_v)
+                    if op == "<"
+                    else (total >= rhs_v)
+                    if op == ">="
+                    else (total > rhs_v)
                 )
                 if gate_pin is not None and bool(asg["gate"]) != gate_pin:
                     return False
@@ -418,17 +486,17 @@ def test_random_diff_int_equals_unit_bool_sum_fastpath():
             lhs = x + ox
             rhs = sum(bits) + os
             if op == "==":
-                m &= (lhs == rhs)
+                m &= lhs == rhs
             elif op == "<=":
-                m &= (lhs <= rhs)
+                m &= lhs <= rhs
             elif op == ">=":
-                m &= (lhs >= rhs)
+                m &= lhs >= rhs
             elif op == "<":
-                m &= (lhs < rhs)
+                m &= lhs < rhs
             else:
-                m &= (lhs > rhs)
+                m &= lhs > rhs
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             for bit, pin in zip(bits, bit_pins):
                 if pin is True:
                     m &= bit
@@ -439,11 +507,15 @@ def test_random_diff_int_equals_unit_bool_sum_fastpath():
                 a = int(asg["x"]) + ox
                 b = sum(1 if bool(asg[f"b{i}"]) else 0 for i in range(n)) + os
                 ok = (
-                    (a == b) if op == "==" else
-                    (a <= b) if op == "<=" else
-                    (a >= b) if op == ">=" else
-                    (a < b) if op == "<" else
-                    (a > b)
+                    (a == b)
+                    if op == "=="
+                    else (a <= b)
+                    if op == "<="
+                    else (a >= b)
+                    if op == ">="
+                    else (a < b)
+                    if op == "<"
+                    else (a > b)
                 )
                 if pinx is not None and int(asg["x"]) != pinx:
                     return False
@@ -485,11 +557,11 @@ def test_random_diff_mixed_int_boolsum_bigm_fastpath():
             expr = a * x + sum(bits)
             rhs = k + mcoef * gate
             if op == "<=":
-                m &= (expr <= rhs)
+                m &= expr <= rhs
             else:
-                m &= (expr < rhs)
+                m &= expr < rhs
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             if gate_pin is True:
                 m &= gate
             elif gate_pin is False:
@@ -504,9 +576,12 @@ def test_random_diff_mixed_int_boolsum_bigm_fastpath():
                 lhs_v = a * int(asg["x"]) + sum(1 if bool(asg[f"b{i}"]) else 0 for i in range(n))
                 rhs_v = k + mcoef * (1 if bool(asg["gate"]) else 0)
                 ok = (
-                    (lhs_v <= rhs_v) if op == "<="
-                    else (lhs_v < rhs_v) if op == "<"
-                    else (lhs_v >= rhs_v) if op == ">="
+                    (lhs_v <= rhs_v)
+                    if op == "<="
+                    else (lhs_v < rhs_v)
+                    if op == "<"
+                    else (lhs_v >= rhs_v)
+                    if op == ">="
                     else (lhs_v > rhs_v)
                 )
                 if pinx is not None and int(asg["x"]) != pinx:
@@ -549,20 +624,25 @@ def test_random_diff_unary_adder_eq_fastpath():
             x = m.int("x", xl, xu)
             y = m.int("y", yl, yu)
             z = m.int("z", zl, zu)
-            m &= (x + y == z)
+            m &= x + y == z
             if pinx is not None:
-                m &= (x == pinx)
+                m &= x == pinx
             if piny is not None:
-                m &= (y == piny)
+                m &= y == piny
             if pinz is not None:
-                m &= (z == pinz)
+                m &= z == pinz
 
             def truth(asg):
                 xv = int(asg["x"])
                 yv = int(asg["y"])
                 zv = int(asg["z"])
-                ok = (xv + yv == zv)
-                return ok and (pinx is None or xv == pinx) and (piny is None or yv == piny) and (pinz is None or zv == pinz)
+                ok = xv + yv == zv
+                return (
+                    ok
+                    and (pinx is None or xv == pinx)
+                    and (piny is None or yv == piny)
+                    and (pinz is None or zv == pinz)
+                )
 
             return m, {"x": x, "y": y, "z": z}, {}, truth
 

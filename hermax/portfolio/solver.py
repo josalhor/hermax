@@ -230,10 +230,7 @@ class PortfolioSolver(IPAMIRSolver):
     @property
     def supports_float_weights(self) -> bool:
         """Whether every configured worker supports native float costs."""
-        return all(
-            getattr(cls, "supports_float_weights", False)
-            for cls in self._solver_classes
-        )
+        return all(getattr(cls, "supports_float_weights", False) for cls in self._solver_classes)
 
     def __init__(
         self,
@@ -382,7 +379,8 @@ class PortfolioSolver(IPAMIRSolver):
             required_positional = [
                 p
                 for p in sig.parameters.values()
-                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                if p.kind
+                in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
                 and p.default is inspect._empty
             ]
             if len(required_positional) == 0:
@@ -517,7 +515,9 @@ class PortfolioSolver(IPAMIRSolver):
         out.extend(("set_soft", lit, weight) for lit, weight in self._journal.soft_units.items())
         return out
 
-    def _spawn_worker(self, cls: type, assumptions: list[int], now: Optional[float] = None) -> Optional[_WorkerProc]:
+    def _spawn_worker(
+        self, cls: type, assumptions: list[int], now: Optional[float] = None
+    ) -> Optional[_WorkerProc]:
         if now is None:
             now = time.monotonic()
         if not _solver_is_available(cls):
@@ -526,7 +526,9 @@ class PortfolioSolver(IPAMIRSolver):
             )
             return None
         worker_class_path = _worker_solver_path_for_class(cls)
-        with tempfile.NamedTemporaryFile(prefix="hermax-incumbent-", delete=False) as incumbent_file:
+        with tempfile.NamedTemporaryFile(
+            prefix="hermax-incumbent-", delete=False
+        ) as incumbent_file:
             incumbent_path = incumbent_file.name
         req = {
             "solver_class_path": worker_class_path,
@@ -646,7 +648,9 @@ class PortfolioSolver(IPAMIRSolver):
         if self._validate_model and any(lit == 0 or abs(lit) > self._num_vars for lit in model):
             return False, None, "model contains literals outside the declared variable range"
         assumptions_hard = [[int(a)] for a in w.request_assumptions]
-        chk = check_model(model, chain(self._hard_clauses, assumptions_hard), self._softs, reported_cost=cost)
+        chk = check_model(
+            model, chain(self._hard_clauses, assumptions_hard), self._softs, reported_cost=cost
+        )
         if self._validate_model and not chk.hards_ok:
             return False, None, "model violates hard clauses"
         final_cost = cost
@@ -654,7 +658,12 @@ class PortfolioSolver(IPAMIRSolver):
             final_cost = chk.recomputed_cost
         elif cost is None:
             final_cost = chk.recomputed_cost
-        if (not self._recompute_cost) and (cost is not None) and self._validate_model and chk.reported_cost_matches is False:
+        if (
+            (not self._recompute_cost)
+            and (cost is not None)
+            and self._validate_model
+            and chk.reported_cost_matches is False
+        ):
             return False, None, f"reported cost {cost} != recomputed {chk.recomputed_cost}"
         return True, final_cost, None
 
@@ -696,8 +705,14 @@ class PortfolioSolver(IPAMIRSolver):
                 w, SolveStatus.INTERRUPTED_SAT, model, cost
             )
             if valid:
-                return [{"solver": w.solver_name, "status": SolveStatus.INTERRUPTED_SAT,
-                         "cost": final_cost, "model": model}]
+                return [
+                    {
+                        "solver": w.solver_name,
+                        "status": SolveStatus.INTERRUPTED_SAT,
+                        "cost": final_cost,
+                        "model": model,
+                    }
+                ]
             self._handle_invalid(w.solver_name, reason or "invalid incumbent")
         return []
 
@@ -731,9 +746,15 @@ class PortfolioSolver(IPAMIRSolver):
 
         resp = w.response
         if resp is None and w.exit_code in {10, 20, 30, 40, 50}:
-            st, obj, model = parse_maxsat_cli_output((w.stdout_raw or b"").decode("utf-8", errors="replace"), num_vars=self._num_vars)
+            st, obj, model = parse_maxsat_cli_output(
+                (w.stdout_raw or b"").decode("utf-8", errors="replace"), num_vars=self._num_vars
+            )
             if st is None:
-                st = {10: SolveStatus.INTERRUPTED_SAT, 20: SolveStatus.UNSAT, 30: SolveStatus.OPTIMUM}.get(w.exit_code, SolveStatus.ERROR)
+                st = {
+                    10: SolveStatus.INTERRUPTED_SAT,
+                    20: SolveStatus.UNSAT,
+                    30: SolveStatus.OPTIMUM,
+                }.get(w.exit_code, SolveStatus.ERROR)
             status = st
             cost = obj
             model_list = None if model is None else [int(x) for x in model]
@@ -746,7 +767,12 @@ class PortfolioSolver(IPAMIRSolver):
                 return None
             detail.update({"status": status.name, "cost": final_cost})
             self._last_run_details.append(detail)
-            return {"solver": w.solver_name, "status": status, "cost": final_cost, "model": model_list}
+            return {
+                "solver": w.solver_name,
+                "status": status,
+                "cost": final_cost,
+                "model": model_list,
+            }
 
         if resp is None:
             detail["status"] = "ERR"
@@ -929,8 +955,11 @@ class PortfolioSolver(IPAMIRSolver):
                 best = self._choose_best(best, candidate)
                 if self._is_strict_improvement(previous, best):
                     pending_incumbent_event = PortfolioEvent(
-                        event_type="INCUMBENT", elapsed_s=max(0.0, time.monotonic() - t0),
-                        worker_id=worker_id, cost=best["cost"], model=list(best["model"]),
+                        event_type="INCUMBENT",
+                        elapsed_s=max(0.0, time.monotonic() - t0),
+                        worker_id=worker_id,
+                        cost=best["cost"],
+                        model=list(best["model"]),
                         is_optimal=False,
                     )
 
@@ -973,7 +1002,9 @@ class PortfolioSolver(IPAMIRSolver):
                                     elapsed_s=max(0.0, float(now - t0)),
                                     worker_id=int(i),
                                     cost=best.get("cost"),
-                                    model=None if best.get("model") is None else list(best["model"]),
+                                    model=None
+                                    if best.get("model") is None
+                                    else list(best["model"]),
                                     is_optimal=(best.get("status") == SolveStatus.OPTIMUM),
                                 )
                         active.discard(i)
@@ -992,11 +1023,15 @@ class PortfolioSolver(IPAMIRSolver):
                                     elapsed_s=max(0.0, float(now - t0)),
                                     worker_id=int(i),
                                     cost=best.get("cost"),
-                                    model=None if best.get("model") is None else list(best["model"]),
+                                    model=None
+                                    if best.get("model") is None
+                                    else list(best["model"]),
                                     is_optimal=(best.get("status") == SolveStatus.OPTIMUM),
                                 )
                             st = cand["status"]
-                            if st == SolveStatus.UNSAT and _solver_proves_unsat(w.worker_class_path):
+                            if st == SolveStatus.UNSAT and _solver_proves_unsat(
+                                w.worker_class_path
+                            ):
                                 saw_trusted_unsat = True
                             if self._should_early_stop(cand, w.worker_class_path):
                                 for j in list(active):

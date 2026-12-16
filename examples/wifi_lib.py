@@ -47,7 +47,9 @@ def build_var_map(routers, freqs, allow_offline=False):
     return var_map
 
 
-def build_solver_from_scratch(routers, edges, freqs, weights, w_offline, var_map, allow_offline=False):
+def build_solver_from_scratch(
+    routers, edges, freqs, weights, w_offline, var_map, allow_offline=False
+):
     solver = UWrMaxSAT()
     states = freqs | ({0} if allow_offline else set())
 

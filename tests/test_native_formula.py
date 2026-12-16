@@ -379,3 +379,18 @@ def test_integral_float_weight_serializes_as_integer_token():
     formula.append([1], weight=1.0)
     restored = WCNF(from_string=formula.to_dimacs())
     assert list(restored.wght) == [1]
+
+
+def test_cached_clause_maximum_follows_snapshot_append_and_truncate():
+    from hermax.internal._clause_storage import ClauseStorage
+
+    wide = 1 << 100
+    rows = ClauseStorage(((3,), (-19,), (-wide,)))
+    assert rows.max_var == wide
+    saved = ClauseStorage(rows)
+    del rows[1:]
+    rows.append((-7,))
+    assert rows.max_var == 7
+    assert saved.max_var == wide
+    del saved[-1]
+    assert saved.max_var == 19

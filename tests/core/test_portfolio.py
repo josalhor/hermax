@@ -87,7 +87,9 @@ def test_portfolio_accepts_python_classes_and_handles_invalid_solver_result():
     # The fake solver should be dropped, so the selected solver should not be the fake one.
     assert p._last_solver_name != "BadModelCostSolver"
     details = p.last_run_details
-    assert any(d.get("solver") == "BadModelCostSolver" and d.get("status") == "INVALID" for d in details)
+    assert any(
+        d.get("solver") == "BadModelCostSolver" and d.get("status") == "INVALID" for d in details
+    )
     p.close()
 
 
@@ -130,7 +132,9 @@ def test_portfolio_only_invalid_backends_reports_failure():
     with pytest.raises(RuntimeError):
         _ = p.get_cost()
     details = p.last_run_details
-    assert any(d.get("solver") == "BadModelCostSolver" and d.get("status") == "INVALID" for d in details)
+    assert any(
+        d.get("solver") == "BadModelCostSolver" and d.get("status") == "INVALID" for d in details
+    )
     p.close()
 
 
@@ -207,7 +211,9 @@ def test_preset_discovery_is_deterministic_and_deduplicated():
         assert classes, f"{preset.__name__} discovered no classes"
         keys = [_worker_solver_path_for_class(c) for c in classes]
         assert keys == sorted(keys)
-        assert len(keys) == len(set(keys)), f"{preset.__name__} contains duplicate effective workers"
+        assert len(keys) == len(set(keys)), (
+            f"{preset.__name__} contains duplicate effective workers"
+        )
 
 
 def test_performance_portfolio_max_workers_1_runs_on_real_data():
@@ -231,12 +237,14 @@ def test_performance_portfolio_max_workers_1_runs_on_real_data():
 
 def test_portfolio_replay_preserves_weight_overwrite_order_for_relaxation_literals():
     from hermax.core import RC2Reentrant
+
     p = PortfolioSolver([RC2Reentrant], max_workers=1, per_solver_time_limit_s=3.0)
     try:
         p.set_soft(-2, 3)
         p.add_soft_relaxed([1], 7, relax_var=2)  # replaces the earlier weight on -2
         p.set_soft(-1, 5)
         from hermax.internal.solver_worker_main import _ops_replay_to_solver
+
         replayed = RC2Reentrant()
         try:
             _ops_replay_to_solver(replayed, p._ops_for_worker_replay())

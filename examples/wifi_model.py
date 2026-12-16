@@ -11,7 +11,9 @@ from wifi_lib import (
 )
 
 
-def build_wifi_model(routers, edges, freqs, weights, w_offline, *, allow_offline=False, forced=None):
+def build_wifi_model(
+    routers, edges, freqs, weights, w_offline, *, allow_offline=False, forced=None
+):
     model = Model()
 
     routers_list = sorted(routers)
@@ -35,7 +37,7 @@ def build_wifi_model(routers, edges, freqs, weights, w_offline, *, allow_offline
     # Interference edges: adjacent routers cannot share the same real frequency.
     for u, v in edges:
         for f in freq_list:
-            model &= (~(state[u] == freq_labels[f]) | ~(state[v] == freq_labels[f]))
+            model &= ~(state[u] == freq_labels[f]) | ~(state[v] == freq_labels[f])
 
     # Soft costs: pay congestion weight if router uses frequency f.
     for r in routers_list:
@@ -44,7 +46,9 @@ def build_wifi_model(routers, edges, freqs, weights, w_offline, *, allow_offline
         if allow_offline:
             # Pay offline penalty when no real frequency is selected (nullable enum == None).
             online = model.bool()
-            model &= Clause.from_iterable([(state[r] == freq_labels[f]) for f in freq_list]).iff(online)
+            model &= Clause.from_iterable([(state[r] == freq_labels[f]) for f in freq_list]).iff(
+                online
+            )
             model.obj += w_offline * ~online
 
     # Optional event-specific hard assignments (scratch-mode equivalent of assumptions).
@@ -89,18 +93,28 @@ def apply_spike(weights, routers, freqs):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="WiFi Frequency Assignment Benchmark (hermax.model version)")
+    parser = argparse.ArgumentParser(
+        description="WiFi Frequency Assignment Benchmark (hermax.model version)"
+    )
     parser.add_argument("--nodes", type=int, default=20, help="Number of routers")
-    parser.add_argument("--edge-prob", type=float, default=0.25, help="Probability of interference between nodes")
+    parser.add_argument(
+        "--edge-prob", type=float, default=0.25, help="Probability of interference between nodes"
+    )
     parser.add_argument("--freqs", type=int, default=6, help="Number of available frequencies")
-    parser.add_argument("--iterations", type=int, default=3, help="Number of random events to simulate")
+    parser.add_argument(
+        "--iterations", type=int, default=3, help="Number of random events to simulate"
+    )
     parser.add_argument(
         "--allow-offline",
         action=argparse.BooleanOptionalAction,
         default=False,
         help="Allow routers to be assigned offline state 0 (default: disabled)",
     )
-    parser.add_argument("--image", action="store_true", help="Generate network graphs (requires networkx/matplotlib)")
+    parser.add_argument(
+        "--image",
+        action="store_true",
+        help="Generate network graphs (requires networkx/matplotlib)",
+    )
     parser.add_argument("--debug", action="store_true", help="Enable verbose output")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     args = parser.parse_args()
@@ -121,7 +135,9 @@ def main():
     print("--- Starting Benchmark: MODEL (scratch rebuild) mode ---")
 
     for iteration in range(1, args.iterations + 1):
-        event_type, forced_pairs, event_desc = pick_random_event(routers, freqs, allow_offline=args.allow_offline)
+        event_type, forced_pairs, event_desc = pick_random_event(
+            routers, freqs, allow_offline=args.allow_offline
+        )
         if event_type == "spike":
             apply_spike(weights, routers, freqs)
 
@@ -138,7 +154,7 @@ def main():
         # Translate event literals after the matrix exists.
         for kind, r, f in forced_pairs:
             if kind == "lock":
-                model &= (state[r] == str(f))
+                model &= state[r] == str(f)
             elif kind == "offline":
                 model &= force_offline(r)
         t1 = time.perf_counter()
@@ -146,8 +162,8 @@ def main():
         res = model.solve()
         t2 = time.perf_counter()
 
-        total_build_s += (t1 - t0)
-        total_solve_s += (t2 - t1)
+        total_build_s += t1 - t0
+        total_solve_s += t2 - t1
         solved += 1
 
         print(f"\n--- Event Iteration {iteration} ---")

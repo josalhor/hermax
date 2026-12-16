@@ -7,7 +7,7 @@ m = Model()
 a = m.bool("a")
 b = m.bool("b")
 
-m &= (a | b)
+m &= a | b
 
 m.obj += 3 * a
 m.obj += b

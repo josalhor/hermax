@@ -11,13 +11,14 @@ from hermax.core.formula_journal import FormulaJournal
 
 class UWrMaxSATCompSolver(NativeIncrementalSolverBase):
     """
-    UWrMaxSAT (Competition version): A highly efficient MaxSAT solver, 
+    UWrMaxSAT (Competition version): A highly efficient MaxSAT solver,
     specifically the version 1.4 used in competitions.
     This solver provides native incremental support through the IPAMIR interface.
 
-    It is particularly optimized for competition-style benchmarks and 
+    It is particularly optimized for competition-style benchmarks and
     provides robust performance across a wide range of MaxSAT problems.
     """
+
     @classmethod
     def version(cls):
         return "1.4"
@@ -26,14 +27,13 @@ class UWrMaxSATCompSolver(NativeIncrementalSolverBase):
         self.solver = _urmaxsat.UWrMaxSAT()
         self._last_solve_result: Optional[int] = None
         # Track softs so we can compute cost from the exposed model
-        self._anon_soft_by_lit: dict[int, int] = {}   # literal -> weight (last-wins)
-        self._id_soft_b_weight: dict[int, int] = {}   # relax var b -> weight (for id-based softs)
-        self._soft_ids: dict[str, int] = {}           # id -> relax var b
+        self._anon_soft_by_lit: dict[int, int] = {}  # literal -> weight (last-wins)
+        self._id_soft_b_weight: dict[int, int] = {}  # relax var b -> weight (for id-based softs)
+        self._soft_ids: dict[str, int] = {}  # id -> relax var b
         self._hard_only_guard_installed: bool = False
         self._hard_clauses: List[List[int]] = []
         super().__init__(formula=formula, *args, **kwargs)
 
-    
     def add_clause(self, clause: List[int]) -> None:
         self._require_open()
         cl = self._normalize_clause(clause)
@@ -42,16 +42,13 @@ class UWrMaxSATCompSolver(NativeIncrementalSolverBase):
         self._record_hard_clause(cl)
         self._invalidate_solution()
 
-
     def set_soft(self, lit: int, weight: int) -> None:
         self._require_open()
         ilit = self._normalize_lit(lit)
         w = self._normalize_nonnegative_weight(weight)
         # On Windows/macOS, this backend overflows at the INT64_MAX edge.
         if sys.platform in {"win32", "darwin"} and int(w) >= (1 << 63) - 1:
-            raise ValueError(
-                "Weight exceeds platform-safe range for UWrMaxSATComp backend."
-            )
+            raise ValueError("Weight exceeds platform-safe range for UWrMaxSATComp backend.")
         self._ensure_var(abs(ilit))
 
         if w == 0:
@@ -154,7 +151,6 @@ class UWrMaxSATCompSolver(NativeIncrementalSolverBase):
             self.solver.addClause(cl, None)
         for lit, w in self._anon_soft_by_lit.items():
             self.solver.addClause([int(lit)], int(w))
-
 
     def signature(self) -> str:
         return str(self.solver.signature())

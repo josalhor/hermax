@@ -7,7 +7,6 @@ from hermax.core.ipamir_solver_interface import SolveStatus, is_feasible
 
 
 class IPAMIRStateMixin:
-
     _ABNORMAL_STATUSES = {
         SolveStatus.INTERRUPTED,
         SolveStatus.ERROR,
@@ -63,7 +62,9 @@ class IPAMIRStateMixin:
                 raw_vars: set[int] = set()
                 for lit in out:
                     if abs(lit) in raw_vars:
-                        raise ValueError("Malformed model contains duplicate or contradictory literals")
+                        raise ValueError(
+                            "Malformed model contains duplicate or contradictory literals"
+                        )
                     raw_vars.add(abs(lit))
                 if len(out) < n and not pad_missing_with_negative:
                     raise ValueError("Model is shorter than num_vars")

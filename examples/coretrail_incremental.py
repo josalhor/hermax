@@ -1,4 +1,5 @@
 """Reuse CoreTrail across related incremental MaxSAT queries."""
+
 from hermax.incremental import CoreTrail
 
 solver = CoreTrail()

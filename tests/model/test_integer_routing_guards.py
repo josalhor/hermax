@@ -8,7 +8,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.encoder._integer_sum import selection, weighted
-from hermax.model import _integer_sum
+from hermax.model.integer import sum as _integer_sum
 
 OPS = {
     "<=": operator.le,
@@ -78,6 +78,7 @@ def test_three_term_uniform_sums_reach_selector(op, monkeypatch):
     monkeypatch.setattr(selection, "choose", choose)
     m = Model()
     xs = [m.int(f"x{i}", 0, 2) for i in range(3)]
+    m.compile()
     m &= OPS[op](sum(xs), 2)
     cnf = m.to_cnf()
     assert calls
@@ -171,6 +172,7 @@ def test_complemented_complete_threshold_chain_uses_binary_safely(monkeypatch):
     m = Model()
     xs = [m.int("x", -2, 1), m.int("y", 1, 4), m.int("z", 0, 3)]
     b = m.bool("b")
+    m.compile()
     expr = sum(~lit for lit in xs[0]._threshold_lits) + 2 * xs[1] + 3 * xs[2] + 5 * b
     m &= expr <= 9
     cnf = m.to_cnf()
@@ -200,7 +202,7 @@ def test_unary_guard_matches_network_upper_count_and_is_inclusive(monkeypatch):
 
 @pytest.mark.parametrize("op", ["==", "<="])
 def test_large_adder_switches_before_network_construction(op, monkeypatch):
-    import hermax.model._counting as counting
+    import hermax.model.compilation.counting as counting
 
     def fail(*args):
         raise AssertionError("large unary network must not be constructed")

@@ -49,7 +49,7 @@ def test_int_set_contains_outside_universe_is_false_constant():
 def test_int_set_constant_equality_and_decode():
     m = Model()
     s = m.int_set("s", lb=1, ub=4)
-    m &= (s == {1, 3})
+    m &= s == {1, 3}
     r = _solve_ok(m)
     assert r[s] == {1, 3}
 
@@ -57,7 +57,7 @@ def test_int_set_constant_equality_and_decode():
 def test_int_set_constant_equality_outside_domain_is_unsat():
     m = Model()
     s = m.int_set("s", lb=1, ub=4)
-    m &= (s == {1, 5})
+    m &= s == {1, 5}
     r = m.solve()
     assert r.status == "unsat"
 
@@ -66,8 +66,8 @@ def test_int_set_subset_and_superset_semantics():
     m = Model()
     a = m.int_set("a", lb=1, ub=3)
     b = m.int_set("b", lb=1, ub=3)
-    m &= (a == {1})
-    m &= (b == {1, 2})
+    m &= a == {1}
+    m &= b == {1, 2}
     m &= a.subset_of(b)
     m &= b.superset_of(a)
     r = _solve_ok(m)
@@ -77,8 +77,8 @@ def test_int_set_subset_and_superset_semantics():
     m_bad = Model()
     a_bad = m_bad.int_set("a", lb=1, ub=3)
     b_bad = m_bad.int_set("b", lb=1, ub=3)
-    m_bad &= (a_bad == {1})
-    m_bad &= (b_bad == {2})
+    m_bad &= a_bad == {1}
+    m_bad &= b_bad == {2}
     m_bad &= a_bad.subset_of(b_bad)
     assert m_bad.solve().status == "unsat"
 
@@ -110,16 +110,16 @@ def test_int_set_subset_and_superset_match_python_inclusion_on_random_universes(
         m_sub = Model()
         a_sub = m_sub.int_set(f"a_sub_{case}", values=left_universe)
         b_sub = m_sub.int_set(f"b_sub_{case}", values=right_universe)
-        m_sub &= (a_sub == left_values)
-        m_sub &= (b_sub == right_values)
+        m_sub &= a_sub == left_values
+        m_sub &= b_sub == right_values
         m_sub &= a_sub.subset_of(b_sub)
         assert m_sub.solve().status == ("sat" if left_values <= right_values else "unsat")
 
         m_sup = Model()
         a_sup = m_sup.int_set(f"a_sup_{case}", values=left_universe)
         b_sup = m_sup.int_set(f"b_sup_{case}", values=right_universe)
-        m_sup &= (a_sup == left_values)
-        m_sup &= (b_sup == right_values)
+        m_sup &= a_sup == left_values
+        m_sup &= b_sup == right_values
         m_sup &= a_sup.superset_of(b_sup)
         assert m_sup.solve().status == ("sat" if left_values >= right_values else "unsat")
 
@@ -128,15 +128,15 @@ def test_int_set_inequality_semantics_with_set_and_constant_rhs():
     m = Model()
     a = m.int_set("a", lb=1, ub=3)
     b = m.int_set("b", lb=1, ub=3)
-    m &= (a == {1, 2})
-    m &= (b == {1, 2})
-    m &= (a != b)
+    m &= a == {1, 2}
+    m &= b == {1, 2}
+    m &= a != b
     assert m.solve().status == "unsat"
 
     m2 = Model()
     s = m2.int_set("s", lb=1, ub=3)
-    m2 &= (s == {1})
-    m2 &= (s != {1})
+    m2 &= s == {1}
+    m2 &= s != {1}
     assert m2.solve().status == "unsat"
 
 
@@ -146,7 +146,7 @@ def test_int_set_inequality_builders_do_not_eagerly_mutate_model():
     b = m.int_set("b", lb=1, ub=3)
     hard_before = len(m._hard)
     top_before = m._top_id()
-    cg = (a != b)
+    cg = a != b
     assert isinstance(cg, ClauseGroup)
     assert len(m._hard) == hard_before
     assert m._top_id() == top_before
@@ -155,7 +155,7 @@ def test_int_set_inequality_builders_do_not_eagerly_mutate_model():
     s = m2.int_set("s", lb=1, ub=3)
     hard_before = len(m2._hard)
     top_before = m2._top_id()
-    cg2 = (s != {1, 2})
+    cg2 = s != {1, 2}
     assert isinstance(cg2, ClauseGroup)
     assert len(m2._hard) == hard_before
     assert m2._top_id() == top_before
@@ -164,8 +164,8 @@ def test_int_set_inequality_builders_do_not_eagerly_mutate_model():
 def test_int_set_inequality_with_outside_value_is_always_satisfied():
     m = Model()
     s = m.int_set("s", lb=1, ub=3)
-    m &= (s == {2})
-    m &= (s != {2, 5})
+    m &= s == {2}
+    m &= s != {2, 5}
     r = _solve_ok(m)
     assert r[s] == {2}
 
@@ -174,8 +174,8 @@ def test_int_set_cardinality_expr_and_card_helper_variable():
     m = Model()
     s = m.int_set("s", lb=1, ub=4)
     k = s.card(name="k")
-    m &= (s == {1, 4})
-    m &= (k == 2)
+    m &= s == {1, 4}
+    m &= k == 2
     r = _solve_ok(m)
     assert r[s] == {1, 4}
     assert r[k] == 2
@@ -183,9 +183,9 @@ def test_int_set_cardinality_expr_and_card_helper_variable():
     m_bad = Model()
     s_bad = m_bad.int_set("s", lb=1, ub=4)
     k_bad = m_bad.int("k", lb=0, ub=5)
-    m_bad &= (s_bad == {1, 4})
-    m_bad &= (s_bad.cardinality() == k_bad)
-    m_bad &= (k_bad == 3)
+    m_bad &= s_bad == {1, 4}
+    m_bad &= s_bad.cardinality() == k_bad
+    m_bad &= k_bad == 3
     assert m_bad.solve().status == "unsat"
 
 
@@ -199,7 +199,7 @@ def test_int_set_card_does_not_eagerly_mutate_model():
     """
     m = Model()
     s = m.int_set("s", lb=1, ub=4)
-    universe_size = len(s.universe)   # 4
+    universe_size = len(s.universe)  # 4
 
     # Capture how many clauses a bare model.int() of the same domain adds.
     baseline_m = Model()
@@ -207,7 +207,7 @@ def test_int_set_card_does_not_eagerly_mutate_model():
     expected_domain_clauses = len(baseline_m._hard)  # ladder-ordering axioms only
 
     hard_before = len(m._hard)
-    _k = s.card()   # result discarded
+    _k = s.card()  # result discarded
     actual_delta = len(m._hard) - hard_before
 
     assert actual_delta == expected_domain_clauses, (
@@ -215,7 +215,6 @@ def test_int_set_card_does_not_eagerly_mutate_model():
         f"{expected_domain_clauses} ladder-ordering axioms are expected from model.int(). "
         f"Sorting-network binding clauses must be registered lazily."
     )
-
 
 
 def test_int_set_contains_intvar_indicator_semantics_exhaustive_small_domain():
@@ -228,7 +227,7 @@ def test_int_set_contains_intvar_indicator_semantics_exhaustive_small_domain():
         b_in = s_in.contains(x_in)
         for value in s_in.universe:
             m_in &= s_in.contains(value) if value in {1, 3, 4} else ~s_in.contains(value)
-        m_in &= (x_in == xv)
+        m_in &= x_in == xv
         m_in &= b_in
         assert (m_in.solve().status != "unsat") is truth
 
@@ -238,7 +237,7 @@ def test_int_set_contains_intvar_indicator_semantics_exhaustive_small_domain():
         b_out = s_out.contains(x_out)
         for value in s_out.universe:
             m_out &= s_out.contains(value) if value in {1, 3, 4} else ~s_out.contains(value)
-        m_out &= (x_out == xv)
+        m_out &= x_out == xv
         m_out &= ~b_out
         assert (m_out.solve().status != "unsat") is (not truth)
 
@@ -335,7 +334,7 @@ def test_int_set_contains_intvar_random_matches_python_membership():
             b_in = s_in.contains(x_in)
             for value in s_in.universe:
                 m_in &= s_in.contains(value)
-            m_in &= (x_in == xv)
+            m_in &= x_in == xv
             m_in &= b_in
             assert (m_in.solve().status != "unsat") is truth
 
@@ -345,7 +344,7 @@ def test_int_set_contains_intvar_random_matches_python_membership():
             b_out = s_out.contains(x_out)
             for value in s_out.universe:
                 m_out &= s_out.contains(value)
-            m_out &= (x_out == xv)
+            m_out &= x_out == xv
             m_out &= ~b_out
             assert (m_out.solve().status != "unsat") is (not truth)
 
@@ -401,12 +400,12 @@ def test_int_set_algebra_union_intersection_difference_symdiff():
 
     assert isinstance(a == b, ClauseGroup)
 
-    m &= (a == {1, 2})
-    m &= (b == {2, 3})
-    m &= (u == {1, 2, 3})
-    m &= (i == {2})
-    m &= (d == {1})
-    m &= (x == {1, 3})
+    m &= a == {1, 2}
+    m &= b == {2, 3}
+    m &= u == {1, 2, 3}
+    m &= i == {2}
+    m &= d == {1}
+    m &= x == {1, 3}
 
     r = _solve_ok(m)
     assert r[a] == {1, 2}
@@ -449,17 +448,17 @@ def test_int_set_randomized_set_ops_cardinality_and_inequality():
         x = a ^ b
         k = a.card(name=f"k_{case}")
 
-        m &= (a == lhs_vals)
-        m &= (b == rhs_vals)
-        m &= (u == (lhs_vals | rhs_vals))
-        m &= (i == (lhs_vals & rhs_vals))
-        m &= (d == (lhs_vals - rhs_vals))
-        m &= (x == (lhs_vals ^ rhs_vals))
-        m &= (k == len(lhs_vals))
-        m &= (a != {outside})
+        m &= a == lhs_vals
+        m &= b == rhs_vals
+        m &= u == (lhs_vals | rhs_vals)
+        m &= i == (lhs_vals & rhs_vals)
+        m &= d == (lhs_vals - rhs_vals)
+        m &= x == (lhs_vals ^ rhs_vals)
+        m &= k == len(lhs_vals)
+        m &= a != {outside}
         if lhs_vals != rhs_vals:
-            m &= (a != b)
-            m &= (a != rhs_vals)
+            m &= a != b
+            m &= a != rhs_vals
 
         r = _solve_ok(m)
         assert r[a] == lhs_vals
@@ -473,15 +472,15 @@ def test_int_set_randomized_set_ops_cardinality_and_inequality():
         m_eq = Model()
         a_eq = m_eq.int_set(f"a_eq_{case}", values=universe)
         b_eq = m_eq.int_set(f"b_eq_{case}", values=universe)
-        m_eq &= (a_eq == lhs_vals)
-        m_eq &= (b_eq == rhs_vals)
-        m_eq &= (a_eq != b_eq)
+        m_eq &= a_eq == lhs_vals
+        m_eq &= b_eq == rhs_vals
+        m_eq &= a_eq != b_eq
         assert m_eq.solve().status == ("unsat" if lhs_vals == rhs_vals else "sat")
 
         m_const = Model()
         a_const = m_const.int_set(f"a_const_{case}", values=universe)
-        m_const &= (a_const == lhs_vals)
-        m_const &= (a_const != rhs_vals)
+        m_const &= a_const == lhs_vals
+        m_const &= a_const != rhs_vals
         assert m_const.solve().status == ("unsat" if lhs_vals == rhs_vals else "sat")
 
 
@@ -493,10 +492,10 @@ def test_int_set_vector_and_dict_typed_construction_and_decode():
     assert isinstance(sv, IntSetVector)
     assert isinstance(sd, IntSetDict)
 
-    m &= (sv[0] == {1})
-    m &= (sv[1] == {2, 3})
-    m &= (sd["a"] == {2})
-    m &= (sd["b"] == set())
+    m &= sv[0] == {1}
+    m &= sv[1] == {2, 3}
+    m &= sd["a"] == {2}
+    m &= sd["b"] == set()
 
     r = _solve_ok(m)
     assert r[sv] == [{1}, {2, 3}]
@@ -512,7 +511,7 @@ def test_int_set_vector_is_in_supports_set_rows_and_deduplicates_logically_equal
     cg = sv.is_in(allowed_dup)
     assert isinstance(cg, ClauseGroup)
     m &= cg
-    m &= (sv[0] == {1})
+    m &= sv[0] == {1}
     r = _solve_ok(m)
     assert r[sv] == [{1}, {2, 3}]
 
@@ -566,7 +565,6 @@ def test_int_set_card_incremental_soundness_higher_threshold():
     # Constraining card >= 2 touches threshold bit 1 (not bit 0).
     # Must be strictly UNSAT.
     card = s.card()
-    m &= (card >= 2)
+    m &= card >= 2
     res2 = m.solve(backend="sat")
     assert res2.status == "unsat"
-

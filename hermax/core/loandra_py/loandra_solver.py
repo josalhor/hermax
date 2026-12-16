@@ -1,4 +1,5 @@
 """Compatibility name for the isolated, journal-backed Loandra adapter."""
+
 from .loandra_subprocess import Loandra
 
 

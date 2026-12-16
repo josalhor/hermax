@@ -17,7 +17,7 @@ class RC2Reentrant(ReplayFormulaSolverBase):
 
     @classmethod
     def version(cls):
-        return 'modified PySAT (2026-02)'
+        return "modified PySAT (2026-02)"
 
     nonunit_soft_policy = "store"
     supports_float_weights = True
@@ -40,8 +40,10 @@ class RC2Reentrant(ReplayFormulaSolverBase):
         from hermax.portfolio.solver import PortfolioSolver
 
         portfolio = PortfolioSolver(
-            [type(self)], per_solver_time_limit_s=limit,
-            overall_time_limit_s=limit, max_workers=1,
+            [type(self)],
+            per_solver_time_limit_s=limit,
+            overall_time_limit_s=limit,
+            max_workers=1,
         )
         try:
             # Reserve original IDs before introducing relaxation variables.
@@ -96,12 +98,18 @@ class RC2Reentrant(ReplayFormulaSolverBase):
             if self._incumbent_callback is None:
                 return
             present = {abs(lit) for lit in model}
-            complete = sorted([*model, *(-v for v in range(1, self._num_vars + 1)
-                                         if v not in present)], key=abs)
+            complete = sorted(
+                [*model, *(-v for v in range(1, self._num_vars + 1) if v not in present)], key=abs
+            )
             self._incumbent_callback(complete, self._compute_wrapper_cost(complete))
 
-        with RC2Stratified(wcnf, solver='g4', adapt=True, exhaust=True,
-                           on_model=report if self._incumbent_callback else None) as rc2:
+        with RC2Stratified(
+            wcnf,
+            solver="g4",
+            adapt=True,
+            exhaust=True,
+            on_model=report if self._incumbent_callback else None,
+        ) as rc2:
             # A single weight level has no intermediate stages. Obtain a
             # feasible fallback before optimization when reporting is enabled.
             if self._incumbent_callback and rc2.oracle.solve():

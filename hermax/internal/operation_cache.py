@@ -69,18 +69,13 @@ def cached_operation(
     def decorate(function):
         sig = signature(function)
         parameters = tuple(sig.parameters.values())[1:]
-        if any(
-            p.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD)
-            for p in parameters
-        ):
+        if any(p.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD) for p in parameters):
             raise TypeError("cached operations require explicit parameters")
         names = tuple(p.name for p in parameters)
         indices = {name: i for i, name in enumerate(names)}
         defaults = tuple(p.default for p in parameters)
         positional_count = sum(p.kind != Parameter.KEYWORD_ONLY for p in parameters)
-        positional_only = {
-            p.name for p in parameters if p.kind == Parameter.POSITIONAL_ONLY
-        }
+        positional_only = {p.name for p in parameters if p.kind == Parameter.POSITIONAL_ONLY}
         normalizers = tuple(
             (indices[name], transform) for name, transform in (normalize or {}).items()
         )

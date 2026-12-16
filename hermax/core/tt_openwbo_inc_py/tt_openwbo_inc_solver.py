@@ -1,4 +1,5 @@
 """Compatibility name for the isolated, journal-backed TTOpenWBOInc adapter."""
+
 from .tt_openwbo_inc_subprocess import TTOpenWBOInc
 
 

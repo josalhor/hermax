@@ -6,9 +6,12 @@ from hermax.model import Model
 
 
 COMPARISONS = [
-    (operator.eq, True), (operator.ne, False),
-    (operator.le, True), (operator.ge, True),
-    (operator.lt, False), (operator.gt, False),
+    (operator.eq, True),
+    (operator.ne, False),
+    (operator.le, True),
+    (operator.ge, True),
+    (operator.lt, False),
+    (operator.gt, False),
 ]
 
 
@@ -16,9 +19,10 @@ COMPARISONS = [
 def test_integer_self_comparisons_do_not_expand_the_domain(compare, expected):
     m = Model()
     x = m.int("x", -100, 100)
-    before = len(m._hard)
+    before = (m._top_id(), len(m._hard))
     m &= compare(x, x)
-    assert len(m._hard) - before == (0 if expected else 1)
+    assert x._encoding_pending
+    assert (m._top_id(), len(m._hard)) == before
     assert m.solve().ok is expected
 
 
@@ -37,7 +41,8 @@ def test_offset_views_of_one_integer_compare_as_constants(compare, _):
     m = Model()
     task = m.interval("job", start=-100, duration=3, end=103)
     expected = compare(0, 3)
-    before = len(m._hard)
+    before = (m._top_id(), len(m._hard))
     m &= compare(task.start, task.end)
-    assert len(m._hard) - before == (0 if expected else 1)
+    assert task.start._encoding_pending
+    assert (m._top_id(), len(m._hard)) == before
     assert m.solve().ok is expected

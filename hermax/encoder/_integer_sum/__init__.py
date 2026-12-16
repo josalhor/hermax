@@ -1,4 +1,5 @@
 """Integer-sum encodings."""
+
 from .encoding import (
     BINARY,
     LEAF,

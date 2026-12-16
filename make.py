@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tokenize
 import uuid
 from pathlib import Path
 
@@ -25,7 +27,9 @@ def _run(cmd: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None)
 def _require_cplex_env(env: dict[str, str]) -> tuple[str, str, str]:
     cplex_studio = (env.get("CPLEX_STUDIO") or DEFAULT_CPLEX_STUDIO).strip()
     cplex_inc_dir = (env.get("CPLEX_INC_DIR") or f"{cplex_studio}/cplex/include").strip()
-    cplex_lib_dir = (env.get("CPLEX_LIB_DIR") or f"{cplex_studio}/cplex/lib/x86-64_linux/static_pic").strip()
+    cplex_lib_dir = (
+        env.get("CPLEX_LIB_DIR") or f"{cplex_studio}/cplex/lib/x86-64_linux/static_pic"
+    ).strip()
 
     cplex_h = Path(cplex_inc_dir) / "ilcplex" / "cplex.h"
     if not cplex_h.is_file():
@@ -95,9 +99,14 @@ def _forward_wheel_build_env(env: dict[str, str]) -> None:
     # host and inherit these values normally.
     key = "CIBW_ENVIRONMENT_PASS_LINUX"
     names = env.get(key, "").split()
-    for name in ("HERMAX_REUSE_NATIVE_CORES", "HERMAX_SOLVER_INCLUDE",
-                 "HERMAX_NATIVE_BUILD_SESSION", "GITHUB_RUN_ID",
-                 "GITHUB_RUN_ATTEMPT", "GITHUB_JOB"):
+    for name in (
+        "HERMAX_REUSE_NATIVE_CORES",
+        "HERMAX_SOLVER_INCLUDE",
+        "HERMAX_NATIVE_BUILD_SESSION",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "GITHUB_JOB",
+    ):
         if name == "HERMAX_SOLVER_INCLUDE" and not env.get(name, "").strip():
             continue
         if name not in names:
@@ -207,7 +216,7 @@ def cmd_tests(args: argparse.Namespace) -> int:
 
 
 def cmd_format(args: argparse.Namespace) -> int:
-    """Format owned tests and native sources, never vendored solver code."""
+    """Format owned Python and native sources, never vendored or generated code."""
     uv = shutil.which("uv")
     if uv is None:
         print("Formatting requires uv (for pinned, isolated formatter tools).", file=sys.stderr)
@@ -231,36 +240,99 @@ def cmd_format(args: argparse.Namespace) -> int:
         "hermax/internal/native/",
         "tests/encoder/rggt_domain_oracles/",
     )
+    excluded_python_dirs = (
+        ".git/",
+        "build/",
+        "dist/",
+        "wheelhouse/",
+        "venv/",
+        ".venv/",
+        "DCP-Rosetta/",
+        "cpmpy/",
+        "pindakaas/",
+        "pysat/",
+        "imxsat/",
+        "solvers/",
+        "encodings/pblib/",
+    )
     native_suffixes = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}
     python_files, native_files = [], []
     for path in sorted(paths):
         if not (ROOT / path).is_file():
             continue
         suffix = Path(path).suffix
-        if path.startswith("tests/") and suffix == ".py":
+        excluded = path.startswith(excluded_python_dirs)
+        if (
+            suffix == ".py"
+            and not excluded
+            and (
+                args.scope in ("all", "python")
+                or (args.scope == "tests" and path.startswith("tests/"))
+            )
+        ):
             python_files.append(path)
-        elif suffix in native_suffixes and (
+        if suffix in native_suffixes and (
             path.startswith(native_dirs) or path == "tests/core/ctrlc_guard_probe.cpp"
         ):
             native_files.append(path)
     commands = []
-    if args.scope in ("all", "tests") and python_files:
-        commands.append((
-            [uv, "tool", "run", "--from", "ruff==0.11.13", "ruff", "format",
-             "--line-length", "100", *(["--check"] if args.check else [])],
-            python_files,
-        ))
+    if python_files:
+        commands.append(
+            (
+                [
+                    uv,
+                    "tool",
+                    "run",
+                    "--from",
+                    "ruff==0.11.13",
+                    "ruff",
+                    "format",
+                    "--line-length",
+                    "100",
+                    *(["--check"] if args.check else []),
+                ],
+                python_files,
+            )
+        )
     if args.scope in ("all", "cpp") and native_files:
-        commands.append((
-            [uv, "tool", "run", "--from", "clang-format==20.1.8", "clang-format",
-             *(["--dry-run", "--Werror"] if args.check else ["-i"])],
-            native_files,
-        ))
+        commands.append(
+            (
+                [
+                    uv,
+                    "tool",
+                    "run",
+                    "--from",
+                    "clang-format==20.1.8",
+                    "clang-format",
+                    *(["--dry-run", "--Werror"] if args.check else ["-i"]),
+                ],
+                native_files,
+            )
+        )
     rc = 0
     for cmd, files in commands:
         # Keep argv bounded on Windows as well as POSIX.
         for start in range(0, len(files), 80):
-            rc = _run(cmd + files[start:start + 80]) or rc
+            rc = _run(cmd + files[start : start + 80]) or rc
+
+    if python_files:
+        semicolon_hits = []
+        for path in python_files:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            try:
+                tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+                for token in tokens:
+                    if token.type == tokenize.OP and token.string == ";":
+                        semicolon_hits.append(f"{path}:{token.start[0]}")
+            except (SyntaxError, tokenize.TokenError):
+                continue
+        if semicolon_hits:
+            print(
+                "Semicolon-separated Python statements found:",
+                ", ".join(semicolon_hits),
+                file=sys.stderr,
+            )
+            rc = 1
     return rc
 
 
@@ -270,10 +342,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    format_p = sub.add_parser("format", help="Format Python tests and owned C++ sources.")
-    format_p.add_argument("--scope", choices=("all", "tests", "cpp"), default="all")
+    format_p = sub.add_parser("format", help="Format owned Python and C++ sources.")
+    format_p.add_argument("--scope", choices=("all", "python", "tests", "cpp"), default="all")
     format_p.add_argument("--check", action="store_true", help="Check without editing files.")
-    format_p.add_argument("--changed", action="store_true", help="Only staged, modified and new files.")
+    format_p.add_argument(
+        "--changed", action="store_true", help="Only staged, modified and new files."
+    )
     format_p.set_defaults(func=cmd_format)
 
     clean_p = sub.add_parser("clean", help="Remove local build/test artifacts.")
@@ -284,22 +358,30 @@ def build_parser() -> argparse.ArgumentParser:
         aliases=["current_wheel"],
         help="Build a wheel for the current Python interpreter.",
     )
-    current_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel.")
+    current_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel."
+    )
     current_p.set_defaults(func=cmd_current_wheel)
 
     version_p = sub.add_parser(
         "wheel-version",
         help="Build wheels for a specific Python version (e.g. 3.15).",
     )
-    version_p.add_argument("version", type=_python_version_tag, help="Target Python version, e.g. 3.15.")
-    version_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel.")
+    version_p.add_argument(
+        "version", type=_python_version_tag, help="Target Python version, e.g. 3.15."
+    )
+    version_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel."
+    )
     version_p.set_defaults(func=cmd_wheel_version)
 
     wheels_p = sub.add_parser(
         "wheels",
         help="Build all configured wheels via cibuildwheel.",
     )
-    wheels_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel.")
+    wheels_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel."
+    )
     wheels_p.set_defaults(func=cmd_wheels)
 
     cplex_full_p = sub.add_parser(
@@ -307,7 +389,9 @@ def build_parser() -> argparse.ArgumentParser:
         aliases=["cibw_full_cplex"],
         help="Build cibuildwheel matrix with CPLEX+MaxHS/iMaxHS enabled.",
     )
-    cplex_full_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel.")
+    cplex_full_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel."
+    )
     cplex_full_p.set_defaults(func=cmd_cibw_full_cplex)
 
     cplex_curr_p = sub.add_parser(
@@ -315,7 +399,9 @@ def build_parser() -> argparse.ArgumentParser:
         aliases=["cibw_full_cplex_current", "cibw-full-cplex-currentpython"],
         help="Build CPLEX-enabled wheel for current Python only (cpXY-manylinux_x86_64).",
     )
-    cplex_curr_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel.")
+    cplex_curr_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to python -m cibuildwheel."
+    )
     cplex_curr_p.set_defaults(func=cmd_cibw_full_cplex_current)
 
     tests_p = sub.add_parser(
@@ -328,7 +414,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=180,
         help="Per-solver timeout passed to tests/run_compliance_matrix.py.",
     )
-    tests_p.add_argument("extra", nargs=argparse.REMAINDER, help="Extra args passed to the test runner.")
+    tests_p.add_argument(
+        "extra", nargs=argparse.REMAINDER, help="Extra args passed to the test runner."
+    )
     tests_p.set_defaults(func=cmd_tests)
 
     return parser

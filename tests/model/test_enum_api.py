@@ -101,7 +101,7 @@ def test_enum_string_equality_returns_literal_and_enforces_choice():
     m = Model()
     color = m.enum("color", choices=["red", "green", "blue"], nullable=False)
 
-    eq_red = (color == "red")
+    eq_red = color == "red"
     assert isinstance(eq_red, Literal)
 
     m &= eq_red
@@ -115,7 +115,7 @@ def test_enum_unknown_string_equality_raises():
     color = m.enum("color", choices=["red", "green"], nullable=False)
 
     with pytest.raises(ValueError, match="Unknown enum choice"):
-        _ = (color == "blue")
+        _ = color == "blue"
 
 
 def test_enum_is_in_returns_flat_clause_and_enforces_subset_membership():
@@ -124,10 +124,13 @@ def test_enum_is_in_returns_flat_clause_and_enforces_subset_membership():
 
     day = color.is_in(["red", "green"])
     assert hasattr(day, "literals")
-    assert [lit.name for lit in day.literals] == [color._choice_lits["red"].name, color._choice_lits["green"].name]
+    assert [lit.name for lit in day.literals] == [
+        color._choice_lits["red"].name,
+        color._choice_lits["green"].name,
+    ]
 
     m &= day
-    red = (color == "red")
+    red = color == "red"
     assert isinstance(red, Literal)
     m &= ~red
     r = _solve_ok(m)
@@ -153,7 +156,6 @@ def test_nullable_enum_is_in_rejects_none_and_use_is_in_or_none_instead():
         color.is_in(["red", None])  # type: ignore[list-item]
 
 
-
 def test_nullable_enum_is_in_or_none_supports_none_only_and_mixed_subsets():
     m = Model()
     color = m.enum("color", choices=["red", "green", "blue"], nullable=True)
@@ -175,9 +177,8 @@ def test_nullable_enum_is_in_or_none_supports_none_only_and_mixed_subsets():
     color3 = m3.enum("color", choices=["red", "green", "blue"], nullable=True)
     mixed3 = color3.is_in_or_none(["red"])
     m3 &= mixed3
-    m3 &= (color3 == "green")
+    m3 &= color3 == "green"
     assert m3.solve().status == "unsat"
-
 
 
 def test_enum_is_in_or_none_rejects_nonnullable_or_unknown_choices():
@@ -208,10 +209,10 @@ def test_enum_to_enum_equality_returns_clausegroup_and_enforces_same_choice():
     c1 = m.enum("c1", choices=["r", "g"], nullable=False)
     c2 = m.enum("c2", choices=["r", "g"], nullable=False)
 
-    eq = (c1 == c2)
+    eq = c1 == c2
     assert isinstance(eq, ClauseGroup)
     m &= eq
-    m &= (c1 == "r")
+    m &= c1 == "r"
     r = _solve_ok(m)
     assert r[c1] == "r"
     assert r[c2] == "r"
@@ -224,18 +225,18 @@ def test_enum_to_enum_equality_rejects_mismatched_choices():
     c3 = m.enum("c3", choices=["r", "g", "b"], nullable=False)
 
     # Different nullability is allowed as long as choices match.
-    eq = (c1 == c2)
+    eq = c1 == c2
     assert isinstance(eq, ClauseGroup)
 
     with pytest.raises(ValueError, match="matching choices"):
-        _ = (c1 == c3)
+        _ = c1 == c3
 
 
 def test_enum_string_inequality_is_negated_choice_literal_semantics():
     m = Model()
     color = m.enum("color", choices=["red", "green"], nullable=False)
 
-    neq_red = (color != "red")
+    neq_red = color != "red"
     assert isinstance(neq_red, Literal)
 
     m &= neq_red
@@ -249,10 +250,10 @@ def test_enum_to_enum_inequality_returns_clausegroup_and_enforces_distinct_value
     c1 = m.enum("c1", choices=["r", "g"], nullable=False)
     c2 = m.enum("c2", choices=["r", "g"], nullable=False)
 
-    neq = (c1 != c2)
+    neq = c1 != c2
     assert isinstance(neq, ClauseGroup)
     m &= neq
-    m &= (c1 == "r")
+    m &= c1 == "r"
     r = _solve_ok(m)
     assert r[c1] == "r"
     assert r[c2] == "g"
@@ -262,7 +263,7 @@ def test_nullable_enum_to_enum_inequality_forbids_both_none():
     m = Model()
     c1 = m.enum("c1", choices=["r", "g"], nullable=True)
     c2 = m.enum("c2", choices=["r", "g"], nullable=True)
-    m &= (c1 != c2)
+    m &= c1 != c2
     # Force both none; should be disallowed under inequality semantics.
     for c in c1.choices:
         m &= ~c1._choice_lits[c]
@@ -316,8 +317,8 @@ def test_enum_domain_uses_shared_exactly_one_policy():
     m_big = Model()
     e_big = m_big.enum("e_big", choices=[f"c{i}" for i in range(6)], nullable=False)
     g_big = m_big._pending_literal_defs[e_big._choice_lits["c0"].id]
-    assert len(g_big._clauses) == 15
-    assert m_big._top_id() == 11
+    assert len(g_big._clauses) == 14
+    assert m_big._top_id() == 7
 
 
 def test_nullable_enum_domain_uses_shared_at_most_one_policy():
@@ -330,5 +331,5 @@ def test_nullable_enum_domain_uses_shared_at_most_one_policy():
     m_big = Model()
     e_big = m_big.enum("e_big", choices=[f"c{i}" for i in range(7)], nullable=True)
     g_big = m_big._pending_literal_defs[e_big._choice_lits["c0"].id]
-    assert len(g_big._clauses) == 18
-    assert m_big._top_id() == 13
+    assert len(g_big._clauses) == 17
+    assert m_big._top_id() == 8

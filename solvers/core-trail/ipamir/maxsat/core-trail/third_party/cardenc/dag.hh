@@ -2,6 +2,7 @@
 #define DAG_HH_
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -20,13 +21,31 @@ namespace rc2 {
 // This replacement ignores overlap policy entirely.
 enum DagOverlapPolicy { DAG_OVERLAP_NONE = 0, DAG_OVERLAP_EXPLOIT = 1 };
 
+// Hash canonical signed literals directly. unordered_map still compares the
+// entire vector, so a hash collision cannot cause incorrect counter reuse.
+struct LiteralVectorHash {
+    size_t operator()(const std::vector<int>& lits) const noexcept {
+        size_t seed = lits.size();
+        for (int lit : lits) {
+            seed ^= std::hash<int>{}(lit) + size_t(0x9e3779b9U)
+                    + (seed << 6) + (seed >> 2);
+        }
+        return seed;
+    }
+};
+
 class ItotDag {
   public:
+    using Key = std::vector<int>;
+    // References to unordered_map keys survive rehash; keys are never erased
+    // before clear(). Borrow this identity only for the lifetime of the DAG.
+    using KeyId = const Key*;
+
     struct BuildResult {
         TotTree* root{nullptr};
         std::vector<int> rels_used;
         bool amk_cache_hit{false};
-        std::string key;
+        KeyId key{nullptr};
     };
 
     BuildResult build_counter(const std::vector<int>& rels, unsigned rhs, int overlap_policy,
@@ -43,9 +62,7 @@ class ItotDag {
         for (int lit : inputs)
             if (lit == INT_MIN || lit > top || lit < -top)
                 throw std::invalid_argument("Totalizer input outside allocated ID floor");
-        std::string key = lits_key(inputs);
-
-        auto it = exact_cache_.find(key);
+        auto it = exact_cache_.find(inputs);
         if (it != exact_cache_.end()) {
             TotTree* root = it->second;
             if (root == nullptr) {
@@ -55,7 +72,7 @@ class ItotDag {
             itot_increase(root, delta, rhs, top);
 
             validate_counter(root, inputs.size(), rhs, "cached");
-            return {root, std::move(inputs), true, std::move(key)};
+            return {root, std::move(inputs), true, &it->first};
         }
 
         // A failed new counter must not publish IDs, clauses, or ownership.
@@ -64,9 +81,9 @@ class ItotDag {
         try {
             TotTree* root = build_tree(rels, rhs, staged_top, delta);
             validate_counter(root, inputs.size(), rhs, "new");
-            exact_cache_.emplace(key, root);
+            auto inserted = exact_cache_.emplace(inputs, root);
             top = staged_top;
-            return {root, std::move(inputs), false, std::move(key)};
+            return {root, std::move(inputs), false, &inserted.first->first};
         } catch (...) {
             owned_.resize(old_owned);
             delta.truncate(old_delta);
@@ -89,16 +106,6 @@ class ItotDag {
     }
 
   private:
-    static std::string lits_key(const std::vector<int>& lits) {
-        std::ostringstream oss;
-        for (size_t i = 0; i < lits.size(); ++i) {
-            if (i)
-                oss << ',';
-            oss << lits[i];
-        }
-        return oss.str();
-    }
-
     static std::vector<int> canonicalize_rels(const std::vector<int>& rels) {
         std::vector<int> out = rels;
         std::sort(out.begin(), out.end());
@@ -211,7 +218,7 @@ class ItotDag {
 
   private:
     std::vector<std::unique_ptr<TotTree>> owned_;
-    std::unordered_map<std::string, TotTree*> exact_cache_;
+    std::unordered_map<Key, TotTree*, LiteralVectorHash> exact_cache_;
 };
 
 } // namespace rc2

@@ -18,8 +18,7 @@ def test_coefficient_overflow_is_rejected(encoder):
 @pytest.mark.parametrize("encoder", [PBEnc, PackedPBEnc])
 def test_auxiliary_variable_exhaustion_is_rejected(encoder):
     with pytest.raises(OverflowError):
-        encoder.leq([1, 2, 3], [2, 3, 4], bound=4,
-                    top_id=2**31 - 1, encoding=EncType.bdd)
+        encoder.leq([1, 2, 3], [2, 3, 4], bound=4, top_id=2**31 - 1, encoding=EncType.bdd)
     # A constraint that requires no auxiliaries is still valid at the limit.
     cnf = encoder.leq([1], [1], bound=1, top_id=2**31 - 1)
     assert cnf.nv == 2**31 - 1
@@ -27,8 +26,14 @@ def test_auxiliary_variable_exhaustion_is_rejected(encoder):
 
 
 def test_native_literal_ids_are_checked_before_narrowing():
-    kwargs = dict(wlits=[(1, 2), (2, 3)], comparator=_pblib.LEQ,
-                  bound=3, top_id=2, pb_encoder=_pblib.PB_BDD, conditionals=[])
+    kwargs = dict(
+        wlits=[(1, 2), (2, 3)],
+        comparator=_pblib.LEQ,
+        bound=3,
+        top_id=2,
+        pb_encoder=_pblib.PB_BDD,
+        conditionals=[],
+    )
     with pytest.raises(ValueError):
         _pblib.encode_pb(**{**kwargs, "wlits": [(2**32 + 1, 2), (2, 3)]})
     with pytest.raises(ValueError):

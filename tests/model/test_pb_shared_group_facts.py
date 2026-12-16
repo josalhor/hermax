@@ -1,4 +1,5 @@
 """Model facts stay shared while standalone PB encodings remain self-contained."""
+
 import itertools
 import random
 
@@ -57,6 +58,17 @@ def test_reused_group_facts_preserve_model_semantics(flush, context):
             truth = sum(w * b for w, b in zip(weights, chosen)) <= 25
             expected = sum(chosen[:3]) == 1 and sum(chosen[2:5]) <= 1
             expected &= not enabled or sum(chosen[4:]) <= 1
-            expected &= truth if context == "plain" else (not indicator or truth) if context == "only_if" else indicator == truth
+            expected &= (
+                truth
+                if context == "plain"
+                else (not indicator or truth)
+                if context == "only_if"
+                else indicator == truth
+            )
             literals = [b.id for b in bits] + [switch.id, gate.id]
-            assert solver.solve(assumptions=[lit if bit else -lit for lit, bit in zip(literals, values)]) == expected
+            assert (
+                solver.solve(
+                    assumptions=[lit if bit else -lit for lit, bit in zip(literals, values)]
+                )
+                == expected
+            )

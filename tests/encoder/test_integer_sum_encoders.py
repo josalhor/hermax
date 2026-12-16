@@ -1,4 +1,5 @@
 """Soundness, allocation boundaries and exact costs of internal integer sums."""
+
 import itertools
 import random
 
@@ -26,9 +27,7 @@ def domain(rows):
 
 
 @pytest.mark.parametrize("mode", [0, 1])
-@pytest.mark.parametrize(
-    "widths", [[0], [1], [3], [2, 3], [1, 2, 3], [3, 3, 3], [1, 2, 1, 3, 1]]
-)
+@pytest.mark.parametrize("widths", [[0], [1], [3], [2, 3], [1, 2, 3], [3, 3, 3], [1, 2, 1, 3, 1]])
 @pytest.mark.parametrize("negative", [False, True])
 def test_every_assignment_including_invalid_order_values(mode, widths, negative):
     api = native()
@@ -39,23 +38,17 @@ def test_every_assignment_including_invalid_order_values(mode, widths, negative)
             clauses, nv = api.encode_order_sum(oriented, bound, top + 7, mode, modulus)
             assert nv >= top + 7
             assert all(
-                0 < abs(l) <= nv and (abs(l) <= top or abs(l) > top + 7)
-                for c in clauses
-                for l in c
+                0 < abs(l) <= nv and (abs(l) <= top or abs(l) > top + 7) for c in clauses for l in c
             )
             with Solver(name="g4", bootstrap_with=domain(rows) + clauses) as s:
                 for bits in itertools.product([False, True], repeat=top):
                     valid = all(
-                        not bits[b - 1] or bits[a - 1]
-                        for row in rows
-                        for a, b in zip(row, row[1:])
+                        not bits[b - 1] or bits[a - 1] for row in rows for a, b in zip(row, row[1:])
                     )
                     total = sum(bits) if not negative else top - sum(bits)
                     expected = valid and total <= bound
                     assert (
-                        s.solve(
-                            assumptions=[i if b else -i for i, b in enumerate(bits, 1)]
-                        )
+                        s.solve(assumptions=[i if b else -i for i, b in enumerate(bits, 1)])
                         == expected
                     ), (widths, mode, bound, modulus, bits)
 
@@ -95,9 +88,7 @@ def test_sparse_signed_inputs_and_aliasing(mode):
         with Solver(name="g4", bootstrap_with=domain(rows) + c) as s:
             for values in itertools.product(*(range(len(row) + 1) for row in rows)):
                 ass = [
-                    l if j < v else -l
-                    for row, v in zip(rows, values)
-                    for j, l in enumerate(row)
+                    l if j < v else -l for row, v in zip(rows, values) for j, l in enumerate(row)
                 ]
                 assert s.solve(assumptions=ass) == (sum(values) <= bound)
 
@@ -121,9 +112,7 @@ def test_invalid_native_inputs_are_rejected(args):
 
 
 @pytest.mark.parametrize("comparator", ["<=", ">=", "=="])
-@pytest.mark.parametrize(
-    "coefficients", [[1, 1, 1], [-1, 1, 1], [-1, -1, 1], [-1, -1, -1]]
-)
+@pytest.mark.parametrize("coefficients", [[1, 1, 1], [-1, 1, 1], [-1, -1, 1], [-1, -1, -1]])
 def test_binary_views_signed_sums_and_full_domain_ranges(comparator, coefficients):
     from hermax.encoder._integer_sum import encode_binary
 
@@ -140,9 +129,7 @@ def test_binary_views_signed_sums_and_full_domain_ranges(comparator, coefficient
                     "==": total == bound,
                 }[comparator]
                 ass = [
-                    l if i < v else -l
-                    for row, v in zip(rows, values)
-                    for i, l in enumerate(row)
+                    l if i < v else -l for row, v in zip(rows, values) for i, l in enumerate(row)
                 ]
                 assert s.solve(assumptions=ass) == expected, (
                     comparator,
@@ -178,8 +165,7 @@ def test_random_wider_chains_against_integer_arithmetic(mode):
         rows, top = chains(widths)
         signs = [rng.choice([-1, 1]) for _ in rows]
         oriented = [
-            row if sign > 0 else [-l for l in reversed(row)]
-            for row, sign in zip(rows, signs)
+            row if sign > 0 else [-l for l in reversed(row)] for row, sign in zip(rows, signs)
         ]
         bound = rng.randrange(top + 1)
         if mode == "binary":
@@ -191,10 +177,7 @@ def test_random_wider_chains_against_integer_arithmetic(mode):
         with Solver(name="g4", bootstrap_with=domain(rows) + clauses) as solver:
             for _ in range(80):
                 values = [rng.randrange(w + 1) for w in widths]
-                total = sum(
-                    v if sign > 0 else w - v
-                    for w, v, sign in zip(widths, values, signs)
-                )
+                total = sum(v if sign > 0 else w - v for w, v, sign in zip(widths, values, signs))
                 assignment = [
                     l if j < value else -l
                     for row, value in zip(rows, values)

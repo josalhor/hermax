@@ -29,7 +29,9 @@ def _expected_pb(weights: list[int], mask: int, bound: int) -> bool:
     return total <= bound
 
 
-def _sat_under_assignment(clauses: list[list[int]], assumptions: list[int], solver_name: str) -> bool:
+def _sat_under_assignment(
+    clauses: list[list[int]], assumptions: list[int], solver_name: str
+) -> bool:
     with Solver(name=solver_name, bootstrap_with=clauses) as solver:
         return bool(solver.solve(assumptions=assumptions))
 

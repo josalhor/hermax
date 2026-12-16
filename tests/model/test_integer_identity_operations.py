@@ -25,6 +25,7 @@ def test_identity_operations_share_encoding_and_preserve_values(operation, name,
         source = m.as_int(~m.bool("flag"))
     else:
         source = m.int("x", -3, -3)
+    m.compile()
     before = m._top_id(), len(m.to_cnf().clauses)
     result = _identity(m, source, operation, name)
     assert (m._top_id(), len(m.to_cnf().clauses)) == before
@@ -36,9 +37,7 @@ def test_identity_operations_share_encoding_and_preserve_values(operation, name,
         with pytest.raises(ValueError, match="already registered"):
             m.bool(name)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for value, candidate in itertools.product(
-            range(source.lb, source.ub + 1), repeat=2
-        ):
+        for value, candidate in itertools.product(range(source.lb, source.ub + 1), repeat=2):
             fixed = [
                 m._lit_to_dimacs(lit)
                 for obj, val in [(source, value), (result, candidate)]
@@ -68,6 +67,7 @@ def test_repeated_extreme_inputs_do_not_duplicate_wiring(operation):
                 expected = max(a, b) if operation == "max" else min(a, b)
                 assert solver.solve(assumptions=fixed) is (c == expected)
         return formula.nv, len(formula.clauses)
+
     assert build(True) == build(False)
 
 
@@ -75,7 +75,8 @@ def test_repeated_extreme_inputs_do_not_duplicate_wiring(operation):
 def test_named_identity_operations_share_binary_view(operation):
     m = Model()
     source = m.int("x", 0, 32)
-    bits = source._get_binary_view()
+    with m.physical_inspection():
+        bits = source._get_binary_view()
     result = _identity(m, source, operation, "result")
     assert result._get_binary_view() is bits
     m &= result >= 20

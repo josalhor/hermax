@@ -36,7 +36,9 @@ class WCNFCompare:
         self.logs_dir = self.out_dir / "fault_logs"
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
-    def _run_solver(self, solver_id: str, case_json: Path, assumptions: list[int] | None = None) -> SolverOutcome:
+    def _run_solver(
+        self, solver_id: str, case_json: Path, assumptions: list[int] | None = None
+    ) -> SolverOutcome:
         env = os.environ.copy()
         lib_paths: list[str] = []
         for p in sys.path:
@@ -166,11 +168,27 @@ class WCNFCompare:
         total = len(solvers)
         for idx, s in enumerate(solvers, start=1):
             if self.progress_cb is not None:
-                self.progress_cb({"phase": "solve", "solver": s, "solver_idx": idx, "solver_total": total, "event": "start"})
+                self.progress_cb(
+                    {
+                        "phase": "solve",
+                        "solver": s,
+                        "solver_idx": idx,
+                        "solver_total": total,
+                        "event": "start",
+                    }
+                )
             oc = self._run_solver(s, case_json, assumptions=assumptions)
             outcomes.append(oc)
             if self.progress_cb is not None:
-                self.progress_cb({"phase": "solve", "solver": s, "solver_idx": idx, "solver_total": total, "event": "end"})
+                self.progress_cb(
+                    {
+                        "phase": "solve",
+                        "solver": s,
+                        "solver_idx": idx,
+                        "solver_total": total,
+                        "event": "end",
+                    }
+                )
 
         # Compute o_model and o_min from valid hard-satisfying models.
         o_model: dict[str, int | None] = {}
@@ -215,9 +233,17 @@ class WCNFCompare:
                     oc.fault = "SANITY_HARD_MISMATCH"
                 elif status == "UNSAT" and o_min is not None:
                     oc.fault = "SANITY_UNSAT_MISMATCH"
-                elif osolver is not None and o_model[sid] is not None and int(osolver) != int(o_model[sid]):
+                elif (
+                    osolver is not None
+                    and o_model[sid] is not None
+                    and int(osolver) != int(o_model[sid])
+                ):
                     oc.fault = "CONSISTENCY_O_SOLVER_NEQ_O_MODEL"
-                elif o_min is not None and o_model[sid] is not None and int(o_model[sid]) > int(o_min):
+                elif (
+                    o_min is not None
+                    and o_model[sid] is not None
+                    and int(o_model[sid]) > int(o_min)
+                ):
                     oc.fault = "BOUND_O_MODEL_GT_O_MIN"
                 elif o_min is not None and osolver is not None and int(osolver) != int(o_min):
                     oc.fault = "BOUND_O_SOLVER_NEQ_O_MIN"

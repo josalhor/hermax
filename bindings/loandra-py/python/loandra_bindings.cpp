@@ -7,48 +7,48 @@
 #include <stdexcept>
 #include <vector>
 typedef struct {
-    PyObject_HEAD loandra_native::Solver *solver;
+    PyObject_HEAD loandra_native::Solver* solver;
 } PyLoandra;
 static PyTypeObject LoandraType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate_exception() {
     try {
         throw;
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *loandra_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* loandra_new(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
-    auto *self = reinterpret_cast<PyLoandra *>(t->tp_alloc(t, 0));
+    auto* self = reinterpret_cast<PyLoandra*>(t->tp_alloc(t, 0));
     if (!self)
         return nullptr;
     self->solver = nullptr;
     try {
         self->solver = new loandra_native::Solver();
     } catch (...) {
-        Py_DECREF(reinterpret_cast<PyObject *>(self));
+        Py_DECREF(reinterpret_cast<PyObject*>(self));
         translate_exception();
         return nullptr;
     }
-    return reinterpret_cast<PyObject *>(self);
+    return reinterpret_cast<PyObject*>(self);
 }
-static void loandra_dealloc(PyLoandra *self) {
+static void loandra_dealloc(PyLoandra* self) {
     delete self->solver;
     self->solver = nullptr;
-    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject *>(self));
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
-static int int_vector(PyObject *obj, std::vector<int> &out) {
-    PyObject *seq = PySequence_Fast(obj, "clause must be an iterable of integers");
+static int int_vector(PyObject* obj, std::vector<int>& out) {
+    PyObject* seq = PySequence_Fast(obj, "clause must be an iterable of integers");
     if (!seq)
         return -1;
     Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
@@ -75,7 +75,7 @@ static int int_vector(PyObject *obj, std::vector<int> &out) {
     Py_DECREF(seq);
     return 0;
 }
-static PyObject *loandra_new_var(PyLoandra *self, PyObject *) {
+static PyObject* loandra_new_var(PyLoandra* self, PyObject*) {
     try {
         return PyLong_FromLong(self->solver->new_var());
     } catch (...) {
@@ -83,10 +83,10 @@ static PyObject *loandra_new_var(PyLoandra *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *loandra_add_clause(PyLoandra *self, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"clause", "weight", nullptr};
+static PyObject* loandra_add_clause(PyLoandra* self, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"clause", "weight", nullptr};
     PyObject *clause, *weight = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O:addClause", const_cast<char **>(names),
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O|O:addClause", const_cast<char**>(names),
                                      &clause, &weight))
         return nullptr;
     std::vector<int> lits;
@@ -107,7 +107,7 @@ static PyObject *loandra_add_clause(PyLoandra *self, PyObject *args, PyObject *k
         return nullptr;
     }
 }
-static PyObject *loandra_solve(PyLoandra *self, PyObject *) {
+static PyObject* loandra_solve(PyLoandra* self, PyObject*) {
     bool result = false;
     std::exception_ptr error;
     Py_BEGIN_ALLOW_THREADS try { result = self->solver->solve(); } catch (...) {
@@ -123,7 +123,7 @@ static PyObject *loandra_solve(PyLoandra *self, PyObject *) {
     }
     return PyBool_FromLong(result);
 }
-static PyObject *loandra_cost(PyLoandra *self, PyObject *) {
+static PyObject* loandra_cost(PyLoandra* self, PyObject*) {
     try {
         return PyLong_FromUnsignedLongLong(self->solver->get_cost());
     } catch (...) {
@@ -131,7 +131,7 @@ static PyObject *loandra_cost(PyLoandra *self, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *loandra_value(PyLoandra *self, PyObject *arg) {
+static PyObject* loandra_value(PyLoandra* self, PyObject* arg) {
     long v = PyLong_AsLong(arg);
     if (v == -1 && PyErr_Occurred())
         return nullptr;
@@ -146,14 +146,14 @@ static PyObject *loandra_value(PyLoandra *self, PyObject *arg) {
         return nullptr;
     }
 }
-static PyObject *loandra_model(PyLoandra *self, PyObject *) {
+static PyObject* loandra_model(PyLoandra* self, PyObject*) {
     try {
         auto model = self->solver->get_model();
-        PyObject *list = PyList_New(model.size());
+        PyObject* list = PyList_New(model.size());
         if (!list)
             return nullptr;
         for (size_t i = 0; i < model.size(); ++i) {
-            PyObject *value = PyLong_FromLong(model[i]);
+            PyObject* value = PyLong_FromLong(model[i]);
             if (!value) {
                 Py_DECREF(list);
                 return nullptr;
@@ -185,11 +185,11 @@ PyMODINIT_FUNC PyInit_loandra() {
     LoandraType.tp_methods = methods;
     if (PyType_Ready(&LoandraType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     Py_INCREF(&LoandraType);
-    if (PyModule_AddObject(m, "Loandra", reinterpret_cast<PyObject *>(&LoandraType)) < 0) {
+    if (PyModule_AddObject(m, "Loandra", reinterpret_cast<PyObject*>(&LoandraType)) < 0) {
         Py_DECREF(&LoandraType);
         Py_DECREF(m);
         return nullptr;

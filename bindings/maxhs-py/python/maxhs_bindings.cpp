@@ -7,45 +7,45 @@
 #include <exception>
 #include "../maxhs_native.h"
 typedef struct {
-    PyObject_HEAD MaxHSWrapperNative *native;
+    PyObject_HEAD MaxHSWrapperNative* native;
 } PyMaxHS;
 static PyTypeObject Type = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void tr() {
     try {
         throw;
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *create(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* create(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
-    auto *s = (PyMaxHS *)t->tp_alloc(t, 0);
+    auto* s = (PyMaxHS*)t->tp_alloc(t, 0);
     if (!s)
         return nullptr;
     s->native = nullptr;
     try {
         s->native = new MaxHSWrapperNative();
     } catch (...) {
-        Py_DECREF((PyObject *)s);
+        Py_DECREF((PyObject*)s);
         tr();
         return nullptr;
     }
-    return (PyObject *)s;
+    return (PyObject*)s;
 }
-static void destroy(PyMaxHS *s) {
+static void destroy(PyMaxHS* s) {
     delete s->native;
     s->native = nullptr;
-    Py_TYPE(s)->tp_free((PyObject *)s);
+    Py_TYPE(s)->tp_free((PyObject*)s);
 }
-static PyObject *newVar(PyMaxHS *s, PyObject *) {
+static PyObject* newVar(PyMaxHS* s, PyObject*) {
     try {
         return PyLong_FromLong(s->native->newVar());
     } catch (...) {
@@ -53,7 +53,7 @@ static PyObject *newVar(PyMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *setN(PyMaxHS *s, PyObject *o) {
+static PyObject* setN(PyMaxHS* s, PyObject* o) {
     long n = PyLong_AsLong(o);
     if (n == -1 && PyErr_Occurred())
         return nullptr;
@@ -64,12 +64,12 @@ static PyObject *setN(PyMaxHS *s, PyObject *o) {
     s->native->setNInputVars((int)n);
     Py_RETURN_NONE;
 }
-static PyObject *add(PyMaxHS *s, PyObject *a, PyObject *k) {
-    static const char *n[] = {"clause", "weight", nullptr};
+static PyObject* add(PyMaxHS* s, PyObject* a, PyObject* k) {
+    static const char* n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", (char **)n, &c, &w))
+    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", (char**)n, &c, &w))
         return nullptr;
-    PyObject *q = PySequence_Fast(c, "clause must be iterable");
+    PyObject* q = PySequence_Fast(c, "clause must be iterable");
     if (!q)
         return nullptr;
     std::vector<int> v;
@@ -106,7 +106,7 @@ static PyObject *add(PyMaxHS *s, PyObject *a, PyObject *k) {
         return nullptr;
     }
 }
-static PyObject *solve(PyMaxHS *s, PyObject *) {
+static PyObject* solve(PyMaxHS* s, PyObject*) {
     try {
         bool r = false;
         std::exception_ptr e;
@@ -120,8 +120,8 @@ static PyObject *solve(PyMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *status(PyMaxHS *s, PyObject *) { return PyLong_FromLong(s->native->status()); }
-static PyObject *cost(PyMaxHS *s, PyObject *) {
+static PyObject* status(PyMaxHS* s, PyObject*) { return PyLong_FromLong(s->native->status()); }
+static PyObject* cost(PyMaxHS* s, PyObject*) {
     try {
         return PyLong_FromLongLong(s->native->cost());
     } catch (...) {
@@ -129,10 +129,10 @@ static PyObject *cost(PyMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *model(PyMaxHS *s, PyObject *) {
+static PyObject* model(PyMaxHS* s, PyObject*) {
     try {
         auto v = s->native->model();
-        PyObject *l = PyList_New(v.size());
+        PyObject* l = PyList_New(v.size());
         if (!l)
             return nullptr;
         for (size_t i = 0; i < v.size(); ++i)
@@ -163,11 +163,11 @@ PyMODINIT_FUNC PyInit_maxhs_py() {
     Type.tp_methods = methods;
     if (PyType_Ready(&Type) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     Py_INCREF(&Type);
-    if (PyModule_AddObject(m, "MaxHS", (PyObject *)&Type) < 0) {
+    if (PyModule_AddObject(m, "MaxHS", (PyObject*)&Type) < 0) {
         Py_DECREF(&Type);
         Py_DECREF(m);
         return nullptr;

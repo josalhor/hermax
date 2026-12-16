@@ -1,4 +1,5 @@
 """Small example optima checked independently of objective lowering."""
+
 from pathlib import Path
 import re
 import os

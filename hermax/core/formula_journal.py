@@ -1,4 +1,5 @@
 """Canonical incremental state, using the shared native formula representation."""
+
 from __future__ import annotations
 
 import math
@@ -29,7 +30,7 @@ class FormulaJournal:
     @num_vars.setter
     def num_vars(self, value):
         if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError('Variable count must be an integer.')
+            raise TypeError("Variable count must be an integer.")
         self._formula.nv = value
         self._num_vars = value
 
@@ -47,25 +48,25 @@ class FormulaJournal:
 
     def ensure_var(self, var: int) -> None:
         if isinstance(var, bool) or not isinstance(var, int) or var < 0:
-            raise ValueError('Variable count must be a non-negative integer.')
+            raise ValueError("Variable count must be a non-negative integer.")
         self.num_vars = max(self.num_vars, var)
 
     @staticmethod
     def _normalize_literal(lit: int) -> int:
         if isinstance(lit, bool) or not isinstance(lit, int):
-            raise TypeError('DIMACS literals must be integers.')
+            raise TypeError("DIMACS literals must be integers.")
         if lit == 0:
-            raise ValueError('DIMACS literal zero is invalid.')
+            raise ValueError("DIMACS literal zero is invalid.")
         return lit
 
     @staticmethod
     def _normalize_weight(weight, *, allow_zero=False):
         if isinstance(weight, bool) or not isinstance(weight, (int, float)):
-            raise TypeError('Soft weight must be numeric.')
+            raise TypeError("Soft weight must be numeric.")
         if isinstance(weight, float) and not math.isfinite(weight):
-            raise ValueError('Soft weight must be finite.')
+            raise ValueError("Soft weight must be finite.")
         if weight < 0 or (not allow_zero and weight == 0):
-            raise ValueError('Soft weight must be positive (or zero for removal).')
+            raise ValueError("Soft weight must be positive (or zero for removal).")
         return weight
 
     def add_hard(self, clause: List[int]) -> None:
@@ -112,21 +113,21 @@ class FormulaJournal:
         hard = self.hard_clauses.to_lists()
         hard.extend([[lit] for lit in assumptions])
         return {
-            'num_vars': max(self.num_vars, max(map(abs, assumptions), default=0)),
-            'hard_clauses': hard,
-            'soft_units': list(self.soft_units.items()),
-            'soft_nonunit': [(list(clause), weight) for clause, weight in self.soft_nonunit],
+            "num_vars": max(self.num_vars, max(map(abs, assumptions), default=0)),
+            "hard_clauses": hard,
+            "soft_units": list(self.soft_units.items()),
+            "soft_nonunit": [(list(clause), weight) for clause, weight in self.soft_nonunit],
         }
 
     @classmethod
-    def from_snapshot(cls, snapshot: Dict[str, object]) -> 'FormulaJournal':
+    def from_snapshot(cls, snapshot: Dict[str, object]) -> "FormulaJournal":
         journal = cls()
-        journal.num_vars = snapshot['num_vars']
-        for clause in snapshot['hard_clauses']:
+        journal.num_vars = snapshot["num_vars"]
+        for clause in snapshot["hard_clauses"]:
             journal.add_hard(clause)
-        for lit, weight in snapshot['soft_units']:
+        for lit, weight in snapshot["soft_units"]:
             journal.set_soft(lit, weight)
-        for clause, weight in snapshot['soft_nonunit']:
+        for clause, weight in snapshot["soft_nonunit"]:
             journal.add_soft_nonunit(clause, weight)
         return journal
 

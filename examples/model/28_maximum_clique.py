@@ -24,7 +24,7 @@ for i in range(len(vertices)):
         u = vertices[i]
         v = vertices[j]
         if (u, v) not in edge_set:
-            m &= (~pick[u] | ~pick[v])
+            m &= ~pick[u] | ~pick[v]
 
 for v in vertices:
     m.obj += ~pick[v]  # number of excluded vertices

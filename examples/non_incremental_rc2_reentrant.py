@@ -10,7 +10,7 @@ c = vpool.id("C")
 
 # Hard clauses
 wcnf.append([-a, -b])  # (NOT A) OR (NOT B): A and B cannot both be true
-wcnf.append([b, c])    # B OR C: at least one of them must be true
+wcnf.append([b, c])  # B OR C: at least one of them must be true
 
 # Soft clauses
 wcnf.append([a], weight=4)  # soft clause [A]: pay 4 if A=False

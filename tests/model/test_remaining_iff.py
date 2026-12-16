@@ -344,7 +344,7 @@ def test_materialized_conjunction_keeps_clauses_when_composed_again():
     left = x <= y
     original, added, extra = [model.bool() for _ in range(3)]
     conjunction = left & original
-    len(conjunction)
+    list(conjunction.iter_enforcement_dimacs())
     left.extend(added, inplace=True)
 
     model &= conjunction & extra

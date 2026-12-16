@@ -9,7 +9,7 @@ def test_to_cnf_hard_only_and_rejects_soft():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
 
     cnf = m.to_cnf()
     assert isinstance(cnf, CNF)
@@ -24,7 +24,7 @@ def test_to_wcnf_contains_hard_and_soft():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m &= (a | b)
+    m &= a | b
     m.obj += 3 * ~a
 
     w = m.to_wcnf()
@@ -42,8 +42,8 @@ def test_decode_model_for_bool_enum_int_vector():
     vec = m.bool_vector("v", length=2)
 
     # Seed some exact/int comparator literals so decode has something stable.
-    _ = (speed == 2)
-    _ = (speed <= 1)
+    _ = speed == 2
+    _ = speed <= 1
 
     raw = [
         a.id,
@@ -74,10 +74,9 @@ def test_model_solve_defaults_sat_and_maxsat():
     # Soft present -> RC2 MaxSAT backend
     m2 = Model()
     x = m2.bool("x")
-    m2.obj += 5 * x      # pay if x is false
-    m2.obj += ~x     # pay if x is true
+    m2.obj += 5 * x  # pay if x is false
+    m2.obj += ~x  # pay if x is true
     r2 = m2.solve()
     assert r2.status == "optimum"
     assert r2.cost == 1
     assert r2[x] is True
-

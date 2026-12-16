@@ -1,0 +1,211 @@
+"""Small deterministic, solver-free tests of the shipped presolve implementation.
+
+Run from a checkout: python -m unittest discover -s tests/presolve -q
+Also works from cibuildwheel's copied tests against the installed package.
+"""
+from fractions import Fraction
+from importlib.util import find_spec, module_from_spec, spec_from_file_location
+from itertools import product
+from pathlib import Path
+import random
+import sys
+import unittest
+
+# Load the pure subpackage without importing the native model/solver facade.
+source = Path(__file__).resolve().parents[2] / "hermax" / "model" / "compilation" / "presolve"
+if not source.is_dir():
+    source = Path(next(iter(find_spec("hermax").submodule_search_locations))) / "model" / "compilation" / "presolve"
+spec = spec_from_file_location("_presolve_test_target", source / "__init__.py", submodule_search_locations=[str(source)])
+package = module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+
+from _presolve_test_target.analysis import AnalysisPolicy, GuardedRow, infer
+from _presolve_test_target.engine import Domain, Engine, Exhausted, Row, ceildiv
+from _presolve_test_target.projection import project_equalities
+from _presolve_test_target.partition import Block, PartitionEngine
+from _presolve_test_target.lattice import Lattice, LatticeEngine
+from _presolve_test_target.cover import Cover
+
+
+def eq(a, b):
+    return Row.make(a, b, b)
+
+
+def worlds(domains):
+    return product(*(d.vals if d.vals is not None else range(d.lo, d.hi + 1) for d in domains))
+
+
+def assert_sound(test, domains, conflict, solutions):
+    test.assertFalse(conflict and bool(solutions))
+    for solution in solutions:
+        test.assertTrue(all(d.contains(x) for d, x in zip(domains, solution)), (domains, solution))
+
+
+class ArithmeticTests(unittest.TestCase):
+    def test_permutation_support_matches_bruteforce(self):
+        from itertools import permutations
+        from _presolve_test_target.kernels import permutation_support
+        rng = random.Random(385)
+        for _ in range(160):
+            n = rng.randint(3, 7)
+            values = tuple(sorted(rng.sample(range(-10, 11), n)))
+            ds = [Domain.finite(rng.sample(values, rng.randint(1, n))) for _ in values]
+            terms = tuple((i, rng.randint(-40, 40)) for i in range(n))
+            witness = rng.sample(values, n)
+            rhs = sum(a*witness[i] for i, a in terms) + rng.choice((0, 0, 1))
+            worlds = [w for w in permutations(values)
+                      if all(d.contains(v) for d, v in zip(ds, w))
+                      and sum(a*w[i] for i, a in terms) == rhs]
+            result = dict(permutation_support(terms, ds, values, rhs, lambda n: None))
+            self.assertEqual(result, {i: {w[i] for w in worlds} for i in range(n)})
+            for work in (0, 5, 50, 1000, 150000):
+                e = Engine(ds, work=work, graph=False)
+                e.add_distinct(range(n))
+                e.learn(eq(terms, rhs))
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, worlds)
+                self.assertLessEqual(e.work, work)
+
+    def test_graph_table_distinct_and_congruence(self):
+        e = Engine([Domain(0, 10)] * 3)
+        e.learn(Row.make({0: 1, 1: -1}, hi=-2))
+        e.learn(Row.make({1: 1, 2: -1}, hi=-3))
+        e.saturate()
+        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-5)), "TRUE")
+        e.learn(Row.make({0: 1, 2: -1}, lo=-4))
+        self.assertTrue(e.saturate().conflict)
+        e = Engine([Domain(0, 2), Domain(0, 2), Domain(1, 1)])
+        e.add_distinct((0, 2))
+        e.add_table(0, 1, [(0, 2), (1, 1), (2, 0)])
+        e.learn(eq({0: 1}, 0))
+        self.assertEqual(e.saturate().d[1].lo, 2)
+        e = Engine([Domain(-3, 3)] * 2)
+        e.learn(eq({0: 2, 1: 3}, 1))
+        e.saturate()
+        self.assertEqual(e.d[1].small(16), (-1, 1))
+
+    def test_reduction_cache_respects_budget_and_domains(self):
+        e = Engine([Domain(-10, 10)] * 3, graph=False)
+        e.basis = {0: eq({0: 2, 1: -3}, 1), 1: eq({1: 3, 2: -2}, 2)}
+        a = ((0, 1), (2, -1))
+        expected = e._bound(a), e.work
+        e.work = 0
+        self.assertEqual((e._bound(a), e.work), expected)
+        e.work, e.limit = 0, expected[1] - 1
+        with self.assertRaises(Exhausted):
+            e._bound(a)
+        e.work, e.limit = 0, 400_000
+        e.set_domain(2, 0, 0)
+        fresh = Engine(e.d, graph=False)
+        fresh.basis = e.basis.copy()
+        self.assertEqual(e._bound(a), fresh._bound(a))
+        self.assertEqual(e.work, fresh.work)
+
+    def test_sparse_reduction_matches_fraction_reference(self):
+        rng = random.Random(72)
+        for _ in range(120):
+            e = Engine([Domain(-9, 9)] * 8, graph=False)
+            e.basis = {i: eq({i: rng.randrange(1, 6), i + 1: -1}, rng.randrange(-8, 9)) for i in range(7)}
+            a = tuple((i, rng.choice((-3, -1, 1, 2))) for i in sorted(rng.sample(range(8), 3)))
+            p, c, work = dict((i, Fraction(v)) for i, v in a), Fraction(0), 0
+            for i, r in sorted(e.basis.items()):
+                if i not in p:
+                    continue
+                work += len(r.a) + len(p)
+                q = p[i] / r.a[0][1]
+                c += q * r.lo
+                for j, v in r.a:
+                    p[j] = p.get(j, 0) - q * v
+                    if not p[j]:
+                        del p[j]
+            lo, hi = e.activity(a)
+            l, h = e.activity(p.items())
+            l, h = l + c, h + c
+            self.assertEqual(e._bound(a), (max(lo, ceildiv(l.numerator, l.denominator)), min(hi, h.numerator // h.denominator)))
+            self.assertEqual(e.work, work)
+
+    def test_exhaustive_small_models_and_queries(self):
+        rng = random.Random(811)
+        for k in range(100):
+            ds = [Domain.finite(rng.sample(range(-2, 3), rng.randrange(1, 6))) for _ in range(4)]
+            rows = []
+            for _ in range(rng.randrange(1, 6)):
+                a = {i: rng.randrange(-3, 4) for i in range(4)}
+                b = rng.randrange(-5, 6)
+                rows.append(Row.make(a, b, b + rng.randrange(3)))
+            solutions = [x for x in worlds(ds) if all(r.holds(x) for r in rows)]
+            for limit in (k % 23, 4_000):
+                e = Engine(ds, work=limit)
+                for r in rows:
+                    e.learn(r)
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, solutions)
+                self.assertLessEqual(e.work, limit)
+                target = Row.make({0: 2, 3: -1}, hi=k % 5 - 2)
+                answer = e.ask(target)
+                if solutions:
+                    self.assertNotEqual(answer, "INCONSISTENT")
+                    if answer in ("TRUE", "FALSE"):
+                        self.assertTrue(all(target.holds(x) == (answer == "TRUE") for x in solutions))
+                result = LatticeEngine(ds, rows, work=limit, primes=(2, 3)).run()
+                assert_sound(self, result.domains, result.conflict, solutions)
+                self.assertLessEqual(result.stats["work"], limit)
+
+    def test_signed_partitions_and_exhaustion(self):
+        ds = [Domain(-2, 2)] * 2 + [Domain(0, 1)] * 2
+        guards = ((2, 0), (3, 1))
+        cases = ((eq({0: 1, 1: -1}, 0),), (eq({0: 1, 1: 1}, 0),))
+        block = Block((0, 1), guards, cases)
+        rows = [eq({0: 1, 1: 1}, 0), eq({0: 1}, 1)]
+        good = [x for x in worlds(ds) if sum(x[i] == v for i, v in guards) == 1 and all(r.holds(x) for r in rows) and all(r.holds(x) for (i, v), case in zip(guards, cases) if x[i] == v for r in case)]
+        for limit in (0, 8, 3000):
+            r = PartitionEngine(ds, rows, [block], work=limit).run()
+            assert_sound(self, r.domains, r.conflict, good)
+            self.assertLessEqual(r.stats["work"], limit)
+            if limit == 3000:
+                self.assertEqual((r.domains[2].lo, r.domains[3].lo), (1, 1))
+            r = infer(ds, rows, eos=[guards], guarded=[GuardedRow((g,), case[0]) for g, case in zip(guards, cases)], policy=AnalysisPolicy(work=limit))
+            assert_sound(self, r.domains, r.conflict, good)
+            self.assertLessEqual(r.stats["work"], limit)
+
+    def test_projection_ignores_already_external_equations(self):
+        pair = [eq({0: 1, 1: 1}, 5), eq({1: 1, 2: 1}, 4)]
+        self.assertEqual(project_equalities(pair, [])[0], [])
+        self.assertEqual(project_equalities(pair, [3])[0], [])
+        rows = [eq({i: 1}, 0) for i in range(3, 23)] + pair
+        projected, _ = project_equalities(rows, [1], output_cap=1)
+        self.assertEqual(len(projected), 1)
+        row, certificate = projected[0]
+        self.assertEqual(row, eq({0: 1, 2: -1}, 1))
+        self.assertEqual(set(certificate), {20, 21})
+
+    def test_projection_certificates_randomized(self):
+        rng = random.Random(44)
+        for _ in range(500):
+            witness = [rng.randrange(3) for i in range(4)]
+            rows = []
+            for j in range(5):
+                a = {i: rng.randrange(-2, 3) for i in range(4)}
+                rows.append(eq(a, sum(a[i] * witness[i] for i in range(4))))
+            internal = {rng.randrange(4)}
+            projected, _ = project_equalities(rows, internal)
+            for row, certificate in projected:
+                self.assertFalse(any(i in internal for i, _ in row.a))
+                self.assertTrue(all(any(i in internal for i, _ in rows[j].a) for j in certificate))
+            for values in product(range(3), repeat=4):
+                if all(r.holds(values) for r in rows):
+                    self.assertTrue(all(r.holds(values) for r, _ in projected))
+
+    def test_projection_and_cover(self):
+        rows = [eq({0: 1, 1: 1}, 5), eq({1: 1, 2: 1}, 4)]
+        projected, _ = project_equalities(rows, [1])
+        self.assertIn(eq({0: 1, 2: -1}, 1), [r for r, _ in projected])
+        ds = [Domain(0, 8)] * 3
+        cover = Cover(ds, [Row.make({0: 1, 1: 1}, hi=8)])
+        self.assertEqual(cover.bounds({0: 1, 1: 1})[:2], (0, 8))
+        self.assertIsNone(Lattice(0, 10, 2, 0).intersect(2, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

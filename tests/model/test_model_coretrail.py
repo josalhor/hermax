@@ -100,8 +100,16 @@ def test_coretrail_default_options_match_rc2_stratified(monkeypatch):
         assert solver.get_cost() == 3
     finally:
         solver.close()
-    assert captured == dict(solver="g4", adapt=True, exhaust=True, minz=False,
-                            blo="div", trim=0, full_stratified=True, nohard=True)
+    assert captured == dict(
+        solver="g4",
+        adapt=True,
+        exhaust=True,
+        minz=False,
+        blo="div",
+        trim=0,
+        full_stratified=True,
+        nohard=True,
+    )
 
 
 def test_default_maxsat_binding_is_incremental_coretrail():

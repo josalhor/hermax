@@ -1,4 +1,5 @@
 """CNF construction and normalization shared by weighted-sum encoders."""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import gcd

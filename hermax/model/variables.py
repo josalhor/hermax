@@ -6,10 +6,11 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
+from numbers import Integral
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 from hermax.formula import CNF, WCNF
 from hermax.internal._clause_storage import ClauseStorage
-from ._integer_views import binary_view as _binary_view_for
+from .integer.views import binary_view as _binary_view_for
 from hermax.internal.operation_cache import _Identity, cached_operation
 from hermax.encoder._packed import encode_amo as _encode_amo
 from hermax.utils import batcher_odd_even_unary_add_network
@@ -17,11 +18,27 @@ from pysat.solvers import Solver as PySATSolver
 from hermax.non_incremental import RC2 as HermaxRC2
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
+
 if TYPE_CHECKING:
     from .core import Model
 
-from .expressions import *
 from .expressions import (
+    AbsExpr,
+    Clause,
+    ClauseGroup,
+    DeferredClauseGroup,
+    DivExpr,
+    IntRelation,
+    Literal,
+    MaxExpr,
+    ModExpr,
+    NValueExpr,
+    PBConstraint,
+    PBExpr,
+    PowerExpr,
+    ScaleExpr,
+    Term,
+    sum_expr,
     _detection_error,
     _nonlinear_error,
     _ensure_same_model,
@@ -29,28 +46,36 @@ from .expressions import (
     _compare_pb_operands,
     _unsupported_comparison_error,
     _LazyIntExpr,
-    DeferredClauseGroup,
     _ReifiableClauseGroup,
     _BooleanComposition,
     _PredicateLiteral,
     _deferred_constant_constraint,
 )
-from ._int_thresholds import ThresholdLiterals
-from . import _binary_integer
-from ._all_different import (
+from .integer.thresholds import ThresholdLiterals
+from .integer import binary as _binary_integer
+from .globals.all_different import (
     filter_domains as _filter_all_different_domains,
+    integer_pairwise_rows as _integer_pairwise_rows,
     prefer_bipartite as _prefer_bipartite_all_different,
     prefer_binary_bipartite as _prefer_binary_bipartite_all_different,
 )
 
 
 _INTEGER_COMPARISONS = {
-    "<=": _operator.le, "<": _operator.lt,
-    ">=": _operator.ge, ">": _operator.gt,
-    "==": _operator.eq, "!=": _operator.ne,
+    "<=": _operator.le,
+    "<": _operator.lt,
+    ">=": _operator.ge,
+    ">": _operator.gt,
+    "==": _operator.eq,
+    "!=": _operator.ne,
 }
 _OPPOSITE_INTEGER_COMPARISONS = {
-    "<=": ">", "<": ">=", ">=": "<", ">": "<=", "==": "!=", "!=": "==",
+    "<=": ">",
+    "<": ">=",
+    ">=": "<",
+    ">": "<=",
+    "==": "!=",
+    "!=": "==",
 }
 
 
@@ -126,10 +151,10 @@ class IntSetVar:
 
         d = m.bool()
         clauses = [
-            Clause(m, [a, b, ~d]),       # both false -> d false
-            Clause(m, [~a, ~b, ~d]),     # both true -> d false
-            Clause(m, [~a, b, d]),       # a=false,b=true -> d true
-            Clause(m, [a, ~b, d]),       # a=true,b=false -> d true
+            Clause(m, [a, b, ~d]),  # both false -> d false
+            Clause(m, [~a, ~b, ~d]),  # both true -> d false
+            Clause(m, [~a, b, d]),  # a=false,b=true -> d true
+            Clause(m, [a, ~b, d]),  # a=true,b=false -> d true
         ]
         return d, clauses
 
@@ -152,30 +177,49 @@ class IntSetVar:
                 lit = self._model._get_bool_constant_literal(False)
                 self._contains_cache[key] = lit
                 return lit
-
             if value.lb == value.ub:
                 lit = self._member_lits[value.lb]
                 self._contains_cache[key] = lit
                 return lit
 
-            owner = value._encoding_owner()
-            reuse = any(candidate - value.lb + owner.lb in owner._eq_lits
-                        for candidate in candidate_vals)
-            if reuse:
-                equalities = [value == candidate for candidate in candidate_vals]
-                guards = ([~equal] for equal in equalities)
-            else:
-                guards = ([~atom for atom in value._exact_value_atoms(candidate)]
-                          for candidate in candidate_vals)
-
             b = self._model._predicate_bool(lambda result: result[value] in result[self])
-            clauses = ([Clause(self._model, [~b, *equalities])] if reuse else
-                       list(value._allowed_values(candidate_vals).only_if(b)._enforcement_rows()))
-            for candidate, guard in zip(candidate_vals, guards):
-                member = self._member_lits[candidate]
-                clauses.append(Clause(self._model, [*guard, ~b, member]))
-                clauses.append(Clause(self._model, [*guard, ~member, b]))
-            self._model._register_literal_definition(b, ClauseGroup(self._model, clauses))
+
+            def definition():
+                physical = value._lowering_integer() if type(value) is IntVar else value
+                candidates = [v for v in candidate_vals if physical.lb <= v <= physical.ub]
+                if not candidates:
+                    return ClauseGroup(self._model, [Clause(self._model, [~b])])
+                if physical.lb == physical.ub:
+                    return self._model._equiv_literals_group(b, self._member_lits[physical.lb])
+                owner = physical._encoding_owner()
+                reuse = any(
+                    candidate - physical.lb + owner.lb in owner._eq_lits for candidate in candidates
+                )
+                # Public equality predicates can predate the selected encoding.
+                logical = value
+                while type(logical) is IntVar and logical._offset_source is not None:
+                    logical = logical._offset_source
+                public = logical._lazy_predicates if type(logical) is IntVar else None
+                if public is not None:
+                    reuse = reuse or any(
+                        ("eq", candidate - value.lb + logical.lb) in public
+                        for candidate in candidates
+                    )
+                if reuse:
+                    equalities = [value == candidate for candidate in candidates]
+                    guards = ([~equal] for equal in equalities)
+                    clauses = [Clause(self._model, [~b, *equalities])]
+                else:
+                    guards = ([~atom for atom in physical._exact_value_atoms(candidate)]
+                              for candidate in candidates)
+                    clauses = list(physical._allowed_values(candidates).only_if(b)._enforcement_rows())
+                for candidate, guard in zip(candidates, guards):
+                    member = self._member_lits[candidate]
+                    clauses.append(Clause(self._model, [*guard, ~b, member]))
+                    clauses.append(Clause(self._model, [*guard, ~member, b]))
+                return ClauseGroup(self._model, clauses)
+
+            self._model._register_literal_definition(b, DeferredClauseGroup(self._model, definition, semantic_deferred=True))
             self._contains_cache[key] = b
             return b
 
@@ -200,10 +244,7 @@ class IntSetVar:
         if n == 0:
             return out
 
-        definition = self._model._compile_pb_compare(
-            PBExpr.from_item(out), "==", self.cardinality()
-        )
-        out._register_value_definition(definition)
+        self._model.__iand__(PBExpr.from_item(out) == self.cardinality())
 
         return out
 
@@ -278,14 +319,19 @@ class IntSetVar:
             return ClauseGroup(self._model, [])
 
         def _build() -> ClauseGroup:
-            differences = [~lit if value in const_vals else lit
-                           for value, lit in self._member_lits.items()]
+            differences = [
+                ~lit if value in const_vals else lit for value, lit in self._member_lits.items()
+            ]
             return ClauseGroup(self._model, [Clause(self._model, differences)])
 
-        return _ReifiableClauseGroup(self._model, _build, lambda: self._eq_group_constant(const_vals))
+        return _ReifiableClauseGroup(
+            self._model, _build, lambda: self._eq_group_constant(const_vals)
+        )
 
     @cached_operation()
-    def _binary_set_op(self, other: "IntSetVar", op: str, name: Optional[str] = None) -> "IntSetVar":
+    def _binary_set_op(
+        self, other: "IntSetVar", op: str, name: Optional[str] = None
+    ) -> "IntSetVar":
         if not isinstance(other, IntSetVar):
             raise TypeError("set operation expects IntSetVar.")
         _ensure_same_model_pair_fast(self, other)
@@ -355,7 +401,9 @@ class IntSetVar:
     def difference(self, other: "IntSetVar", *, name: Optional[str] = None) -> "IntSetVar":
         return self._binary_set_op(other, "difference", name=name)
 
-    def symmetric_difference(self, other: "IntSetVar", *, name: Optional[str] = None) -> "IntSetVar":
+    def symmetric_difference(
+        self, other: "IntSetVar", *, name: Optional[str] = None
+    ) -> "IntSetVar":
         return self._binary_set_op(other, "symdiff", name=name)
 
     def __or__(self, other):
@@ -415,8 +463,10 @@ def _validate_enum_choices(choices, nullable):
         raise TypeError("Enum choices must be a sequence of strings or integers.")
     if not isinstance(nullable, bool):
         raise TypeError("nullable must be a bool.")
-    if not (all(isinstance(c, str) for c in choices)
-            or all(isinstance(c, int) and not isinstance(c, bool) for c in choices)):
+    if not (
+        all(isinstance(c, str) for c in choices)
+        or all(isinstance(c, int) and not isinstance(c, bool) for c in choices)
+    ):
         raise TypeError("Enum choices must be all strings or all integers.")
     if len(set(choices)) != len(choices):
         raise ValueError("Enum choices must be unique.")
@@ -426,6 +476,7 @@ def _validate_enum_choices(choices, nullable):
 
 class EnumVar:
     """Finite-domain categorical variable encoded as choice literals."""
+
     __slots__ = ("_model", "name", "choices", "nullable", "_choice_lits")
 
     def __init__(self, model: "Model", name: str, choices: Sequence[str | int], nullable: bool):
@@ -461,9 +512,9 @@ class EnumVar:
         cnf = _encode_amo(dimacs, self._model._top_id(), equality=not self.nullable)
         group = self._model._cnfplus_to_clausegroup(cnf)
         if self.nullable:
-            group._amo_groups = [dimacs]
+            group._amo_groups = [tuple(dimacs)]
         else:
-            group._eo_groups = [dimacs]
+            group._eo_groups = [tuple(dimacs)]
         self._model._register_clausegroup_structure(group)
         for lit in lits:
             self._model._register_literal_definition(lit, group)
@@ -576,10 +627,14 @@ class EnumVar:
             clauses: list[Clause] = []
             # Enforce different chosen value by forbidding pairwise equal choices.
             for choice in self.choices:
-                clauses.append(Clause(self._model, [~self._choice_lits[choice], ~other._choice_lits[choice]]))
+                clauses.append(
+                    Clause(self._model, [~self._choice_lits[choice], ~other._choice_lits[choice]])
+                )
             # If both are nullable, also forbid the "both none" case.
             if self.nullable and other.nullable:
-                lits = [self._choice_lits[c] for c in self.choices] + [other._choice_lits[c] for c in self.choices]
+                lits = [self._choice_lits[c] for c in self.choices] + [
+                    other._choice_lits[c] for c in self.choices
+                ]
                 clauses.append(Clause(self._model, lits))
             return _EnumRelation(self._model, clauses, lambda: self == other)
         raise _unsupported_comparison_error(self, other)
@@ -590,7 +645,9 @@ class _EnumRelation(ClauseGroup):
 
     __slots__ = ("_opposite",)
 
-    def __init__(self, model: "Model", clauses: Sequence[Clause], opposite: Callable[[], ClauseGroup]):
+    def __init__(
+        self, model: "Model", clauses: Sequence[Clause], opposite: Callable[[], ClauseGroup]
+    ):
         super().__init__(model, clauses)
         self._opposite: Callable[[], ClauseGroup] | None = opposite
 
@@ -607,9 +664,7 @@ class _EnumRelation(ClauseGroup):
                 return ClauseGroup.iff(self, indicator)._realize()
             return self.only_if(indicator) & opposite().only_if(~indicator)
 
-        return _ReifiableClauseGroup(
-            self._model, build, lambda: self.iff(~indicator)._realize()
-        )
+        return _ReifiableClauseGroup(self._model, build, lambda: self.iff(~indicator)._realize())
 
     def extend(self, other, *, inplace: bool = False) -> ClauseGroup:
         super().extend(other, inplace=inplace)
@@ -631,13 +686,15 @@ class _IndexedInt:
 
     def _evaluate_comparator(self, op: str, rhs) -> ClauseGroup:
         if not (isinstance(rhs, IntVar) or isinstance(rhs, int) and not isinstance(rhs, bool)):
-            raise TypeError(f"{self._comparison_label} comparison does not support RHS {type(rhs)!r}")
+            raise TypeError(
+                f"{self._comparison_label} comparison does not support RHS {type(rhs)!r}"
+            )
 
         def build(operation: str) -> ClauseGroup:
             if isinstance(rhs, IntVar):
                 _ensure_same_model_pair_fast(self, rhs)
             clauses: list[Clause | Sequence[int]] = []
-            idx = self._index_var
+            idx = self._index_var._physical_integer()
             compare = _INTEGER_COMPARISONS[operation]
             for k in range(idx.lb, idx.ub + 1):
                 branch = compare(self._item_at(k), rhs)
@@ -647,12 +704,16 @@ class _IndexedInt:
                     continue
                 condition = idx == k
                 if isinstance(branch, PBConstraint):
-                    clauses.extend(branch.only_if(condition).clauses()._enforcement_rows())
+                    clauses.extend(branch.only_if(condition)._compile_clauses()._enforcement_rows())
                 else:
-                    clauses.extend(self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows())
+                    clauses.extend(
+                        self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows()
+                    )
             return ClauseGroup(self._model, clauses)
 
-        return _ReifiableClauseGroup(
+        from .compilation.presolve.native_metadata import SemanticGlobal
+
+        return SemanticGlobal(
             self._model, lambda: build(op), lambda: build(_OPPOSITE_INTEGER_COMPARISONS[op])
         )
 
@@ -692,9 +753,14 @@ class _MultiplexerInt(_IndexedInt):
         if isinstance(rhs, int) and not isinstance(rhs, bool):
             compare = _INTEGER_COMPARISONS[op]
             index = self._index_var
-            return DeferredClauseGroup(self._model, lambda: index._allowed_values(
-                k for k in range(index.lb, index.ub + 1) if compare(self._item_at(k), rhs)
-            )._realize())
+            return DeferredClauseGroup(
+                self._model,
+                lambda: index._physical_integer()._allowed_values(
+                    k for k in range(index._physical_integer().lb, index._physical_integer().ub + 1)
+                    if compare(self._item_at(k), rhs)
+                )._realize(),
+                semantic_deferred=True,
+            )
         return super()._evaluate_comparator(op, rhs)
 
     def _item_at(self, index: int) -> int:
@@ -725,13 +791,15 @@ class _VectorElementBool(_BooleanComposition):
         self._items = tuple(items)
         self._index_var = index
         self._expected = expected
-        super().__init__(model, lambda: self._branch_group(expected),
-                         lambda: self._branch_group(not expected))
+        super().__init__(
+            model, lambda: self._branch_group(expected), lambda: self._branch_group(not expected)
+        )
 
     def _branch_group(self, expected):
         clauses = []
-        for value in range(self._index_var.lb, self._index_var.ub + 1):
-            guard = [~atom for atom in self._index_var._exact_value_atoms(value)]
+        index = self._index_var._physical_integer()
+        for value in range(index.lb, index.ub + 1):
+            guard = [~atom for atom in index._exact_value_atoms(value)]
             selected = self._items[value]
             clauses.append(Clause(self._model, [*guard, selected if expected else ~selected]))
         return ClauseGroup(self._model, clauses)
@@ -751,9 +819,7 @@ class _VectorElementBool(_BooleanComposition):
         return self._compare_constant(other, False)
 
     def __invert__(self):
-        return _VectorElementBool(
-            self._model, self._items, self._index_var, not self._expected
-        )
+        return _VectorElementBool(self._model, self._items, self._index_var, not self._expected)
 
 
 class IntVar:
@@ -761,9 +827,29 @@ class IntVar:
 
     The domain is ``[lb, ub]`` and includes both bounds.
     """
-    __slots__ = ("_model", "name", "lb", "ub", "_threshold_lits", "_eq_lits", "_cmp_cache", "_is_view", "_binary_view", "_binary_primary", "_encoding_source", "_binary_comparisons")
 
-    def __init__(self, model: "Model", name: str, lb: int, ub: int):
+    __slots__ = (
+        "_model",
+        "name",
+        "lb",
+        "ub",
+        "_stored_threshold_lits",
+        "_declaration_id",
+        "_encoding_pending",
+        "_compact_owner",
+        "_offset_source",
+        "_offset_delta",
+        "_lazy_predicates",
+        "_eq_lits",
+        "_cmp_cache",
+        "_is_view",
+        "_stored_binary_view",
+        "_binary_primary",
+        "_encoding_source",
+        "_binary_comparisons",
+    )
+
+    def __init__(self, model: "Model", name: str, lb: int, ub: int, *, lazy=False):
         if (
             isinstance(lb, bool)
             or isinstance(ub, bool)
@@ -774,31 +860,144 @@ class IntVar:
         if ub < lb:
             raise ValueError("Int domain must satisfy lb <= ub")
         count = ub - lb
+        self._initialize(model, name, lb, ub, [], is_view=False)
         if not count:
-            self._initialize(model, name, lb, ub, [], is_view=False)
             return
         binary = model._binary_min_domain is not None and count + 1 >= model._binary_min_domain
+        if lazy:
+            self._binary_primary = binary
+            self._encoding_pending = True
+            model._pending_integer_encodings[id(self)] = self
+        else:
+            self._allocate_encoding(model, name, lb, ub, binary)
+
+    @property
+    def _threshold_lits(self):
+        if self._offset_source is not None:
+            owner = self._physical_integer()
+            if (owner.lb, owner.ub) == (self.lb, self.ub):
+                return owner._threshold_lits
+        if self._compact_owner is not None or self._offset_source is not None:
+            raise RuntimeError("Threshold access requires the physical integer owner.")
+        if self._encoding_pending:
+            self._materialize_encoding()
+        return self._stored_threshold_lits
+
+    @_threshold_lits.setter
+    def _threshold_lits(self, value):
+        self._stored_threshold_lits = value
+
+    @property
+    def _binary_view(self):
+        if self._offset_source is not None:
+            owner = self._physical_integer()
+            if (owner.lb, owner.ub) == (self.lb, self.ub):
+                return owner._encoding_owner()._binary_view
+        if self._compact_owner is not None or self._offset_source is not None:
+            raise RuntimeError("Binary access requires the physical integer owner.")
+        if self._encoding_pending:
+            self._materialize_encoding()
+        return self._stored_binary_view
+
+    @_binary_view.setter
+    def _binary_view(self, value):
+        self._stored_binary_view = value
+
+    def _select_compact_encoding(self, lo, hi):
+        """Commit a proven narrower interval before any primary bits escape.
+
+        The original IntVar remains the public owner of its declared domain.
+        The physical owner is private and can use a different encoding policy.
+        Once selected it is immutable, including across incremental batches.
+        """
+        if not self._encoding_pending or (lo, hi) == (self.lb, self.ub):
+            return False
+        if not self.lb <= lo <= hi <= self.ub:
+            raise ValueError("compact domain must be contained in declared domain")
+        model = self._model
+        model._require_compilation("compact integer allocation")
+        name = model._reserve_name(None)
+        model._reserve_container_name(name)
+        owner = IntVar(model, name, lo, hi)
+        self._compact_owner = owner
+        self._encoding_pending = False
+        model._pending_integer_encodings.pop(id(self), None)
+        return True
+
+    def _physical_integer(self):
+        """Return the single physical value representation.
+
+        A compressed owner is immutable. Offset aliases share its bits,
+        rather than allocating a second copy of the declared interval.
+        """
+        if self._compact_owner is not None:
+            return self._compact_owner
+        if self._offset_source is not None:
+            source = self._offset_source._physical_integer()
+            owner = IntVar.__new__(IntVar)
+            owner._initialize_offset(source, self._offset_delta, self.name, physical=True)
+            self._compact_owner = owner
+            return owner
+        return self
+
+    def _lowering_integer(self):
+        """Commit the selected owner for a native encoder.
+
+        Call only during lowering or deliberate physical clause inspection,
+        never while building a semantic descriptor.
+        """
+        owner = self._physical_integer()
+        owner._materialize_encoding()
+        return owner
+
+    def _materialize_encoding(self):
+        """Allocate a still-pending primary representation exactly once."""
+        if not self._encoding_pending:
+            return
+        model = self._model
+        model._require_compilation("primary integer materialization")
+        self._encoding_pending = False
+        self._allocate_encoding(model, self.name, self.lb, self.ub, self._binary_primary)
+        model._pending_integer_encodings.pop(id(self), None)
+
+    def _allocate_encoding(self, model, name, lb, ub, binary):
+        model._require_compilation("primary integer allocation")
+        count = ub - lb
         if binary:
-            self._initialize(model, name, lb, ub, _binary_integer.NoOrderThresholds(), is_view=False)
+            self._threshold_lits = _binary_integer.NoOrderThresholds()
             _binary_integer.initialize(self)
             return
         start = model._next_id
         if model._inc_state.bound:
             start = max(start, int(model._inc_state.ip_next_vid) + 1)
         thresholds = ThresholdLiterals(model, name, start, count)
-        self._initialize(model, name, lb, ub, thresholds, is_view=False)
+        self._threshold_lits = thresholds
         model._reserve_literal_ids_up_to(start + count - 1)
         model._intvar_threshold_owner_by_litid.add(self)
         self._add_domain_constraints()
 
     def _initialize(
-        self, model: "Model", name: str, lb: int, ub: int,
-        thresholds: Sequence[Literal], *, is_view: bool,
+        self,
+        model: "Model",
+        name: str,
+        lb: int,
+        ub: int,
+        thresholds: Sequence[Literal],
+        *,
+        is_view: bool,
     ) -> None:
         self._model = model
         self.name = name
         self.lb = lb
         self.ub = ub
+        # Only Model.int assigns a declaration ID. Views, constants and
+        # private encoding owners do not introduce new logical variables.
+        self._declaration_id = 0
+        self._encoding_pending = False
+        self._compact_owner = None
+        self._offset_source = None
+        self._offset_delta = 0
+        self._lazy_predicates = None
         self._threshold_lits = thresholds
         self._is_view = is_view
         self._binary_primary = False
@@ -817,26 +1016,53 @@ class IntVar:
     @property
     def encoding(self) -> str:
         """Primary representation: ``order`` or ``binary``."""
+        if self._offset_source is not None:
+            return self._offset_source.encoding
+        if self._compact_owner is not None:
+            return self._compact_owner.encoding
         return "binary" if self._binary_primary else "order"
 
+    def _decode(self, assignment):
+        return assignment._decode_integer(self)
+
     def _value_literals(self):
+        physical = self._physical_integer() if type(self) is IntVar else self
+        if physical is not self:
+            return physical._value_literals()
         if self._binary_primary:
             return [self._model._dimacs_to_lit(bit) for bit in self._binary_view]
         return self._threshold_lits
 
     def _register_value_definition(self, definition):
+        physical = self._physical_integer()
+        if physical is not self:
+            return physical._register_value_definition(definition)
         literals = self._value_literals()
         for literal in literals if self._binary_primary else literals[:1]:
             self._model._register_literal_definition(literal, definition)
 
     def _get_binary_view(self) -> tuple[int, ...]:
+        if self._offset_source is not None:
+            owner = self._physical_integer()
+            if (owner.lb, owner.ub) == (self.lb, self.ub):
+                return owner._get_binary_view()
+        if self._compact_owner is not None or self._offset_source is not None:
+            raise RuntimeError("Binary offset access requires the physical integer owner.")
         self._binary_view = _binary_view_for(self._encoding_owner())
         return self._binary_view
 
     def _encoding_owner(self) -> "IntVar":
+        # Owner identity is semantic metadata; it must not allocate a
+        # pending primary representation just to answer a readiness query.
+        if self._offset_source is not None:
+            return self._offset_source._encoding_owner()
+        if self._compact_owner is not None:
+            return self._compact_owner._encoding_owner()
+        if self._encoding_pending:
+            return self
         if self._binary_primary:
             return self if self._encoding_source is None else self._encoding_source
-        if self._is_view and isinstance(self._threshold_lits, ThresholdLiterals):
+        if self._is_view and isinstance(self._threshold_lits, ThresholdLiterals) and len(self._threshold_lits):
             return self._model._intvar_threshold_owner_by_litid[self._threshold_lits.start][0]
         return self
 
@@ -845,15 +1071,34 @@ class IntVar:
         model = source._model
         model._reserve_container_name(name)
         out = cls.__new__(cls)
-        out._initialize(
-            model, name, source.lb + offset, source.ub + offset,
-            source._threshold_lits, is_view=True,
+        out._initialize_offset(source, offset, name)
+        return out
+
+    def _initialize_offset(self, source, offset, name, *, physical=False):
+        if not physical and (
+            getattr(source, "_ready", True) is False
+            or (type(source) is IntVar and (
+                source._encoding_pending or source._compact_owner is not None
+                or source._offset_source is not None
+            ))
+        ):
+            self._initialize(source._model, name, source.lb + offset, source.ub + offset,
+                             [], is_view=True)
+            self._offset_source, self._offset_delta = source, offset
+            self._binary_primary = source.encoding == "binary"
+            return
+        self._initialize(
+            source._model,
+            name,
+            source.lb + offset,
+            source.ub + offset,
+            source._threshold_lits,
+            is_view=True,
         )
         if source._binary_primary:
-            out._binary_primary = True
-            out._binary_view = source._binary_view
-            out._encoding_source = source._encoding_owner()
-        return out
+            self._binary_primary = True
+            self._binary_view = source._binary_view
+            self._encoding_source = source._encoding_owner()
 
     @classmethod
     def _from_bool(cls, literal: Literal) -> "IntVar":
@@ -866,7 +1111,12 @@ class IntVar:
         out = cls.__new__(cls)
         label = literal.name if literal.polarity else f"~{literal.name}"
         out._initialize(
-            literal._model, f"as_int({label})", 0, 1, [literal], is_view=True,
+            literal._model,
+            f"as_int({label})",
+            0,
+            1,
+            [literal],
+            is_view=True,
         )
         return out
 
@@ -894,11 +1144,14 @@ class IntVar:
         return self.lb
 
     def upper_bound(self) -> int:
-        """Return the current static upper bound (inclusive) of the integer domain.
-        """
+        """Return the current static upper bound (inclusive) of the integer domain."""
         return self.ub
 
     def _as_pbexpr(self) -> PBExpr:
+        if self._offset_source is not None:
+            return self._offset_source._as_pbexpr() + self._offset_delta
+        if self._compact_owner is not None:
+            return self._compact_owner._as_pbexpr()
         if self._binary_primary:
             return _binary_integer.as_pbexpr(self)
         # Ladder/order encoding: sum(threshold bits) == (value - lb).
@@ -911,6 +1164,7 @@ class IntVar:
 
     def __abs__(self):
         from .expressions import AbsExpr
+
         return AbsExpr(self)
 
     def __mul__(self, other):
@@ -969,6 +1223,9 @@ class IntVar:
 
     def __mod__(self, divisor: int):
         return _LazyIntExpr.__mod__(self, divisor)
+
+    def __pow__(self, exponent):
+        return self._model.power(self, exponent)
 
     def __rmatmul__(self, array: Sequence[int]) -> "_MultiplexerInt":
         """Create a lazy element-constraint descriptor for ``array @ int_var``.
@@ -1037,7 +1294,61 @@ class IntVar:
 
         return expr
 
+    def _lazy_predicate(self, kind, value):
+        """Reserve a stable public literal without choosing any encoding bits."""
+        key = (kind, value)
+        cache = self._lazy_predicates
+        if cache is not None and key in cache:
+            return cache[key]
+        if not self._encoding_pending and self._compact_owner is None:
+            return None
+        model = self._model
+        if kind == "ge":
+            literal = model._predicate_bool(lambda result: result[self] >= value)
+        else:
+            literal = model._predicate_bool(lambda result: result[self] == value)
+        if cache is None:
+            cache = self._lazy_predicates = {}
+        cache[key] = literal
+        if kind == "eq" and not self._is_view:
+            model._intvar_eq_owner_by_litid[model._lit_to_dimacs(literal)] = (self, int(value))
+
+        def definition():
+            owner = self._physical_integer()
+            owner._materialize_encoding()
+            if kind == "ge":
+                if owner is self:
+                    native = (_binary_integer.comparison(self, ">=", value)
+                              if self._binary_primary else self._threshold_lits[value - self.lb - 1])
+                else:
+                    native = owner >= value
+                return model._equiv_literals_group(literal, native)
+            if value < owner.lb or value > owner.ub:
+                return ClauseGroup(model, [Clause(model, [~literal])])
+            atoms = owner._exact_value_atoms(value)
+            return ClauseGroup(model, [
+                *(Clause(model, [~literal, atom]) for atom in atoms),
+                Clause(model, [literal, *[~atom for atom in atoms]]),
+            ])
+
+        model._register_literal_definition(literal, DeferredClauseGroup(model, definition, semantic_deferred=True))
+        semantic = model._semantic
+        if hasattr(semantic, "register_predicate"):
+            semantic.register_predicate(self, kind, value, literal.id)
+        return literal
+
     def _cmp_lit(self, tag: str, value: int) -> Literal:
+        if self._offset_source is not None:
+            return self._offset_source._cmp_lit(tag, value - self._offset_delta)
+        if self._encoding_pending or self._compact_owner is not None or self._lazy_predicates is not None:
+            cut = value + int(tag in ("<=", ">"))
+            positive = tag in (">=", ">")
+            if cut <= self.lb or cut > self.ub:
+                truth = cut <= self.lb
+                return self._model._get_bool_constant_literal(truth == positive)
+            literal = self._lazy_predicate("ge", cut)
+            if literal is not None:
+                return literal if positive else ~literal
         if self._binary_primary:
             return _binary_integer.comparison(self, tag, value)
         key = (tag, value)
@@ -1089,21 +1400,26 @@ class IntVar:
             d = self._model._predicate_bool(
                 lambda result: result[self] != result[other], f"{self.name}!={other.name}"
             )
-            # Make the indicator exact: d=true enforces !=, d=false enforces ==.
-            neq = self != other
-            eq = self == other
-            clauses: list[Clause] = []
-            if isinstance(neq, ClauseGroup):
-                clauses.extend(neq.only_if(d)._enforcement_rows())
-            if isinstance(eq, ClauseGroup):
-                clauses.extend(eq.only_if(~d)._enforcement_rows())
-            if clauses:
-                self._model._register_literal_definition(d, ClauseGroup(self._model, clauses))
+            def definition():
+                neq = self != other
+                eq = self == other
+                clauses = []
+                for relation, guard in ((neq, d), (eq, ~d)):
+                    group = self._model._as_clausegroup(relation.only_if(guard))
+                    clauses.extend(group._enforcement_rows())
+                return ClauseGroup(self._model, clauses)
+
+            group = DeferredClauseGroup(self._model, definition, semantic_deferred=True)
+            self._model._register_literal_definition(d, group)
             self._cmp_cache[key] = d
         return self._cmp_cache[key]
 
     def _order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
         """Encode self <= other + shift, skipping constant threshold regions."""
+        left = self._physical_integer() if type(self) is IntVar else self
+        right = other._physical_integer() if type(other) is IntVar else other
+        if left is not self or right is not other:
+            return left._order_implications(right, shift)
         if self._binary_primary or other._binary_primary:
             group = _binary_integer.order_relation(self, other, shift)
             if group is None:
@@ -1115,8 +1431,14 @@ class IntVar:
 
     def _ladder_order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
         """Shared order comparison over primary ladders or complete binary views."""
+        left = self._physical_integer() if type(self) is IntVar else self
+        right = other._physical_integer() if type(other) is IntVar else other
+        if left is not self or right is not other:
+            return left._order_implications(right, shift)
         if self._threshold_lits is other._threshold_lits:
-            return ClauseGroup._from_dimacs_trusted(self._model, () if self.lb <= other.lb + shift else ((),))
+            return ClauseGroup._from_dimacs_trusted(
+                self._model, () if self.lb <= other.lb + shift else ((),)
+            )
         if self.ub <= other.lb + shift:
             return ClauseGroup._from_dimacs_trusted(self._model, ())
         if self.lb > other.ub + shift:
@@ -1127,8 +1449,11 @@ class IntVar:
                 return x._model._lit_to_dimacs(x >= value)
             bits = x._threshold_lits
             index = value - x.lb - 1
-            return (bits.start + index if isinstance(bits, ThresholdLiterals)
-                    else x._model._lit_to_dimacs(bits[index]))
+            return (
+                bits.start + index
+                if isinstance(bits, ThresholdLiterals)
+                else x._model._lit_to_dimacs(bits[index])
+            )
 
         clauses: list[tuple[int, ...]] = []
         # The threshold chains propagate each boundary unit through its region.
@@ -1147,14 +1472,27 @@ class IntVar:
         # except span=1 where the only value is tautologically true).
         if value < self.lb or value > self.ub:
             raise ValueError(f"value {value} is outside domain [{self.lb}, {self.ub}]")
+        if self._offset_source is not None:
+            return self._offset_source._exact_value_atoms(value - self._offset_delta)
+        if self._compact_owner is not None:
+            owner = self._compact_owner
+            if not owner.lb <= value <= owner.ub:
+                return [self._model._get_bool_constant_literal(False)]
+            return owner._exact_value_atoms(value)
+        if self._encoding_pending:
+            # The exact scalar signal can exist independently of primary bits.
+            return [self == value]
         if self._binary_primary:
             if _binary_integer.ladder_ready(self):
                 return ([self >= value] if value > self.lb else []) + (
-                    [self < value + 1] if value < self.ub else [])
+                    [self < value + 1] if value < self.ub else []
+                )
             bits = self._binary_view
             assert bits is not None
-            return [self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
-                    for i, bit in enumerate(bits)]
+            return [
+                self._model._dimacs_to_lit(bit if (value - self.lb) & (1 << i) else -bit)
+                for i, bit in enumerate(bits)
+            ]
         span = self._span()
         if span == 1:
             return []
@@ -1218,7 +1556,13 @@ class IntVar:
         Values outside this variable's domain are ignored. The returned
         constraint supports conditional enforcement and reification.
         """
-        from numbers import Integral
+        if isinstance(values, range) and abs(values.step) == 1:
+            if values.step > 0:
+                lo, hi = values.start, values.stop - 1
+            else:
+                lo, hi = values.stop + 1, values.start
+            lo, hi = max(lo, self.lb), min(hi, self.ub)
+            return self._allowed_runs([(lo, hi)] if lo <= hi else [])
         values = tuple(values)
         if any(isinstance(v, bool) or not isinstance(v, Integral) for v in values):
             raise TypeError("Integer membership requires integer values.")
@@ -1226,7 +1570,9 @@ class IntVar:
 
     def _allowed_values(self, values: Iterable[int]) -> _ReifiableClauseGroup:
         """Encode membership in validated domain values using forbidden runs."""
-        runs = _integer_runs(sorted(set(values)))
+        return self._allowed_runs(_integer_runs(sorted(set(values))))
+
+    def _allowed_runs(self, runs: Sequence[tuple[int, int]]) -> _ReifiableClauseGroup:
         gaps = []
         start = self.lb
         for lo, hi in runs:
@@ -1237,13 +1583,30 @@ class IntVar:
             gaps.append((start, self.ub))
 
         def exclude(intervals):
-            return ClauseGroup(self._model, [
-                self.forbid_interval(lo, hi) for lo, hi in intervals
-            ])
+            model = self._model
+            owner = self._lowering_integer() if type(self) is IntVar else self
+            realized = model._realized_literal_defs
+            clauses = []
+            for lo, hi in intervals:
+                predicate = None
+                if type(self) is IntVar and self.lb < lo <= hi < self.ub:
+                    if lo == hi:
+                        cached = self._eq_lits.get(lo)
+                        if cached is not None and not self._binary_primary:
+                            predicate = cached
+                    else:
+                        predicate = self._cmp_cache.get(("in_range", lo, hi))
+                # Reuse the reverse implication of an exact interval
+                # definition without bringing any new definition into CNF.
+                if predicate is not None and predicate.id in realized:
+                    clauses.append(Clause(model, [~predicate]))
+                else:
+                    clauses.append(owner.forbid_interval(lo, hi))
+            return ClauseGroup(model, clauses)
 
-        return _ReifiableClauseGroup(
-            self._model, lambda: exclude(gaps), lambda: exclude(runs)
-        )
+        from .compilation.presolve.native_metadata import SemanticGlobal
+
+        return SemanticGlobal(self._model, lambda: exclude(gaps), lambda: exclude(runs))
 
     def in_range(self, start: int, end: int) -> Literal:
         """Return a lazy indicator literal for inclusive membership ``start <= x <= end``.
@@ -1282,9 +1645,17 @@ class IntVar:
         if key in cache:
             return cache[key]
 
-        b = m._predicate_bool(
-            lambda result: lo <= result[self] <= hi, f"{self.name}∈[{lo},{hi}]"
-        )
+        if self._offset_source is not None:
+            return self._offset_source.in_range(lo - self._offset_delta, hi - self._offset_delta)
+        if self._is_view:
+            owner = self._encoding_owner()
+            if owner is not self:
+                offset = owner.lb - self.lb
+                predicate = owner.in_range(lo + offset, hi + offset)
+                cache[key] = predicate
+                return predicate
+
+        b = m._predicate_bool(lambda result: lo <= result[self] <= hi, f"{self.name}∈[{lo},{hi}]")
         ge_lo = self.__ge__(lo)
         ge_hi1 = self.__ge__(hi + 1)
 
@@ -1316,16 +1687,34 @@ class IntVar:
         if max_distance < 0:
             raise ValueError("max_distance must be >= 0")
 
-        return (
-            self._relop_intvar(other, "<=", -max_distance)
-            & other._relop_intvar(self, "<=", -max_distance)
+        return self._relop_intvar(other, "<=", -max_distance) & other._relop_intvar(
+            self, "<=", -max_distance
         )
+
+    def _semantic_comparison(self, other, op, offset=0):
+        """One symbolic comparison descriptor for both native and affine syntax."""
+        semantic = self._model._semantic
+        # Derived IntVar implementations (notably products) may allocate
+        # on access to their physical slots. Construct the same symbolic
+        # descriptor for them; unsupported operands are lowered as opaque
+        # constraints at the compilation barrier.
+        if semantic.active:
+            return None
+        from .compilation.presolve.native_metadata import SemanticComparison
+
+        lhs = PBExpr.from_item(self)
+        if offset:
+            lhs = lhs + offset
+        return SemanticComparison(PBConstraint(self._model, lhs, op, PBExpr.from_item(other)))
 
     def _relop_intvar(self, other: "IntVar", op: str, offset: int = 0) -> ClauseGroup:
         _ensure_same_model_pair_fast(self, other)
         m = self._model
 
         if op in ("<=", "<", ">=", ">"):
+            symbolic = self._semantic_comparison(other, op, offset)
+            if symbolic is not None:
+                return symbolic
             shift = offset + (op == "<") - (op == ">")
             clauses = (
                 self._order_implications(other, -shift)
@@ -1346,15 +1735,17 @@ class IntVar:
             e = self._model._predicate_bool(
                 lambda result: result[self] == result[other], f"{self.name}=={other.name}"
             )
-            neq = self != other
-            eq = self == other
-            clauses: list[Clause] = []
-            if isinstance(eq, ClauseGroup):
-                clauses.extend(eq.only_if(e)._enforcement_rows())
-            if isinstance(neq, ClauseGroup):
-                clauses.extend(neq.only_if(~e)._enforcement_rows())
-            if clauses:
-                self._model._register_literal_definition(e, ClauseGroup(self._model, clauses))
+            def definition():
+                eq = self == other
+                neq = self != other
+                clauses = []
+                for relation, guard in ((eq, e), (neq, ~e)):
+                    group = self._model._as_clausegroup(relation.only_if(guard))
+                    clauses.extend(group._enforcement_rows())
+                return ClauseGroup(self._model, clauses)
+
+            group = DeferredClauseGroup(self._model, definition, semantic_deferred=True)
+            self._model._register_literal_definition(e, group)
             self._cmp_cache[key] = e
         return self._cmp_cache[key]
 
@@ -1366,9 +1757,9 @@ class IntVar:
             return self._relop_intvar(value, "<=")
         if isinstance(value, int):
             return self._cmp_lit("<=", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare("<=", value)
+        result = _compare_pb_operands(self, "<=", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __lt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1379,9 +1770,9 @@ class IntVar:
             return self._relop_intvar(value, "<")
         if isinstance(value, int):
             return self._cmp_lit("<", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare("<", value)
+        result = _compare_pb_operands(self, "<", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __ge__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1392,9 +1783,9 @@ class IntVar:
             return self._relop_intvar(value, ">=")
         if isinstance(value, int):
             return self._cmp_lit(">=", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare(">=", value)
+        result = _compare_pb_operands(self, ">=", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __gt__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
@@ -1405,9 +1796,9 @@ class IntVar:
             return self._relop_intvar(value, ">")
         if isinstance(value, int):
             return self._cmp_lit(">", value)
-        if isinstance(value, (_LazyIntExpr, Literal, Term, PBExpr)):
-            _ensure_same_model(self, value)
-            return PBExpr.from_item(self)._finalize_compare(">", value)
+        result = _compare_pb_operands(self, ">", value)
+        if result is not NotImplemented:
+            return result
         raise TypeError("Int comparisons require an integer or PB-compatible RHS")
 
     def __eq__(self, value):  # type: ignore[override]
@@ -1416,6 +1807,12 @@ class IntVar:
         if isinstance(value, int):
             if value < self.lb or value > self.ub:
                 return _deferred_constant_constraint(self._model, False)
+            if self._offset_source is not None:
+                return self._offset_source == value - self._offset_delta
+            if self._encoding_pending or self._compact_owner is not None or self._lazy_predicates is not None:
+                literal = self._lazy_predicate("eq", value)
+                if literal is not None:
+                    return literal
             if self._binary_primary:
                 return _binary_integer.equality(self, value)
             if value not in self._eq_lits:
@@ -1448,14 +1845,26 @@ class IntVar:
                     self._model._register_literal_definition(lit, eq_def)
                 self._eq_lits[value] = lit
                 if self._span() > 1 and not self._is_view:
-                    self._model._intvar_eq_owner_by_litid[self._model._lit_to_dimacs(lit)] = (self, int(value))
+                    self._model._intvar_eq_owner_by_litid[self._model._lit_to_dimacs(lit)] = (
+                        self,
+                        int(value),
+                    )
             return self._eq_lits[value]
         if isinstance(value, IntVar):
             _ensure_same_model_pair_fast(self, value)
+            symbolic = self._semantic_comparison(value, "==")
+            if symbolic is not None:
+                return symbolic
+            left = self._physical_integer() if type(self) is IntVar else self
+            right = value._physical_integer() if type(value) is IntVar else value
+            if left is not self or right is not value:
+                return IntRelation(self._model, left == right, self, value, "==", 0)
             if self._binary_primary or value._binary_primary:
                 group = _binary_integer.equal_relation(self, value)
                 if group is None:
-                    group = self._model._compile_pb_compare(PBExpr.from_item(self), "==", PBExpr.from_item(value))
+                    group = self._model._compile_pb_compare(
+                        PBExpr.from_item(self), "==", PBExpr.from_item(value)
+                    )
                 return IntRelation(self._model, group, self, value, "==", 0)
             clauses = self._order_implications(value)
             clauses.extend(value._order_implications(self), inplace=True)
@@ -1476,13 +1885,22 @@ class IntVar:
             return ~(self == value)
         if isinstance(value, IntVar):
             _ensure_same_model_pair_fast(self, value)
+            symbolic = self._semantic_comparison(value, "!=")
+            if symbolic is not None:
+                return symbolic
+            left = self._physical_integer() if type(self) is IntVar else self
+            right = value._physical_integer() if type(value) is IntVar else value
+            if left is not self or right is not value:
+                return IntRelation(self._model, left != right, self, value, "!=", 0)
             if self._threshold_lits is value._threshold_lits:
                 clauses = [] if self.lb != value.lb else [Clause(self._model, [])]
                 return IntRelation(self._model, clauses, self, value, "!=", 0)
             if self._binary_primary or value._binary_primary:
                 group = _binary_integer.equal_relation(self, value, negate=True)
                 if group is None:
-                    group = self._model._compile_pb_compare(PBExpr.from_item(self), "!=", PBExpr.from_item(value))
+                    group = self._model._compile_pb_compare(
+                        PBExpr.from_item(self), "!=", PBExpr.from_item(value)
+                    )
                 return IntRelation(self._model, group, self, value, "!=", 0)
             clauses: list[Clause] = []
             lo = max(self.lb, value.lb)
@@ -1557,16 +1975,20 @@ class IntervalVar:
         _ensure_same_model_pair_fast(self, other)
         if other is self:
             return _deferred_constant_constraint(self._model, False)
+
         def _build() -> ClauseGroup:
             key = ("interval_no_overlap_sel", _Identity(self), _Identity(other))
             sel = self._model.canonical_internal_bool(key)
             left = self.ends_before(other).only_if(sel)
             right = other.ends_before(self).only_if(~sel)
             return left & right
+
         def _build_negative() -> ClauseGroup:
             return (self.start < other.end) & (other.start < self.end)
 
-        return _ReifiableClauseGroup(self._model, _build, _build_negative)
+        from .compilation.presolve.native_metadata import SemanticGlobal
+
+        return SemanticGlobal(self._model, _build, _build_negative)
 
 
 def _validate_element_index(vector, index):
@@ -1575,11 +1997,14 @@ def _validate_element_index(vector, index):
     if index.lb < 0:
         raise ValueError(f"{kind}[IntVar] currently requires index.lb >= 0.")
     if index.ub >= len(vector._items):
-        raise ValueError(f"{kind} length {len(vector._items)} does not cover index domain [{index.lb}, {index.ub}].")
+        raise ValueError(
+            f"{kind} length {len(vector._items)} does not cover index domain [{index.lb}, {index.ub}]."
+        )
 
 
 class _BaseVector:
     """Base class for typed immutable vector containers."""
+
     __slots__ = ("_model", "name", "_items")
     _item_type: ClassVar[type[object]] = object
 
@@ -1591,7 +2016,7 @@ class _BaseVector:
         for item in self._items:
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects items of type {expected.__name__}")
-            if getattr(item, "_model") is not model:
+            if item._model is not model:
                 raise ValueError("Vector items must belong to the same model.")
 
     def __len__(self):
@@ -1632,26 +2057,31 @@ class _BaseVector:
         if len({id(item) for item in self}) < len(self):
             return ClauseGroup(model, [Clause(model, [])])
         integers = isinstance(self._items[0], IntVar)
+        if integers:
+            physical = tuple(x._lowering_integer() if type(x) is IntVar else x for x in self)
+            if any(a is not b for a, b in zip(self, physical)):
+                return IntVector(model, self.name, physical)._build_all_different(bipartite=bipartite)
         if integers and any(item._binary_primary for item in self):
             if bipartite and _prefer_binary_bipartite_all_different(self._items):
                 for item in self:
                     _binary_integer.materialize_ladder(item)
             else:
-                # Avoid value-column enumeration for wide or sparse domains.
-                rows = ClauseStorage()
-                for i, left in enumerate(self._items):
-                    for right in self._items[i + 1:]:
-                        rows.extend((left != right)._enforcement_rows())
-                return ClauseGroup._from_dimacs_trusted(model, rows)
-        domains = ([range(x.lb, x.ub + 1) for x in self] if integers else
-                   [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self])
+                bipartite = False
+        if model._inc_state.bound:
+            model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
+        if integers and not bipartite:
+            rows = _integer_pairwise_rows(model, self._items)
+            return ClauseGroup._from_dimacs_trusted(model, rows)
+        domains = (
+            [range(x.lb, x.ub + 1) for x in self]
+            if integers
+            else [tuple(x.choices) + ((None,) if x.nullable else ()) for x in self]
+        )
         analysis = _filter_all_different_domains(domains)
         if analysis is None:
             return ClauseGroup(model, [Clause(model, [])])
         supported = analysis
         clauses, amo_groups = ClauseStorage(), []
-        if model._inc_state.bound:
-            model._reserve_literal_ids_up_to(int(model._inc_state.ip_next_vid))
 
         def atoms(item, value):
             if integers:
@@ -1665,33 +2095,46 @@ class _BaseVector:
                     start = item.lb
                     for lo, hi in _integer_runs(kept) + [(item.ub + 1, item.ub + 1)]:
                         if start < lo:
-                            boundary = ([item < start] if start > item.lb else [])
+                            boundary = [item < start] if start > item.lb else []
                             if lo <= item.ub:
                                 boundary.append(item >= lo)
                             clauses.append(Clause(model, boundary).dimacs)
                         start = hi + 1
                 else:
                     allowed = set(kept)
-                    clauses.extend((model._lit_to_dimacs(~atom),) for value in domain if value not in allowed
-                                   for atom in atoms(item, value))
+                    clauses.extend(
+                        (model._lit_to_dimacs(~atom),)
+                        for value in domain
+                        if value not in allowed
+                        for atom in atoms(item, value)
+                    )
             if bipartite:
                 for value in kept:
                     columns.setdefault(value, []).append(item)
 
         if not bipartite:
             for i, left in enumerate(self._items):
-                for right in self._items[i + 1:]:
+                for right in self._items[i + 1 :]:
                     clauses.extend((left != right)._enforcement_rows())
 
         for value, owners in columns.items():
             if len(owners) > 1:
                 if integers and len(owners) == 2:
                     patterns = [atoms(item, value) for item in owners]
-                    clauses.append(tuple(model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern))
+                    clauses.append(
+                        tuple(
+                            model._lit_to_dimacs(~atom) for pattern in patterns for atom in pattern
+                        )
+                    )
                 else:
-                    col = [model._lit_to_dimacs(cast(EnumVar, item)._none_indicator() if value is None
-                                                else cast(Literal, item == value))
-                           for item in owners]
+                    col = [
+                        model._lit_to_dimacs(
+                            cast(EnumVar, item)._none_indicator()
+                            if value is None
+                            else cast(Literal, item == value)
+                        )
+                        for item in owners
+                    ]
                     cnf = _encode_amo(col, model._top_id())
                     clauses.extend(model._cnfplus_to_clausegroup(cnf)._enforcement_rows())
                     amo_groups.append(col)
@@ -1701,7 +2144,7 @@ class _BaseVector:
         clauses: list[tuple[int, ...]] = []
         witnesses: list[Literal] = []
         for i, left in enumerate(self._items):
-            for right in self._items[i + 1:]:
+            for right in self._items[i + 1 :]:
                 if left is right:
                     return ClauseGroup(self._model, [])
                 if isinstance(left, IntVar) and (left.ub < right.lb or right.ub < left.lb):
@@ -1714,7 +2157,7 @@ class _BaseVector:
         return ClauseGroup._from_dimacs_trusted(self._model, clauses)
 
     def _not_all_different_columns(self, columns) -> ClauseGroup:
-        from .encoders import _EncoderDispatch
+        from .compilation.encoders import _EncoderDispatch
 
         if len(self) < 32:
             return self._not_all_different()
@@ -1737,6 +2180,7 @@ class _BaseVector:
 
 class _BaseDict:
     """Base class for typed immutable keyed containers."""
+
     __slots__ = ("_model", "name", "_map")
     _item_type: ClassVar[type[object]] = object
 
@@ -1748,7 +2192,7 @@ class _BaseDict:
         for item in self._map.values():
             if not isinstance(item, expected):
                 raise TypeError(f"{type(self).__name__} expects values of type {expected.__name__}")
-            if getattr(item, "_model") is not model:
+            if item._model is not model:
                 raise ValueError("Dictionary values must belong to the same model.")
 
     def __getitem__(self, key):
@@ -1775,6 +2219,7 @@ class _BaseDict:
 
 class BoolVector(_BaseVector):
     """Vector of Boolean literals."""
+
     _item_type = Literal
 
     def __getitem__(self, index):
@@ -1836,13 +2281,16 @@ class BoolVector(_BaseVector):
 
 class EnumVector(_BaseVector):
     """Vector of :class:`EnumVar` values."""
+
     _item_type = EnumVar
 
     def _table_cell_constraint(self, item, value):
         if value is None:
             if not item.nullable:
                 raise ValueError("EnumVector.is_in() row uses None for non-nullable enum.")
-            return ClauseGroup(item._model, [Clause(item._model, [~lit]) for lit in item._choice_lits.values()])
+            return ClauseGroup(
+                item._model, [Clause(item._model, [~lit]) for lit in item._choice_lits.values()]
+            )
         item._choice_literal(value)
         return item == value
 
@@ -1877,7 +2325,11 @@ class EnumVector(_BaseVector):
             ``pairwise``: pairwise enum inequality constraints.
         """
         if backend == "auto":
-            backend = "pairwise" if len(self) < 32 and any(item.nullable for item in self._items) else "bipartite"
+            backend = (
+                "pairwise"
+                if len(self) < 32 and any(item.nullable for item in self._items)
+                else "bipartite"
+            )
         if backend == "pairwise":
             builder = self._all_different_pairwise
         elif backend == "bipartite":
@@ -1888,7 +2340,9 @@ class EnumVector(_BaseVector):
             raise ValueError("Unknown all_different backend.")
         if self._items and any(ev.choices != self._items[0].choices for ev in self._items[1:]):
             raise ValueError("EnumVector.all_different() requires matching enum choices.")
-        opposite = self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        opposite = (
+            self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
+        )
         return _ReifiableClauseGroup(self._model, builder, opposite)
 
 
@@ -1919,8 +2373,11 @@ class IntSetVector(_BaseVector):
             if len(row) != len(self._items):
                 raise ValueError("Table rows must match vector length.")
             normalized = self._normalize_table_row(row)
-            if any(value not in item._member_lits
-                   for item, values in zip(self._items, normalized) for value in values):
+            if any(
+                value not in item._member_lits
+                for item, values in zip(self._items, normalized)
+                for value in values
+            ):
                 continue
             if normalized in seen:
                 continue
@@ -1942,9 +2399,10 @@ class IntSetVector(_BaseVector):
             return ClauseGroup(self._model, clauses)
 
         def _build_negative() -> ClauseGroup:
-            return ClauseGroup(self._model, [
-                Clause(self._model, [~atom for atom in _row_atoms(row)]) for row in norm_rows
-            ])
+            return ClauseGroup(
+                self._model,
+                [Clause(self._model, [~atom for atom in _row_atoms(row)]) for row in norm_rows],
+            )
 
         return _ReifiableClauseGroup(self._model, _build, _build_negative)
 
@@ -1954,9 +2412,7 @@ def _running_aggregate(model, items, kind, name=None):
     if not items:
         raise ValueError(f"Cannot compute running_{kind} of an empty IntVector.")
     out_name = model._reserve_name(name)
-    model._assert_names_available(
-        out_name, *(f"{out_name}[{i}]" for i in range(1, len(items)))
-    )
+    model._assert_names_available(out_name, *(f"{out_name}[{i}]" for i in range(1, len(items))))
     model._reserve_container_name(out_name)
     out = [items[0]]
     for i, item in enumerate(items[1:], start=1):
@@ -1975,6 +2431,7 @@ def _running_aggregate(model, items, kind, name=None):
 
 class IntVector(_BaseVector):
     """Vector of :class:`IntVar` values with common global helpers."""
+
     _item_type = IntVar
 
     def _table_cell_constraint(self, item, value):
@@ -2009,7 +2466,7 @@ class IntVector(_BaseVector):
             raise ValueError("Cannot compute max of an empty IntVector.")
         if len(self._items) == 1:
             return self._items[0]
-        return MaxExpr(self._model, self._items, "max", name=name)
+        return self._model._lazy_extreme(self._items, "max", name=name)
 
     def min(self, name: Optional[str] = None):
         """Create and return an ``IntVar`` equal to the minimum of the vector.
@@ -2021,7 +2478,7 @@ class IntVector(_BaseVector):
             raise ValueError("Cannot compute min of an empty IntVector.")
         if len(self._items) == 1:
             return self._items[0]
-        return MaxExpr(self._model, self._items, "min", name=name)
+        return self._model._lazy_extreme(self._items, "min", name=name)
 
     def upper_bound(self, name: Optional[str] = None):
         """Create an ``IntVar`` constrained to be >= every element in the vector.
@@ -2082,6 +2539,9 @@ class IntVector(_BaseVector):
         return self._build_all_different(bipartite=True)
 
     def _not_all_different_bipartite(self) -> ClauseGroup:
+        physical = tuple(x._lowering_integer() if type(x) is IntVar else x for x in self)
+        if any(a is not b for a, b in zip(self, physical)):
+            return IntVector(self._model, self.name, physical)._not_all_different_bipartite()
         if any(x._binary_primary for x in self) and not (
             _prefer_binary_bipartite_all_different(self._items)
             and all(_binary_integer.ladder_ready(x) for x in self)
@@ -2098,46 +2558,78 @@ class IntVector(_BaseVector):
             ``bipartite``: channel to exact-value indicators + column AMOs.
         """
         if backend == "auto":
-            prefer = (_prefer_binary_bipartite_all_different if any(x._binary_primary for x in self)
-                      else _prefer_bipartite_all_different)
-            backend = "bipartite" if prefer(self._items) else "pairwise"
-        if backend == "pairwise":
-            builder = self._all_different_pairwise
+            builder, opposite = self._all_different_auto, self._not_all_different_auto
+        elif backend == "pairwise":
+            builder, opposite = self._all_different_pairwise, self._not_all_different_pairwise
         elif backend == "bipartite":
-            builder = self._all_different_bipartite
+            builder, opposite = self._all_different_bipartite, self._not_all_different_bipartite
         else:
             raise ValueError("Unknown all_different backend.")
-        opposite = self._not_all_different_bipartite if backend == "bipartite" else self._not_all_different
-        return _ReifiableClauseGroup(self._model, builder, opposite)
+        from .compilation.presolve.native_metadata import SemanticDistinct
+
+        return SemanticDistinct(self._model, builder, opposite, self._items)
+
+    def _physical_distinct_vector(self):
+        items = tuple(x._lowering_integer() if type(x) is IntVar else x for x in self)
+        return IntVector(self._model, self.name, items)
+
+    def _all_different_auto(self):
+        vector = self._physical_distinct_vector()
+        prefer = (_prefer_binary_bipartite_all_different
+                  if any(x._binary_primary for x in vector)
+                  else _prefer_bipartite_all_different)
+        return (vector._all_different_bipartite() if prefer(vector._items)
+                else vector._all_different_pairwise())
+
+    def _not_all_different_pairwise(self):
+        return self._physical_distinct_vector()._not_all_different()
+
+    def _not_all_different_auto(self):
+        vector = self._physical_distinct_vector()
+        prefer = (_prefer_binary_bipartite_all_different
+                  if any(x._binary_primary for x in vector)
+                  else _prefer_bipartite_all_different)
+        return (vector._not_all_different_bipartite() if prefer(vector._items)
+                else vector._not_all_different())
 
     def increasing(self) -> ClauseGroup:
         """Return nondecreasing chain constraints ``x[i] <= x[i+1]``."""
+        return self._increasing(False)
+
+    def _increasing(self, strict):
+        from .globals.ordering import increasing_rows
+
         model = self._model
+        items = tuple(self._items)
+        comparisons = tuple(
+            PBConstraint(model, PBExpr.from_item(left), "<" if strict else "<=",
+                         PBExpr.from_item(right))
+            for left, right in zip(items, items[1:])
+        )
 
         def positive():
-            return ClauseGroup(model, [
-                clause for left, right in zip(self._items, self._items[1:])
-                for clause in (left <= right)._enforcement_rows()
-            ])
+            return increasing_rows(model, items, strict)
 
         def negative():
             clauses, witnesses = [], []
-            for left, right in zip(self._items, self._items[1:]):
+            for left, right in zip(items, items[1:]):
                 witness = model.bool()
                 witnesses.append(witness)
-                clauses.extend((left > right).only_if(witness)._enforcement_rows())
+                clauses.extend(
+                    (left >= right if strict else left > right).only_if(witness)._enforcement_rows()
+                )
             clauses.append(Clause(model, witnesses))
             return ClauseGroup(model, clauses)
 
-        return _ReifiableClauseGroup(model, positive, negative)
+        from .compilation.presolve.native_metadata import SemanticAffineGlobal
+
+        return SemanticAffineGlobal(model, positive, negative, comparisons)
 
     def lexicographic_less_or_equal(self, other: "IntVector") -> ClauseGroup:
         """Return non-strict lexicographic ordering using the strict encoder."""
         if not isinstance(other, IntVector):
             raise TypeError("lexicographic_less_or_equal expects IntVector")
-        return other.lexicographic_less_than(self).implies(
-            self._model._get_bool_constant_literal(False)
-        )
+        return ~other.lexicographic_less_than(self)
 
     def lexicographic_less_than(self, other: "IntVector") -> ClauseGroup:
         """Return strict lexicographic ordering constraint ``self <lex other``."""
@@ -2149,27 +2641,10 @@ class IntVector(_BaseVector):
         if len(self) == 0:
             return _deferred_constant_constraint(self._model, False)
 
-        def definition(root: Literal) -> ClauseGroup:
-            # Each signal describes the strict comparison of its remaining suffix.
-            flags = [root] + [self._model.fresh_internal_bool() for _ in self._items[1:]]
-            clauses = []
-            for i, (left, right) in enumerate(zip(self._items, other._items)):
-                signal = flags[i]
-                if i + 1 == len(flags):
-                    clauses.extend((left < right).only_if(signal)._enforcement_rows())
-                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
-                else:
-                    following = flags[i + 1]
-                    clauses.extend((left <= right).only_if(signal)._enforcement_rows())
-                    clauses.extend((left >= right).only_if(~signal)._enforcement_rows())
-                    clauses.extend((left < right).only_if(signal).only_if(~following)._enforcement_rows())
-                    clauses.extend((left > right).only_if(~signal).only_if(following)._enforcement_rows())
-            return ClauseGroup(self._model, clauses)
-
         def indicator() -> Literal:
-            return self._model.canonical_internal_bool(
-                ("lex_suffix", _Identity(self), _Identity(other)), definition=definition
-            )
+            from .globals.ordering import lex_indicator
+
+            return lex_indicator(self._model, self._items, other._items)
 
         def _build() -> ClauseGroup:
             return ClauseGroup(self._model, [Clause(self._model, [indicator()])])
@@ -2177,7 +2652,9 @@ class IntVector(_BaseVector):
         def _build_negative() -> ClauseGroup:
             return ClauseGroup(self._model, [Clause(self._model, [~indicator()])])
 
-        return _ReifiableClauseGroup(self._model, _build, _build_negative)
+        from .compilation.presolve.native_metadata import SemanticGlobal
+
+        return SemanticGlobal(self._model, _build, _build_negative)
 
     def __eq__(self, other):  # type: ignore[override]
         raise TypeError("Vector equality is ambiguous; use explicit methods.")
@@ -2193,27 +2670,31 @@ class IntVector(_BaseVector):
             raise ValueError("Vector lengths differ")
         if not self:
             return _deferred_constant_constraint(self._model, False)
+
         def _build() -> ClauseGroup:
             diff_clause = Clause.from_iterable(
                 [self[i]._neq_indicator(other[i]) for i in range(len(self))]
             )
             return ClauseGroup(self._model, [diff_clause])
 
-        return DeferredClauseGroup(self._model, _build)
+        return DeferredClauseGroup(self._model, _build, semantic_deferred=True)
 
 
 class BoolDict(_BaseDict):
     """Keyed mapping from user keys to Boolean literals."""
+
     _item_type = Literal
 
 
 class EnumDict(_BaseDict):
     """Keyed mapping from user keys to :class:`EnumVar` values."""
+
     _item_type = EnumVar
 
 
 class IntDict(_BaseDict):
     """Keyed mapping from user keys to :class:`IntVar` values."""
+
     _item_type = IntVar
 
 
@@ -2225,6 +2706,7 @@ class IntSetDict(_BaseDict):
 
 class _BaseMatrixView:
     """Typed matrix view supporting NumPy-like slicing and flattening."""
+
     __slots__ = ("_model", "name", "_grid", "_rows", "_cols")
     _vector_type = _BaseVector
     _matrix_view_type: ClassVar[type[_BaseMatrixView] | None] = None
@@ -2244,7 +2726,9 @@ class _BaseMatrixView:
 
     def col(self, c: int):
         """Return column ``c`` as a typed vector view."""
-        return self._vector_type(self._model, f"{self.name}.col({c})", [self._grid[r][c] for r in range(self._rows)])
+        return self._vector_type(
+            self._model, f"{self.name}.col({c})", [self._grid[r][c] for r in range(self._rows)]
+        )
 
     def flatten(self):
         """Return all cells in row-major order as a typed vector view."""
@@ -2269,10 +2753,14 @@ class _BaseMatrixView:
                 return self.row(rk)[ck]
             if isinstance(rk, int) and isinstance(ck, slice):
                 cols = self._slice_range(ck, self._cols)
-                return self._vector_type(self._model, f"{self.name}[{rk},:]", [self._grid[rk][c] for c in cols])
+                return self._vector_type(
+                    self._model, f"{self.name}[{rk},:]", [self._grid[rk][c] for c in cols]
+                )
             if isinstance(rk, slice) and isinstance(ck, int):
                 rows = self._slice_range(rk, self._rows)
-                return self._vector_type(self._model, f"{self.name}[:,{ck}]", [self._grid[r][ck] for r in rows])
+                return self._vector_type(
+                    self._model, f"{self.name}[:,{ck}]", [self._grid[r][ck] for r in rows]
+                )
             if isinstance(rk, slice) and isinstance(ck, slice):
                 rows = self._slice_range(rk, self._rows)
                 cols = self._slice_range(ck, self._cols)
@@ -2296,6 +2784,7 @@ class EnumMatrixView(_BaseMatrixView):
 
 class IntMatrix(_BaseMatrixView):
     """Dense matrix of :class:`IntVar` cells."""
+
     __slots__ = ()
     _vector_type = IntVector
     _matrix_view_type = IntMatrixView
@@ -2306,13 +2795,13 @@ class IntMatrix(_BaseMatrixView):
         self._rows = rows
         self._cols = cols
         self._grid = [
-            [model.int(f"{name}[{r},{c}]", lb=lb, ub=ub) for c in range(cols)]
-            for r in range(rows)
+            [model.int(f"{name}[{r},{c}]", lb=lb, ub=ub) for c in range(cols)] for r in range(rows)
         ]
 
 
 class BoolMatrix(_BaseMatrixView):
     """Dense matrix of Boolean literals."""
+
     __slots__ = ()
     _vector_type = BoolVector
     _matrix_view_type = BoolMatrixView
@@ -2322,36 +2811,47 @@ class BoolMatrix(_BaseMatrixView):
         self.name = name
         self._rows = rows
         self._cols = cols
-        self._grid = [
-            [model.bool(f"{name}[{r},{c}]") for c in range(cols)]
-            for r in range(rows)
-        ]
+        self._grid = [[model.bool(f"{name}[{r},{c}]") for c in range(cols)] for r in range(rows)]
 
 
 class EnumMatrix(_BaseMatrixView):
     """Dense matrix of :class:`EnumVar` cells."""
+
     __slots__ = ()
     _vector_type = EnumVector
     _matrix_view_type = EnumMatrixView
 
-    def __init__(self, model: "Model", name: str, rows: int, cols: int, choices: Sequence[str | int], nullable: bool = False):
+    def __init__(
+        self,
+        model: "Model",
+        name: str,
+        rows: int,
+        cols: int,
+        choices: Sequence[str | int],
+        nullable: bool = False,
+    ):
         self._model = model
         self.name = name
         self._rows = rows
         self._cols = cols
         self._grid = [
-            [model.enum(f"{name}[{r},{c}]", choices=choices, nullable=nullable) for c in range(cols)]
+            [
+                model.enum(f"{name}[{r},{c}]", choices=choices, nullable=nullable)
+                for c in range(cols)
+            ]
             for r in range(rows)
         ]
 
 
 class AssignmentView:
     """Decoded view over a raw SAT/MaxSAT model for a specific :class:`Model`."""
-    __slots__ = ("_model", "_raw_model", "_true_vars", "_top_id")
+
+    __slots__ = ("_model", "_raw_model", "_true_vars", "_top_id", "_integer_declarations")
 
     def __init__(self, model: "Model", raw_model: Sequence[int]):
         self._model = model
         self._top_id = model._top_id()
+        self._integer_declarations = model._variable_state.integer_declarations
         normalized: list[int] = []
         truth: dict[int, bool] = {}
         for raw_lit in raw_model:
@@ -2381,13 +2881,16 @@ class AssignmentView:
         if isinstance(obj, Literal):
             return self._decode_literal(obj)
         if isinstance(obj, IntVar):
-            return self._decode_integer(obj)
-        if isinstance(obj, (Term, PBExpr, _LazyIntExpr, _MultiplexerInt,
-                            _VectorElementBool, _VectorElementInt)):
+            return obj._decode(self)
+        if isinstance(
+            obj,
+            (Term, PBExpr, _LazyIntExpr, _MultiplexerInt, _VectorElementBool, _VectorElementInt),
+        ):
             return self._evaluate_expression(obj)
         if isinstance(obj, EnumVar):
-            return next((choice for choice in obj.choices
-                         if self.val(obj._choice_lits[choice])), None)
+            return next(
+                (choice for choice in obj.choices if self.val(obj._choice_lits[choice])), None
+            )
         if isinstance(obj, IntSetVar):
             return {v for v in obj.universe if self.val(obj._member_lits[v])}
         if isinstance(obj, _BaseVector):
@@ -2401,8 +2904,11 @@ class AssignmentView:
         if isinstance(obj, tuple):
             return tuple(self.val(x) for x in obj)
         if isinstance(obj, IntervalVar):
-            return {"start": self.val(obj.start), "end": self.val(obj.end),
-                    "duration": obj.duration}
+            return {
+                "start": self.val(obj.start),
+                "end": self.val(obj.end),
+                "duration": obj.duration,
+            }
         raise TypeError(f"Unsupported decode target: {type(obj)!r}")
 
     def _check_snapshot(self, var_id: int) -> None:
@@ -2425,6 +2931,27 @@ class AssignmentView:
         return truth if literal.polarity else not truth
 
     def _decode_integer(self, integer: IntVar) -> int:
+        # A newly declared integer may be compressed to a singleton with
+        # no physical bits. Checking only DIMACS IDs cannot detect it.
+        if integer._declaration_id > self._integer_declarations:
+            raise ValueError("Cannot decode a variable created after this saved assignment.")
+        if integer._offset_source is not None:
+            return self.val(integer._offset_source) + integer._offset_delta
+        # Public equality indicators can predate the physical representation.
+        # Honor explicit raw-assignment hints without realizing any definition.
+        # Never evaluate a missing predicate here: its evaluator decodes this
+        # same integer and would recurse.
+        if integer._lazy_predicates:
+            for (kind, value), literal in integer._lazy_predicates.items():
+                if kind != "eq" or literal.id > self._top_id:
+                    continue
+                truth = self._true_vars.get(literal.id)
+                if truth is not None and truth == literal.polarity:
+                    return value
+        if integer._compact_owner is not None:
+            return self._decode_integer(integer._compact_owner)
+        if integer._encoding_pending:
+            raise ValueError("Integer encoding is pending; compile the model before decoding.")
         if integer._binary_primary:
             binary_bits = integer._binary_view
             assert binary_bits is not None
@@ -2433,8 +2960,9 @@ class AssignmentView:
             for value, literal in integer._eq_lits.items():
                 if literal.id <= self._top_id and self._true_vars.get(literal.id, False):
                     return value
-            decoded = integer.lb + sum((1 << i for i, bit in enumerate(binary_bits)
-                                        if self._true_vars.get(bit, False)), 0)
+            decoded = integer.lb + sum(
+                (1 << i for i, bit in enumerate(binary_bits) if self._true_vars.get(bit, False)), 0
+            )
             return min(decoded, integer.ub)
         bits = integer._threshold_lits
         if isinstance(bits, ThresholdLiterals):
@@ -2451,11 +2979,13 @@ class AssignmentView:
             return sum(1 for literal in bits if self.val(literal))
         end = bits.start + len(bits)
         if len(bits) <= len(self._true_vars):
-            count = sum(bool(self._true_vars.get(var_id))
-                        for var_id in range(bits.start, end))
+            count = sum(bool(self._true_vars.get(var_id)) for var_id in range(bits.start, end))
         else:
-            count = sum(1 for var_id, truth in self._true_vars.items()
-                        if truth and bits.start <= var_id < end)
+            count = sum(
+                1
+                for var_id, truth in self._true_vars.items()
+                if truth and bits.start <= var_id < end
+            )
         # Preserve the behavior of exposed literal objects if they were modified.
         for index, literal in bits._cache.items():
             original_id = bits.start + index
@@ -2469,12 +2999,19 @@ class AssignmentView:
         if isinstance(expression, Term):
             return expression.coefficient * self.val(expression.literal)
         if isinstance(expression, PBExpr):
-            return (expression.constant + sum(term.coefficient * self.val(term.literal)
-                                              for term in expression.terms)
-                    + sum(coefficient * self.val(value)
-                          for coefficient, value in expression.int_terms))
+            return (
+                expression.constant
+                + sum(term.coefficient * self.val(term.literal) for term in expression.terms)
+                + sum(coefficient * self.val(value) for coefficient, value in expression.int_terms)
+            )
         if isinstance(expression, AbsExpr):
             return abs(self.val(expression._src))
+        if isinstance(expression, PowerExpr):
+            return self.val(expression._src) ** expression._exponent
+        if isinstance(expression, NValueExpr):
+            return len(
+                {self.val(item) for item in expression._items}.difference(expression._excluded)
+            )
         if isinstance(expression, DivExpr):
             return self.val(expression._src) // expression._divisor
         if isinstance(expression, ModExpr):
@@ -2501,7 +3038,6 @@ class AssignmentView:
     def __getitem__(self, obj: Any) -> Any:
         """Alias for :meth:`val` allowing indexed access ``result[my_var]``."""
         return self.val(obj)
-
 
 
 IntMatrixView._matrix_view_type = IntMatrixView

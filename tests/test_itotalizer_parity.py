@@ -70,7 +70,11 @@ def _do_random_op(rng: random.Random, a, b):
 
     a2, b2 = _new_pair(other_lits, other_ub, other_top)
     try:
-        ubound = None if rng.random() < 0.4 else rng.randint(0, max(len(a.lits) + len(other_lits) + 3, 3))
+        ubound = (
+            None
+            if rng.random() < 0.4
+            else rng.randint(0, max(len(a.lits) + len(other_lits) + 3, 3))
+        )
         top_id = None if rng.random() < 0.35 else rng.randint(0, 180)
         a.merge_with(a2, ubound=ubound, top_id=top_id)
         b.merge_with(b2, ubound=ubound, top_id=top_id)

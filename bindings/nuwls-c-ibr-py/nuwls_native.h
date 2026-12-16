@@ -9,8 +9,8 @@ class Solver {
     ~Solver();
     int new_var();
     void set_n_input_vars(unsigned int);
-    void add_clause(const std::vector<int> &, bool, long long);
-    bool solve(const std::vector<int> &, bool);
+    void add_clause(const std::vector<int>&, bool, long long);
+    bool solve(const std::vector<int>&, bool);
     int get_status() const;
     uint64_t get_cost();
     bool get_value(int) const;

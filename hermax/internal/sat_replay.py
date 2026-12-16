@@ -71,5 +71,7 @@ class PySATReplaySolver:
                 return SATReplayResult(status="unsat", model=None)
             model = [int(lit) for lit in solver.get_model() or []]
             assigned = {abs(lit) for lit in model}
-            model.extend(-var for var in range(1, self._journal.num_vars + 1) if var not in assigned)
+            model.extend(
+                -var for var in range(1, self._journal.num_vars + 1) if var not in assigned
+            )
             return SATReplayResult(status="sat", model=model)

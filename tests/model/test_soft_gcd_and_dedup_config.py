@@ -31,7 +31,12 @@ class _FakeIPCost(IPAMIRSolver):
         self.soft_relaxed.append((list(clause), int(weight), int(relaxation_lit)))
         self.soft_units.append((-int(relaxation_lit), int(weight)))
 
-    def solve(self, assumptions: Optional[list[int]] = None, raise_on_abnormal: bool = False, time_limit=None) -> bool:
+    def solve(
+        self,
+        assumptions: Optional[list[int]] = None,
+        raise_on_abnormal: bool = False,
+        time_limit=None,
+    ) -> bool:
         return True
 
     def get_status(self):

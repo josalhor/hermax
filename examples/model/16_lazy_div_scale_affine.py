@@ -8,8 +8,8 @@ y = m.int("y", lb=0, ub=50)
 q = x // 4
 s = x.scale(3)
 
-m &= (s + 2 <= y)
-m &= (q == 3)
+m &= s + 2 <= y
+m &= q == 3
 
 m.obj += y
 

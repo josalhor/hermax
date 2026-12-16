@@ -27,12 +27,16 @@ def test_sparse_exact_and_persistent_branches():
     c = a.merge(b)
     d = pool.count([])
     with Solver() as solver:
-        for obj, inputs in [(a, [1,-2,1]), (b,[1,-2,1,3]),
-                            (c,[1,-2,1,1,-2,1,3]), (d,[])]:
-            for ranks in [(obj.size, 0), (1, 2), tuple(range(-1,obj.size+2))]:
+        for obj, inputs in [
+            (a, [1, -2, 1]),
+            (b, [1, -2, 1, 3]),
+            (c, [1, -2, 1, 1, -2, 1, 3]),
+            (d, []),
+        ]:
+            for ranks in [(obj.size, 0), (1, 2), tuple(range(-1, obj.size + 2))]:
                 delta = obj.thresholds(ranks, top_id=3)
                 solver.append_formula(delta.clauses)
-                assert_exact(solver,inputs,ranks,delta.outputs,[1,2,3])
+                assert_exact(solver, inputs, ranks, delta.outputs, [1, 2, 3])
                 cached = obj.thresholds(ranks, top_id=delta.top_id)
                 assert cached.outputs == delta.outputs
                 assert not len(cached.clauses)
@@ -40,14 +44,14 @@ def test_sparse_exact_and_persistent_branches():
 
 def test_native_sparse_growth_and_namespace():
     pool = ExactTotalizerPool()
-    a = pool.count(range(1,1001))
+    a = pool.count(range(1, 1001))
     delta = a.thresholds([999], top_id=2000)
     assert len(delta.clauses) < 8000
-    assert delta.top_id-2000 < 2100
+    assert delta.top_id - 2000 < 2100
     assert 999 <= max(delta.dependencies) <= 1000
     assert all(abs(v) <= delta.top_id for row in delta.clauses for v in row)
-    b = a.extend([delta.top_id+1])
-    new = b.thresholds([999],top_id=delta.top_id+1)
+    b = a.extend([delta.top_id + 1])
+    new = b.thresholds([999], top_id=delta.top_id + 1)
     assert delta.outputs[0] in new.dependencies
     assert a.thresholds([999]).outputs == delta.outputs
     assert new.first_id > delta.top_id
@@ -55,11 +59,13 @@ def test_native_sparse_growth_and_namespace():
 
 def test_publication_failure_does_not_commit():
     pool = ExactTotalizerPool()
-    a = pool.count([1,2,3])
+    a = pool.count([1, 2, 3])
     seen = []
+
     def fail(delta):
         seen.append(delta)
         raise RuntimeError("publication failed")
+
     with pytest.raises(RuntimeError, match="publication failed"):
         a.thresholds([2], top_id=10, publish=fail)
     delta = a.thresholds([2], top_id=seen[0].top_id)
@@ -82,7 +88,7 @@ def test_validation_and_independent_pool():
     with pytest.raises(TypeError):
         a.thresholds([1.5])
     with pytest.raises(ValueError):
-        a.thresholds([1],top_id=-1)
+        a.thresholds([1], top_id=-1)
 
 
 def test_native_plan_is_transactional_and_checks_epoch():

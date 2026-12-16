@@ -98,6 +98,7 @@ class ExactTotalizer:
         *,
         top_id: int = 0,
         publish: Callable[[ExactTotalizerDelta], None] | None = None,
+        _verified_exact_one: bool = False,
     ) -> ExactTotalizerDelta:
         """Return exact predicates for count >= each requested rank.
 
@@ -117,14 +118,17 @@ class ExactTotalizer:
         self._pool._busy = True
         try:
             requested = [int(k) for k in ranks if 1 <= k <= self.size]
-            plan, outputs, clauses, first, top, deps = hermax_pycard._exact_prepare(
-                self._pool._native, self._root, requested, int(top_id)
-            )
+            args = (self._pool._native, self._root, requested, int(top_id))
+            if _verified_exact_one:
+                args += (True,)
+            plan, outputs, clauses, first, top, deps = hermax_pycard._exact_prepare(*args)
             values = iter(outputs)
             delta = ExactTotalizerDelta(
-                tuple(True if k <= 0 else False if k > self.size else next(values)
-                      for k in ranks),
-                ClauseStorage._wrap(clauses), first, top, deps,
+                tuple(True if k <= 0 else False if k > self.size else next(values) for k in ranks),
+                ClauseStorage._wrap(clauses),
+                first,
+                top,
+                deps,
             )
             if publish is not None:
                 publish(delta)

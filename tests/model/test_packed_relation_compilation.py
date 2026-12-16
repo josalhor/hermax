@@ -38,17 +38,24 @@ def test_copy_of_deferred_group_realizes_and_preserves_rows():
 def test_relation_copy_preserves_reification_and_does_not_mutate_source(threshold):
     m = Model()
     m.set_integer_binary_threshold(threshold)
+    m.set_strict_compilation(True)
     x, y = m.int("x", -2, 3), m.int("y", 1, 6)
     flag = m.bool()
-    source = x._order_implications(y)
+    with m.physical_inspection():
+        source = x._order_implications(y)
     rows = list(source.iter_enforcement_dimacs())
     relation = IntRelation(m, source, x, y, "<=")
     source.extend(m.bool(), inplace=True)
     assert list(relation.iter_enforcement_dimacs()) == rows
+    before = m._top_id(), len(m._hard)
     m &= relation.iff(flag)
+    assert (m._top_id(), len(m._hard)) == before
+    assert m._semantic.session.pending
     f = m.to_cnf()
     with Solver(name="g4", bootstrap_with=f.clauses) as solver:
-        for a,b in itertools.product(range(x.lb, x.ub+1),range(y.lb,y.ub+1)):
-            assumptions = [m._lit_to_dimacs(lit) for lit in x._exact_value_atoms(a) + y._exact_value_atoms(b)]
+        for a, b in itertools.product(range(x.lb, x.ub + 1), range(y.lb, y.ub + 1)):
+            assumptions = [
+                m._lit_to_dimacs(lit) for lit in x._exact_value_atoms(a) + y._exact_value_atoms(b)
+            ]
             assert solver.solve(assumptions=assumptions + [flag.id if a <= b else -flag.id])
             assert not solver.solve(assumptions=assumptions + [-flag.id if a <= b else flag.id])

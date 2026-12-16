@@ -11,7 +11,9 @@ var_map = build_var_map(routers, freqs, allow_offline=False)
 solver = UWrMaxSAT()
 
 for r in routers:
-    solver.add_clause([var_map[(r, f)] for f in freqs])  # f1 OR f2 OR f3: router r must pick one channel
+    solver.add_clause(
+        [var_map[(r, f)] for f in freqs]
+    )  # f1 OR f2 OR f3: router r must pick one channel
     for f1 in freqs:
         for f2 in freqs:
             if f1 < f2:

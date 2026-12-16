@@ -15,7 +15,7 @@ def test_obj_iadd_accepts_pbexpr_directly():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    m.obj += (3 * a + 2 * b)
+    m.obj += 3 * a + 2 * b
     r = _solve_ok(m)
     # Minimization prefers both false.
     assert r[a] is False
@@ -54,7 +54,7 @@ def test_obj_iadd_rejects_ambiguous_scaled_pbconstraint():
 def test_obj_iadd_and_bucket_semantics_are_additive():
     m = Model()
     a = m.bool("a")
-    m.obj += (2 * a)
+    m.obj += 2 * a
     m.obj += 3 * ~a
     r = _solve_ok(m)
     assert r[a] is True
@@ -78,7 +78,7 @@ def test_boolvector_rmul_weights_returns_pbexpr():
 def test_obj_iadd_with_boolvector_weighted_sum_end_to_end():
     m = Model()
     bv = m.bool_vector("x", length=4)
-    m.obj += (bv * [5, 1, 3, 2])
+    m.obj += bv * [5, 1, 3, 2]
     r = _solve_ok(m)
     assert r.cost == 0
     assert all(v is False for v in r[bv])
@@ -99,7 +99,7 @@ def test_boolvector_weighted_sum_with_hard_constraints_changes_solution():
     bv = m.bool_vector("x", length=3)
     # Must pick at least one true.
     m &= bv.at_least_one()
-    m.obj += (bv * [8, 1, 5])
+    m.obj += bv * [8, 1, 5]
     r = _solve_ok(m)
     vals = r[bv]
     assert sum(1 for v in vals if v) >= 1
@@ -133,7 +133,7 @@ def test_obj_iadd_supports_negative_coefficients_via_pbexpr():
     m = Model()
     a = m.bool("a")
     # Minimize -a => maximize a, best with a=True and cost -1.
-    m.obj += (-1 * a)
+    m.obj += -1 * a
     r = _solve_ok(m)
     assert r[a] is True
     assert r.cost == -1

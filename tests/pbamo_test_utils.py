@@ -52,7 +52,12 @@ def _build_pbamo() -> None:
     include_dir = ROOT / "encodings" / "pbamo" / "include"
     py_paths = sysconfig.get_paths()
     include_flags = []
-    for inc in [str(include_dir), str(ROOT / "hermax" / "internal"), py_paths.get("include"), py_paths.get("platinclude")]:
+    for inc in [
+        str(include_dir),
+        str(ROOT / "hermax" / "internal"),
+        py_paths.get("include"),
+        py_paths.get("platinclude"),
+    ]:
         if inc:
             include_flags.extend(["-I", str(inc)])
     cmd = [
@@ -148,7 +153,9 @@ def expected_grouped_pb(weights: list[int], groups: list[list[int]], mask: int, 
     return True
 
 
-def sat_under_assignment(clauses: list[list[int]], assumptions: list[int], solver_name: str) -> bool:
+def sat_under_assignment(
+    clauses: list[list[int]], assumptions: list[int], solver_name: str
+) -> bool:
     with Solver(name=solver_name, bootstrap_with=clauses) as solver:
         return bool(solver.solve(assumptions=assumptions))
 
@@ -166,10 +173,19 @@ def partition_lits(rng: random.Random, lits: list[int]) -> list[list[int]]:
     return groups
 
 
-def baseline_grouped_cnf(pb_baseline, card_baseline, lits: list[int], weights: list[int], groups: list[list[int]], bound: int):
+def baseline_grouped_cnf(
+    pb_baseline,
+    card_baseline,
+    lits: list[int],
+    weights: list[int],
+    groups: list[list[int]],
+    bound: int,
+):
     PBEnc, PBEncType = pb_baseline
     CardEnc, CardEncType = card_baseline
-    cnf = PBEnc.leq(lits=lits, weights=weights, bound=bound, top_id=max(lits, default=0), encoding=PBEncType.bdd)
+    cnf = PBEnc.leq(
+        lits=lits, weights=weights, bound=bound, top_id=max(lits, default=0), encoding=PBEncType.bdd
+    )
     for group in groups:
         if len(group) > 1:
             amo = CardEnc.atmost(lits=group, bound=1, encoding=CardEncType.pairwise)

@@ -28,9 +28,7 @@ class _FeasibleReplayProbe(_ReplayProbe):
 
 
 def test_replay_solver_rejects_feasible_result_without_model():
-    solver = _MalformedReplayResultProbe(
-        ReplaySolveResult(SolveStatus.OPTIMUM, None, 0)
-    )
+    solver = _MalformedReplayResultProbe(ReplaySolveResult(SolveStatus.OPTIMUM, None, 0))
 
     try:
         assert not solver.solve()

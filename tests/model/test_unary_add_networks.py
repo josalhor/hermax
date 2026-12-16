@@ -135,7 +135,9 @@ def test_unary_add_layers_match_flat_network_behavior():
         a = rng.randrange(nl + 1)
         b = rng.randrange(nr + 1)
         xs = _unary(a, nl) + _unary(b, nr)
-        assert apply_unary_add_network(xs[:nl], xs[nl:], net) == apply_unary_add_network(xs[:nl], xs[nl:], flat_from_layers)
+        assert apply_unary_add_network(xs[:nl], xs[nl:], net) == apply_unary_add_network(
+            xs[:nl], xs[nl:], flat_from_layers
+        )
 
 
 def test_unary_add_network_deterministic():

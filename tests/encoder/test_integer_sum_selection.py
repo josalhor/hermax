@@ -1,4 +1,5 @@
 """Frozen calibration examples exercise every learned selector leaf."""
+
 import pytest
 
 from hermax.encoder._integer_sum import LEAF, assess, selection
@@ -41,10 +42,7 @@ from hermax.encoder._integer_sum import LEAF, assess, selection
 def test_calibrated_decisions(widths, bound, cached, orientations, expected):
     costs = assess(widths, bound)
     for _ in range(2):
-        assert (
-            selection.choose(widths, bound, costs, cached, orientations=orientations)
-            == expected
-        )
+        assert selection.choose(widths, bound, costs, cached, orientations=orientations) == expected
 
 
 @pytest.mark.parametrize(

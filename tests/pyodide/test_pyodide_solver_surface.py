@@ -9,7 +9,9 @@ import pytest
 def _is_wasm_build() -> bool:
     soabi = (sysconfig.get_config_var("SOABI") or "").lower()
     plat = (sysconfig.get_platform() or "").lower()
-    return ("emscripten" in soabi) or ("wasm" in soabi) or ("emscripten" in plat) or ("wasm" in plat)
+    return (
+        ("emscripten" in soabi) or ("wasm" in soabi) or ("emscripten" in plat) or ("wasm" in plat)
+    )
 
 
 if not _is_wasm_build():

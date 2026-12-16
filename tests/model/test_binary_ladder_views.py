@@ -4,15 +4,21 @@ import operator
 import pytest
 
 from hermax.model import Model
-from hermax.model._all_different import binary_bipartite_costs, prefer_binary_bipartite
-from hermax.model._binary_integer import ladder_cost, ladder_ready, materialize_ladder
-from hermax.model._semantic_compare import ShiftedOrderPlan, plan_comparison
+from hermax.model.globals.all_different import binary_bipartite_costs, prefer_binary_bipartite
+from hermax.model.integer.binary import ladder_cost, ladder_ready, materialize_ladder
+from hermax.model.compilation.semantic_compare import ShiftedOrderPlan, plan_comparison
 
 
-@pytest.mark.parametrize("size,values,selected", [
-    (64, 64, True), (100, 100, True), (32, 64, False),
-    (10, 10**6, False), (260, 260, False),
-])
+@pytest.mark.parametrize(
+    "size,values,selected",
+    [
+        (64, 64, True),
+        (100, 100, True),
+        (32, 64, False),
+        (10, 10**6, False),
+        (260, 260, False),
+    ],
+)
 def test_binary_all_different_cost_policy(size, values, selected):
     m = Model()
     xs = m.int_vector("x", size, 0, values - 1)
@@ -22,6 +28,7 @@ def test_binary_all_different_cost_policy(size, values, selected):
     if size > 100:
         return
     m &= xs.all_different()
+    m.compile()
     assert all(x.encoding == "binary" for x in xs)
     assert all(ladder_ready(x) is selected for x in xs)
     if not selected:
@@ -49,7 +56,8 @@ def test_ladder_completion_cost_is_conservative_and_reuses_existing_predicates(w
             old = x >= x.lb + (width + 1) // 2
         before = len(m.to_cnf().clauses)
         estimate = ladder_cost(x)
-        materialize_ladder(x)
+        with m.physical_inspection():
+            materialize_ladder(x)
         after = len(m.to_cnf().clauses)
         assert after - before <= estimate
         if not partial:
@@ -65,10 +73,11 @@ def test_ladder_completion_cost_is_conservative_and_reuses_existing_predicates(w
 
 def test_existing_ladder_can_change_cost_decision_without_changing_primary_bits():
     m = Model()
-    xs = m.int_vector("x", 48, 0, 63)
+    xs = m.int_vector("x", 40, 0, 63)
     assert not prefer_binary_bipartite(xs)
     for x in xs:
-        materialize_ladder(x)
+        with m.physical_inspection():
+            materialize_ladder(x)
     assert prefer_binary_bipartite(xs)
     bits = [x._binary_view for x in xs]
     predicates = [x >= 32 for x in xs]
@@ -77,8 +86,9 @@ def test_existing_ladder_can_change_cost_decision_without_changing_primary_bits(
     assert all((x >= 32) is lit for x, lit in zip(xs, predicates))
 
 
-@pytest.mark.parametrize("op", [operator.eq, operator.ne, operator.lt, operator.le,
-                                operator.gt, operator.ge])
+@pytest.mark.parametrize(
+    "op", [operator.eq, operator.ne, operator.lt, operator.le, operator.gt, operator.ge]
+)
 @pytest.mark.parametrize("target", [-9, 0, 1, 9])
 def test_ready_shifted_comparisons_reified_with_guard(op, target):
     m = Model()
@@ -86,13 +96,13 @@ def test_ready_shifted_comparisons_reified_with_guard(op, target):
     x, y = m.int("x", -2, 1), m.int("y", 1, 5)
     guard, truth = m.bool("guard"), m.bool("truth")
     for v in (x, y):
-        materialize_ladder(v)
+        with m.physical_inspection():
+            materialize_ladder(v)
     c = op(x - y, target)
     assert isinstance(plan_comparison(m, c._lhs, c._op, c._rhs), ShiftedOrderPlan)
     m &= c.only_if(guard).iff(truth)
-    for a, b, g in itertools.product(range(x.lb, x.ub + 1),
-                                     range(y.lb, y.ub + 1), (False, True)):
-        expected = not g or op(a-b, target)
+    for a, b, g in itertools.product(range(x.lb, x.ub + 1), range(y.lb, y.ub + 1), (False, True)):
+        expected = not g or op(a - b, target)
         assumptions = [x == a, y == b, guard if g else ~guard]
         r = m.solve(assumptions=[*assumptions, truth if expected else ~truth])
         assert r.ok and (r[x], r[y]) == (a, b)
@@ -110,7 +120,8 @@ def test_ladder_all_different_incremental_reification_and_alias_reuse():
     # This small group does not justify materializing the ladder from scratch.
     # Make the order predicates available before exercising the cheaper route.
     for x in xs:
-        materialize_ladder(x)
+        with m.physical_inspection():
+            materialize_ladder(x)
     assert prefer_binary_bipartite(xs)
     m &= xs.all_different().iff(flag)
     assert (xs[0] == -1) is prior
@@ -129,6 +140,7 @@ def test_large_binary_all_different_reification_uses_shared_columns():
     xs = m.int_vector("x", 64, 0, 63)
     flag = m.bool("different")
     m &= xs.all_different().iff(flag)
+    m.compile()
     assert all(ladder_ready(x) for x in xs)
     for distinct in (False, True):
         values = list(range(64))
@@ -145,10 +157,34 @@ def test_shifted_order_plan_handles_offsets_of_same_binary_owner():
     m.set_integer_binary_threshold(2)
     x = m.int("x", -2, 4)
     alias = type(x)._from_offset(x, 7, "alias")
-    materialize_ladder(x)
+    with m.physical_inspection():
+        materialize_ladder(x)
     top = m._top_id()
     m &= alias - x == 7
     assert m._top_id() == top
     assert m.solve().ok
     m &= alias - x <= 6
     assert m.solve().status == "unsat"
+
+
+def test_hard_ladder_difference_skips_a_certified_two_edge_path():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x, y, z = m.int_vector("v", 3, 0, 9)
+    m &= x - y < 0
+    m &= z - y >= 1
+    before = len(m.to_cnf().clauses)
+    m &= x - z <= -2
+    assert len(m.to_cnf().clauses) == before
+    assert not m.solve(assumptions=[x >= 5, z <= 6]).ok
+
+
+def test_guarded_ladder_difference_cannot_certify_hard_relation():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x, y, z = m.int_vector("v", 3, 0, 9)
+    guard = m.bool()
+    m &= (x - y <= -1).only_if(guard)
+    m &= y - z <= -1
+    m &= x - z <= -2
+    assert not m.solve(assumptions=[~guard, x >= 5, z <= 6]).ok

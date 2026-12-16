@@ -534,6 +534,61 @@ static PyObject* py_kmtotalizer_encode(PyObject*, PyObject* args) {
     }
 }
 
+// A leaf's second-rank witness is the conjunction of its two inputs.
+struct PairedAm2Node {
+    int first, second, second_input;
+};
+
+static PairedAm2Node paired_am2_node(ClauseSet& clauses, const vector<int>& inputs,
+                                    size_t start, size_t pairs, int& top,
+                                    bool root, int* root_children) {
+    if (pairs == 1) {
+        const int first = ++top;
+        clauses.create_binary_clause(-inputs[start], first);
+        clauses.create_binary_clause(-inputs[start + 1], first);
+        return {first, inputs[start], inputs[start + 1]};
+    }
+    const size_t half = pairs / 2;
+    const auto left = paired_am2_node(clauses, inputs, start, half, top, false, nullptr);
+    const auto right = paired_am2_node(clauses, inputs, start + 2 * half, pairs - half, top, false, nullptr);
+    const int second = ++top;
+    for (auto child : {left, right}) {
+        const int other = child.first == left.first ? right.first : left.first;
+        if (child.second_input) {
+            clauses.create_ternary_clause(-child.second, -child.second_input, second);
+            clauses.create_ternary_clause(-child.second, -child.second_input, -other);
+        } else {
+            clauses.create_binary_clause(-child.second, second);
+            clauses.create_binary_clause(-child.second, -other);
+        }
+    }
+    clauses.create_ternary_clause(-left.first, -right.first, second);
+    if (root) {
+        root_children[0] = left.first;
+        root_children[1] = right.first;
+        return {0, second, 0};
+    }
+    const int first = ++top;
+    clauses.create_binary_clause(-left.first, first);
+    clauses.create_binary_clause(-right.first, first);
+    return {first, second, 0};
+}
+
+static void encode_paired_am2(ClauseSet& clauses, const vector<int>& inputs, int& top) {
+    const size_t singles = inputs.size() % 2 ? 1 : 2;
+    const size_t pairs = (inputs.size() - singles) / 2;
+    // A conservative limit also covers every allocation in the tree.
+    if (top > INT_MAX - 2 * static_cast<int>(inputs.size()))
+        throw std::overflow_error("AtMost2 auxiliary variable ID overflow");
+    int children[2];
+    const auto root = paired_am2_node(clauses, inputs, 0, pairs, top, true, children);
+    for (size_t i = 2 * pairs; i < inputs.size(); ++i)
+        clauses.create_binary_clause(-root.second, -inputs[i]);
+    if (singles == 2)
+        for (int child : children)
+            clauses.create_ternary_clause(-child, -inputs[2 * pairs], -inputs[2 * pairs + 1]);
+}
+
 static PyObject* encode_atmost(PyObject* args, bool packed) {
     PyIntCacheGuard cache_guard;
     PyObject* lhs_obj;
@@ -541,8 +596,9 @@ static PyObject* encode_atmost(PyObject* args, bool packed) {
     int top;
     int enc;
     int main_thread;
+    int paired_am2 = 0;
 
-    if (!PyArg_ParseTuple(args, "Oiiii", &lhs_obj, &rhs, &top, &enc, &main_thread))
+    if (!PyArg_ParseTuple(args, "Oiiii|p", &lhs_obj, &rhs, &top, &enc, &main_thread, &paired_am2))
         return NULL;
 
     vector<int> lhs;
@@ -562,7 +618,10 @@ static PyObject* encode_atmost(PyObject* args, bool packed) {
     // calling encoder
     ClauseSet dest;
     try {
-        _encode_atmost(dest, lhs, rhs, top, enc);
+        if (paired_am2 && rhs == 2 && lhs.size() >= 6 && lhs.size() <= 128)
+            encode_paired_am2(dest, lhs, top);
+        else
+            _encode_atmost(dest, lhs, rhs, top, enc);
     } catch (const std::overflow_error& e) {
         if (main_thread)
             PyOS_setsig(SIGINT, sig_save);

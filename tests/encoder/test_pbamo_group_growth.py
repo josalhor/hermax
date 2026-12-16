@@ -271,12 +271,21 @@ def test_dynamic_bitsets_match_full_compatibility_checks(monkeypatch):
         weights = [rng.randint(1, 20) for _ in lits]
         groups = [rng.sample(lits, 6) for _ in range(12)]
         expected = pbamo._choose_overlap_partition_reference(
-            lits, dict(zip(lits, weights)), groups[:8], groups[8:],
+            lits,
+            dict(zip(lits, weights)),
+            groups[:8],
+            groups[8:],
             pbamo.OverlapPolicy.paper_best_fit_dynamic_future,
         )
-        assert pbamo.choose_overlap_partition(
-            lits, weights, amo_groups=groups[:8], eo_groups=groups[8:],
-        ) == expected
+        assert (
+            pbamo.choose_overlap_partition(
+                lits,
+                weights,
+                amo_groups=groups[:8],
+                eo_groups=groups[8:],
+            )
+            == expected
+        )
 
 
 @pytest.mark.parametrize("backend", [pbamo.PBAMOEnc, PackedPBAMOEnc])

@@ -22,9 +22,9 @@ def test_typed_dict_construction_decode_and_registry_collisions():
 
     m &= flags["r1"]
     m &= ~flags["r2"]
-    m &= (speed["r1"] == 2)
-    m &= (speed["r2"] == 3)
-    m &= (color["r1"] == "red")
+    m &= speed["r1"] == 2
+    m &= speed["r2"] == 3
+    m &= color["r1"] == "red"
     # leave color["r2"] nullable/None
 
     r = _solve_ok(m)

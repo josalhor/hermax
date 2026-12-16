@@ -38,13 +38,13 @@ def test_bool_full_reification_of_int_relations_pointwise(op: str):
             ">=": (x >= y),
             ">": (x > y),
         }[op]
-        m &= (b == rel)
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (b if bv else ~b)
+        m &= b == rel
+        m &= x == xv
+        m &= y == yv
+        m &= b if bv else ~b
         r = m.solve()
-        expected = (bv == _cmp(xv, op, yv))
-        assert (r.ok if expected else r.status == "unsat"), (op, xv, yv, bv)
+        expected = bv == _cmp(xv, op, yv)
+        assert r.ok if expected else r.status == "unsat", (op, xv, yv, bv)
 
 
 def test_bool_full_reification_of_int_equality_pointwise():
@@ -56,13 +56,13 @@ def test_bool_full_reification_of_int_equality_pointwise():
         y = m.int("y", 0, 4)
         b = m.bool("b")
 
-        m &= (b == (x == y))
-        m &= (x == xv)
-        m &= (y == yv)
-        m &= (b if bv else ~b)
+        m &= b == (x == y)
+        m &= x == xv
+        m &= y == yv
+        m &= b if bv else ~b
         r = m.solve()
-        expected = (bv == (xv == yv))
-        assert (r.ok if expected else r.status == "unsat"), (xv, yv, bv)
+        expected = bv == (xv == yv)
+        assert r.ok if expected else r.status == "unsat", (xv, yv, bv)
 
 
 def test_bool_reification_of_int_relations_bypasses_pb_and_card(monkeypatch):
@@ -73,11 +73,13 @@ def test_bool_reification_of_int_relations_bypasses_pb_and_card(monkeypatch):
         raise AssertionError("CardEnc should not be called for b == (x <= y)")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -88,10 +90,10 @@ def test_bool_reification_of_int_relations_bypasses_pb_and_card(monkeypatch):
     y = m.int("y", 0, 10)
     b = m.bool("b")
     top_before = m._top_id()
-    m &= (b == (x <= y))
+    m &= b == (x <= y)
     assert m._top_id() == top_before
-    m &= (x == 3)
-    m &= (y == 7)
+    m &= x == 3
+    m &= y == 7
     m &= b
     r = m.solve()
     assert r.ok
@@ -105,11 +107,13 @@ def test_bool_reification_of_int_equality_bypasses_pb_and_card(monkeypatch):
         raise AssertionError("CardEnc should not be called for b == (x == y)")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -120,10 +124,10 @@ def test_bool_reification_of_int_equality_bypasses_pb_and_card(monkeypatch):
     y = m.int("y", 0, 10)
     b = m.bool("b")
     top_before = m._top_id()
-    m &= (b == (x == y))
+    m &= b == (x == y)
     assert m._top_id() == top_before
-    m &= (x == 7)
-    m &= (y == 7)
+    m &= x == 7
+    m &= y == 7
     m &= b
     r = m.solve()
     assert r.ok

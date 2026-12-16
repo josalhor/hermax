@@ -1,4 +1,3 @@
-
 import itertools
 
 import pytest
@@ -30,9 +29,7 @@ def test_numeric_handle_keeps_small_replacement_weight(incremental):
     assert (result[x], result[y]) == (False, True)
 
 
-@pytest.mark.parametrize(
-    "form", ["literal", "term", "sum", "integer", "signed", "constant"]
-)
+@pytest.mark.parametrize("form", ["literal", "term", "sum", "integer", "signed", "constant"])
 def test_numeric_handle_reweights_exact_cost(form):
     m = Model()
     x = m.bool("x")

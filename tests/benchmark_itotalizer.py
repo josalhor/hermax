@@ -52,7 +52,9 @@ def _make_op(
         return {
             "op": "extend",
             "lits": add_lits,
-            "ubound": None if rng.random() < 0.4 else rng.randint(0, max(n_lits_now + add_n + 4, 3)),
+            "ubound": None
+            if rng.random() < 0.4
+            else rng.randint(0, max(n_lits_now + add_n + 4, 3)),
             "top_id": fixed_top_id,
         }
 
@@ -63,7 +65,9 @@ def _make_op(
         "other_lits": other_lits,
         "other_ub": rng.randint(0, max(len(other_lits), 1)),
         "other_top": fixed_top_id,
-        "ubound": None if rng.random() < 0.4 else rng.randint(0, max(n_lits_now + len(other_lits) + 4, 3)),
+        "ubound": None
+        if rng.random() < 0.4
+        else rng.randint(0, max(n_lits_now + len(other_lits) + 4, 3)),
         "top_id": fixed_top_id,
     }
 
@@ -82,7 +86,9 @@ def _build_workload(
     rng = random.Random(seed)
     workloads = []
     for _ in range(cases):
-        lits, ubound, top_id = _make_initial_case(rng, init_min_lits, init_max_lits, lit_vmax, fixed_top_id)
+        lits, ubound, top_id = _make_initial_case(
+            rng, init_min_lits, init_max_lits, lit_vmax, fixed_top_id
+        )
         ops = []
         lit_count = len(lits)
         for _ in range(steps):
@@ -106,9 +112,9 @@ def _run_impl(ITotalizer, workloads, fixed_top_id: int):
         t0 = time.perf_counter()
         t_new0 = time.perf_counter()
         t = ITotalizer(lits=lits, ubound=ubound, top_id=top_id)
-        per_op["new"] += (time.perf_counter() - t_new0)
+        per_op["new"] += time.perf_counter() - t_new0
         counts["new"] += 1
-        t_total += (time.perf_counter() - t0)
+        t_total += time.perf_counter() - t0
 
         try:
             for op in case["ops"]:
@@ -135,7 +141,9 @@ def _run_impl(ITotalizer, workloads, fixed_top_id: int):
                     t_total += dt
                 else:
                     t1 = time.perf_counter()
-                    t2 = ITotalizer(lits=op["other_lits"], ubound=op["other_ub"], top_id=op["other_top"])
+                    t2 = ITotalizer(
+                        lits=op["other_lits"], ubound=op["other_ub"], top_id=op["other_top"]
+                    )
                     try:
                         t.merge_with(t2, ubound=op["ubound"], top_id=op["top_id"])
                     finally:
@@ -171,7 +179,9 @@ def _warmup_new(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Benchmark ITotalizer parity performance (Hermax vs PySAT).")
+    parser = argparse.ArgumentParser(
+        description="Benchmark ITotalizer parity performance (Hermax vs PySAT)."
+    )
     parser.add_argument("--cases", type=int, default=25_000, help="Number of random scenarios.")
     parser.add_argument("--steps", type=int, default=1, help="Operations per scenario.")
     parser.add_argument("--seed", type=int, default=1337, help="Random seed.")
@@ -181,18 +191,37 @@ def main():
         default=300,
         help="Unmeasured warmup iterations for ITotalizer constructor (new).",
     )
-    parser.add_argument("--json-out", type=str, default="", help="Optional path to write JSON report.")
-    parser.add_argument("--init-min-lits", type=int, default=20, help="Min literals for initial totalizer.")
-    parser.add_argument("--init-max-lits", type=int, default=40, help="Max literals for initial totalizer.")
-    parser.add_argument("--op-add-max-lits", type=int, default=10, help="Max literals added in one extend op.")
-    parser.add_argument("--merge-max-lits", type=int, default=10, help="Max literals in merge partner.")
-    parser.add_argument("--lit-vmax", type=int, default=10_000, help="Max variable id used for random literals.")
-    parser.add_argument("--fixed-top-id", type=int, default=12_000, help="Deterministic top_id upper bound.")
+    parser.add_argument(
+        "--json-out", type=str, default="", help="Optional path to write JSON report."
+    )
+    parser.add_argument(
+        "--init-min-lits", type=int, default=20, help="Min literals for initial totalizer."
+    )
+    parser.add_argument(
+        "--init-max-lits", type=int, default=40, help="Max literals for initial totalizer."
+    )
+    parser.add_argument(
+        "--op-add-max-lits", type=int, default=10, help="Max literals added in one extend op."
+    )
+    parser.add_argument(
+        "--merge-max-lits", type=int, default=10, help="Max literals in merge partner."
+    )
+    parser.add_argument(
+        "--lit-vmax", type=int, default=10_000, help="Max variable id used for random literals."
+    )
+    parser.add_argument(
+        "--fixed-top-id", type=int, default=12_000, help="Deterministic top_id upper bound."
+    )
     args = parser.parse_args()
 
     if args.init_min_lits < 1 or args.init_max_lits < args.init_min_lits:
         raise SystemExit("invalid init literal bounds")
-    if args.op_add_max_lits < 0 or args.merge_max_lits < 1 or args.lit_vmax < 1 or args.fixed_top_id < 0:
+    if (
+        args.op_add_max_lits < 0
+        or args.merge_max_lits < 1
+        or args.lit_vmax < 1
+        or args.fixed_top_id < 0
+    ):
         raise SystemExit("invalid literal generation parameters")
 
     from hermax.internal.card import ITotalizer as HermaxITotalizer

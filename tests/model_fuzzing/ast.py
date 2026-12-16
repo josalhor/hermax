@@ -28,7 +28,14 @@ def _compare(op: str, lhs, rhs):
 
 
 def _compare_values(op: str, lhs: int, rhs: int) -> bool:
-    return {"==": lhs == rhs, "!=": lhs != rhs, "<": lhs < rhs, "<=": lhs <= rhs, ">": lhs > rhs, ">=": lhs >= rhs}[op]
+    return {
+        "==": lhs == rhs,
+        "!=": lhs != rhs,
+        "<": lhs < rhs,
+        "<=": lhs <= rhs,
+        ">": lhs > rhs,
+        ">=": lhs >= rhs,
+    }[op]
 
 
 @dataclass(frozen=True)
@@ -103,7 +110,11 @@ class WeightedBool:
         return self.coefficient * self.atom.emit(bools, ints)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "weighted_bool", "coefficient": self.coefficient, "atom": self.atom.to_dict()}
+        return {
+            "kind": "weighted_bool",
+            "coefficient": self.coefficient,
+            "atom": self.atom.to_dict(),
+        }
 
 
 @dataclass(frozen=True)
@@ -121,12 +132,17 @@ class Linear:
         return result
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "linear", "constant": self.constant, "terms": [term.to_dict() for term in self.terms]}
+        return {
+            "kind": "linear",
+            "constant": self.constant,
+            "terms": [term.to_dict() for term in self.terms],
+        }
 
 
 @dataclass(frozen=True)
 class SequenceExpr:
     """A left-to-right Python ``+``/``-`` construction sequence."""
+
     start: Const | BoolAtom | IntAtom | ScaledInt | WeightedBool
     steps: tuple[tuple[str, Const | BoolAtom | IntAtom | ScaledInt | WeightedBool], ...]
 
@@ -139,11 +155,17 @@ class SequenceExpr:
     def emit(self, bools, ints, **_ignored):
         result = self.start.emit(bools, ints)
         for op, value in self.steps:
-            result = result + value.emit(bools, ints) if op == "+" else result - value.emit(bools, ints)
+            result = (
+                result + value.emit(bools, ints) if op == "+" else result - value.emit(bools, ints)
+            )
         return result
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "sequence", "start": self.start.to_dict(), "steps": [[op, value.to_dict()] for op, value in self.steps]}
+        return {
+            "kind": "sequence",
+            "start": self.start.to_dict(),
+            "steps": [[op, value.to_dict()] for op, value in self.steps],
+        }
 
 
 AtomicValue = Const | BoolAtom | IntAtom | ScaledInt | WeightedBool
@@ -167,7 +189,9 @@ def value_from_dict(payload: Mapping[str, Any]) -> Value:
         return WeightedBool(int(payload["coefficient"]), atom)
     if kind == "linear":
         terms = tuple(value_from_dict(item) for item in payload["terms"])
-        if not all(isinstance(term, (BoolAtom, IntAtom, ScaledInt, WeightedBool)) for term in terms):
+        if not all(
+            isinstance(term, (BoolAtom, IntAtom, ScaledInt, WeightedBool)) for term in terms
+        ):
             raise ValueError("linear terms must be atomic values")
         return Linear(int(payload["constant"]), terms)
     if kind == "sequence":
@@ -175,7 +199,11 @@ def value_from_dict(payload: Mapping[str, Any]) -> Value:
         steps = tuple((str(op), value_from_dict(value)) for op, value in payload["steps"])
         if not isinstance(start, (Const, BoolAtom, IntAtom, ScaledInt, WeightedBool)):
             raise ValueError("sequence start must be atomic")
-        if not all(op in {"+", "-"} and isinstance(value, (Const, BoolAtom, IntAtom, ScaledInt, WeightedBool)) for op, value in steps):
+        if not all(
+            op in {"+", "-"}
+            and isinstance(value, (Const, BoolAtom, IntAtom, ScaledInt, WeightedBool))
+            for op, value in steps
+        ):
             raise ValueError("sequence steps must be atomic additions/subtractions")
         return SequenceExpr(start, steps)
     raise ValueError(f"Unknown value kind: {kind!r}")
@@ -284,6 +312,7 @@ class Comparison:
 @dataclass(frozen=True)
 class NativeIntComparison:
     """Direct ``IntVar``/constant or ``IntVar``/``IntVar`` relation."""
+
     op: str
     lhs: Const | IntAtom
     rhs: Const | IntAtom
@@ -295,7 +324,12 @@ class NativeIntComparison:
         return _compare(self.op, self.lhs.emit(bools, ints), self.rhs.emit(bools, ints))
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "native_int", "op": self.op, "lhs": self.lhs.to_dict(), "rhs": self.rhs.to_dict()}
+        return {
+            "kind": "native_int",
+            "op": self.op,
+            "lhs": self.lhs.to_dict(),
+            "rhs": self.rhs.to_dict(),
+        }
 
 
 @dataclass(frozen=True)
@@ -304,7 +338,9 @@ class BoolClauseConstraint:
     gates: tuple[BoolAtom, ...] = ()
 
     def evaluate(self, env: Environment) -> bool:
-        return not all(gate.evaluate(env) for gate in self.gates) or any(lit.evaluate(env) for lit in self.literals)
+        return not all(gate.evaluate(env) for gate in self.gates) or any(
+            lit.evaluate(env) for lit in self.literals
+        )
 
     def emit(self, bools, ints, **_ignored):
         clause = self.literals[0].emit(bools, ints)
@@ -315,7 +351,11 @@ class BoolClauseConstraint:
         return clause
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "bool_clause", "literals": [lit.to_dict() for lit in self.literals], "gates": [gate.to_dict() for gate in self.gates]}
+        return {
+            "kind": "bool_clause",
+            "literals": [lit.to_dict() for lit in self.literals],
+            "gates": [gate.to_dict() for gate in self.gates],
+        }
 
 
 @dataclass(frozen=True)
@@ -332,13 +372,23 @@ class ReifiedIntRelation:
             raise ValueError(f"Unsupported reified integer relation: {self.op!r}")
 
     def evaluate(self, env: Environment) -> bool:
-        return bool(self.literal.evaluate(env)) == _compare_values(self.op, self.lhs.evaluate(env), self.rhs.evaluate(env))
+        return bool(self.literal.evaluate(env)) == _compare_values(
+            self.op, self.lhs.evaluate(env), self.rhs.evaluate(env)
+        )
 
     def emit(self, bools, ints, **_ignored):
-        return self.literal.emit(bools, ints) == _compare(self.op, self.lhs.emit(bools, ints), self.rhs.emit(bools, ints))
+        return self.literal.emit(bools, ints) == _compare(
+            self.op, self.lhs.emit(bools, ints), self.rhs.emit(bools, ints)
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "reified_int", "literal": self.literal.to_dict(), "op": self.op, "lhs": self.lhs.to_dict(), "rhs": self.rhs.to_dict()}
+        return {
+            "kind": "reified_int",
+            "literal": self.literal.to_dict(),
+            "op": self.op,
+            "lhs": self.lhs.to_dict(),
+            "rhs": self.rhs.to_dict(),
+        }
 
 
 @dataclass(frozen=True)
@@ -354,11 +404,21 @@ class AggregateComparison:
         return _compare_values(self.op, aggregate, self.rhs.evaluate(env))
 
     def emit(self, bools, ints, *, model, **_ignored):
-        aggregate = model.min([ints[index] for index in self.indices]) if self.kind == "min" else model.max([ints[index] for index in self.indices])
+        aggregate = (
+            model.min([ints[index] for index in self.indices])
+            if self.kind == "min"
+            else model.max([ints[index] for index in self.indices])
+        )
         return _compare(self.op, aggregate, self.rhs.emit(bools, ints))
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "aggregate", "aggregate": self.kind, "indices": list(self.indices), "op": self.op, "rhs": self.rhs.to_dict()}
+        return {
+            "kind": "aggregate",
+            "aggregate": self.kind,
+            "indices": list(self.indices),
+            "op": self.op,
+            "rhs": self.rhs.to_dict(),
+        }
 
 
 @dataclass(frozen=True)
@@ -378,7 +438,14 @@ class EnumComparison:
         return {"kind": "enum", "index": self.index, "op": self.op, "choice": self.choice}
 
 
-Constraint = Comparison | NativeIntComparison | BoolClauseConstraint | ReifiedIntRelation | AggregateComparison | EnumComparison
+Constraint = (
+    Comparison
+    | NativeIntComparison
+    | BoolClauseConstraint
+    | ReifiedIntRelation
+    | AggregateComparison
+    | EnumComparison
+)
 
 
 def constraint_from_dict(payload: Mapping[str, Any]) -> Constraint:
@@ -397,15 +464,28 @@ def constraint_from_dict(payload: Mapping[str, Any]) -> Constraint:
             raise ValueError("Boolean clause requires Boolean literals")
         return BoolClauseConstraint(literals, gates)
     if kind == "reified_int":
-        literal, lhs, rhs = value_from_dict(payload["literal"]), value_from_dict(payload["lhs"]), value_from_dict(payload["rhs"])
-        if not isinstance(literal, BoolAtom) or not isinstance(lhs, IntAtom) or not isinstance(rhs, IntAtom):
+        literal, lhs, rhs = (
+            value_from_dict(payload["literal"]),
+            value_from_dict(payload["lhs"]),
+            value_from_dict(payload["rhs"]),
+        )
+        if (
+            not isinstance(literal, BoolAtom)
+            or not isinstance(lhs, IntAtom)
+            or not isinstance(rhs, IntAtom)
+        ):
             raise ValueError("reified integer relation requires Boolean and integer atoms")
         return ReifiedIntRelation(literal, str(payload["op"]), lhs, rhs)
     if kind == "aggregate":
         rhs = value_from_dict(payload["rhs"])
         if not isinstance(rhs, (Const, IntAtom)):
             raise ValueError("aggregate comparison requires integer atom/constant RHS")
-        return AggregateComparison(str(payload["aggregate"]), tuple(int(index) for index in payload["indices"]), str(payload["op"]), rhs)
+        return AggregateComparison(
+            str(payload["aggregate"]),
+            tuple(int(index) for index in payload["indices"]),
+            str(payload["op"]),
+            rhs,
+        )
     if kind == "enum":
         return EnumComparison(int(payload["index"]), str(payload["op"]), str(payload["choice"]))
     raise ValueError(f"Unknown constraint kind: {kind!r}")
@@ -422,7 +502,10 @@ class Case:
         model = Model()
         bools = [model.bool(f"b{index}") for index in range(self.bool_count)]
         ints = [model.int(f"i{index}", lb, ub) for index, (lb, ub) in enumerate(self.int_domains)]
-        enums = [model.enum(f"e{index}", choices=choices) for index, choices in enumerate(self.enum_choices)]
+        enums = [
+            model.enum(f"e{index}", choices=choices)
+            for index, choices in enumerate(self.enum_choices)
+        ]
         return model, bools, ints, enums
 
     def to_dict(self) -> dict[str, Any]:
@@ -436,5 +519,12 @@ class Case:
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "Case":
         domains = tuple((int(lb), int(ub)) for lb, ub in payload["int_domains"])
-        enum_choices = tuple(tuple(str(choice) for choice in choices) for choices in payload.get("enum_choices", []))
-        return cls(int(payload["bool_count"]), domains, tuple(constraint_from_dict(c) for c in payload["constraints"]), enum_choices)
+        enum_choices = tuple(
+            tuple(str(choice) for choice in choices) for choices in payload.get("enum_choices", [])
+        )
+        return cls(
+            int(payload["bool_count"]),
+            domains,
+            tuple(constraint_from_dict(c) for c in payload["constraints"]),
+            enum_choices,
+        )

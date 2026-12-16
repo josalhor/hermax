@@ -11,4 +11,3 @@ class InterruptRecovery(abc.ABC):
     @abc.abstractmethod
     def set_rebuild_on_interrupt(self, enabled: bool = True) -> None:
         """Configure native-state recovery after an interrupted solve."""
-

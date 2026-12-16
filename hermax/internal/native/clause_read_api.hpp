@@ -14,12 +14,12 @@ namespace hermax::clauses {
 // callback causes the original storage to be mutated through another reference.
 struct ReadAPI {
     unsigned version;
-    int (*visit)(PyObject *, void *, int (*)(void *, const int32_t *, size_t));
+    int (*visit)(PyObject*, void*, int (*)(void*, const int32_t*, size_t));
 };
 
-inline const ReadAPI *import_read_api() {
-    auto *api = static_cast<const ReadAPI *>(
-        PyCapsule_Import("hermax.internal._clauses._READ_API", 0));
+inline const ReadAPI* import_read_api() {
+    auto* api =
+        static_cast<const ReadAPI*>(PyCapsule_Import("hermax.internal._clauses._READ_API", 0));
     if (api && api->version != 1) {
         PyErr_SetString(PyExc_ImportError, "Incompatible native clause read API.");
         return nullptr;

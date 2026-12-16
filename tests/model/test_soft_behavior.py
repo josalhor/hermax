@@ -37,7 +37,12 @@ class FakeIPSoft(IPAMIRSolver):
         self.soft_relaxed.append((list(clause), int(weight), int(relaxation_lit)))
         self.set_soft(-int(relaxation_lit), int(weight))
 
-    def solve(self, assumptions: Optional[List[int]] = None, raise_on_abnormal: bool = False, time_limit=None) -> bool:
+    def solve(
+        self,
+        assumptions: Optional[List[int]] = None,
+        raise_on_abnormal: bool = False,
+        time_limit=None,
+    ) -> bool:
         self._status = SolveStatus.OPTIMUM
         return True
 
@@ -289,7 +294,7 @@ def test_numeric_addition_preserves_term_coefficients_alongside_preferences():
     x2 = m.bool("x2")
 
     # Force selecting at least one variable.
-    m &= (x1 | x2)
+    m &= x1 | x2
 
     # Add the numeric cost 2*x1 + 5*x2 with base weight 1.
     # Relative cost ratio is 2:5 (x2 is 2.5x more expensive than x1).
@@ -310,4 +315,3 @@ def test_numeric_addition_preserves_term_coefficients_alongside_preferences():
     assert res[x1] is True
     assert res[x2] is False
     assert res.cost == 35
-

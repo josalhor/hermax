@@ -7,51 +7,51 @@
 #include <stdexcept>
 #include <vector>
 typedef struct {
-    PyObject_HEAD spb_native::Solver *solver;
+    PyObject_HEAD spb_native::Solver* solver;
 } PySolver;
 static PyTypeObject SolverType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate() {
     try {
         throw;
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *create(PyTypeObject *t) {
-    auto *s = reinterpret_cast<PySolver *>(t->tp_alloc(t, 0));
+static PyObject* create(PyTypeObject* t) {
+    auto* s = reinterpret_cast<PySolver*>(t->tp_alloc(t, 0));
     if (!s)
         return nullptr;
     s->solver = nullptr;
     try {
         s->solver = new spb_native::Solver();
     } catch (...) {
-        Py_DECREF(reinterpret_cast<PyObject *>(s));
+        Py_DECREF(reinterpret_cast<PyObject*>(s));
         translate();
         return nullptr;
     }
-    return reinterpret_cast<PyObject *>(s);
+    return reinterpret_cast<PyObject*>(s);
 }
-static PyObject *construct(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* construct(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
     return create(t);
 }
-static void destroy(PySolver *s) {
+static void destroy(PySolver* s) {
     delete s->solver;
     s->solver = nullptr;
-    Py_TYPE(s)->tp_free(reinterpret_cast<PyObject *>(s));
+    Py_TYPE(s)->tp_free(reinterpret_cast<PyObject*>(s));
 }
-static int ints(PyObject *o, std::vector<int> &v, const char *m) {
-    PyObject *q = PySequence_Fast(o, m);
+static int ints(PyObject* o, std::vector<int>& v, const char* m) {
+    PyObject* q = PySequence_Fast(o, m);
     if (!q)
         return -1;
     Py_ssize_t n = PySequence_Fast_GET_SIZE(q);
@@ -78,7 +78,7 @@ static int ints(PyObject *o, std::vector<int> &v, const char *m) {
     Py_DECREF(q);
     return 0;
 }
-static PyObject *newvar(PySolver *s, PyObject *) {
+static PyObject* newvar(PySolver* s, PyObject*) {
     try {
         return PyLong_FromLong(s->solver->new_var());
     } catch (...) {
@@ -86,7 +86,7 @@ static PyObject *newvar(PySolver *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *setvars(PySolver *s, PyObject *o) {
+static PyObject* setvars(PySolver* s, PyObject* o) {
     unsigned long n = PyLong_AsUnsignedLong(o);
     if (n == (unsigned long)-1 && PyErr_Occurred())
         return nullptr;
@@ -102,10 +102,10 @@ static PyObject *setvars(PySolver *s, PyObject *o) {
         return nullptr;
     }
 }
-static PyObject *addclause(PySolver *s, PyObject *a, PyObject *k) {
-    static const char *names[] = {"clause", "weight", nullptr};
+static PyObject* addclause(PySolver* s, PyObject* a, PyObject* k) {
+    static const char* names[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", const_cast<char **>(names), &c, &w))
+    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", const_cast<char**>(names), &c, &w))
         return nullptr;
     std::vector<int> l;
     if (ints(c, l, "clause must be an iterable of integers") < 0)
@@ -125,10 +125,10 @@ static PyObject *addclause(PySolver *s, PyObject *a, PyObject *k) {
         return nullptr;
     }
 }
-static PyObject *solve(PySolver *s, PyObject *a, PyObject *k) {
-    static const char *names[] = {"assumptions", nullptr};
-    PyObject *o = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(a, k, "|O:solve", const_cast<char **>(names), &o))
+static PyObject* solve(PySolver* s, PyObject* a, PyObject* k) {
+    static const char* names[] = {"assumptions", nullptr};
+    PyObject* o = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(a, k, "|O:solve", const_cast<char**>(names), &o))
         return nullptr;
     std::vector<int> v;
     if (o != Py_None && ints(o, v, "assumptions must be an iterable of integers") < 0)
@@ -148,7 +148,7 @@ static PyObject *solve(PySolver *s, PyObject *a, PyObject *k) {
     }
     return PyBool_FromLong(result);
 }
-static PyObject *cost(PySolver *s, PyObject *) {
+static PyObject* cost(PySolver* s, PyObject*) {
     try {
         return PyLong_FromUnsignedLongLong(s->solver->get_cost());
     } catch (...) {
@@ -156,7 +156,7 @@ static PyObject *cost(PySolver *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *value(PySolver *s, PyObject *o) {
+static PyObject* value(PySolver* s, PyObject* o) {
     long v = PyLong_AsLong(o);
     if (v == -1 && PyErr_Occurred())
         return nullptr;
@@ -171,14 +171,14 @@ static PyObject *value(PySolver *s, PyObject *o) {
         return nullptr;
     }
 }
-static PyObject *model(PySolver *s, PyObject *) {
+static PyObject* model(PySolver* s, PyObject*) {
     try {
         auto v = s->solver->get_model();
-        PyObject *l = PyList_New(v.size());
+        PyObject* l = PyList_New(v.size());
         if (!l)
             return nullptr;
         for (size_t i = 0; i < v.size(); ++i) {
-            PyObject *x = PyLong_FromLong(v[i]);
+            PyObject* x = PyLong_FromLong(v[i]);
             if (!x) {
                 Py_DECREF(l);
                 return nullptr;
@@ -191,7 +191,7 @@ static PyObject *model(PySolver *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *status(PySolver *s, PyObject *) {
+static PyObject* status(PySolver* s, PyObject*) {
     try {
         return PyLong_FromLong(s->solver->get_status());
     } catch (...) {
@@ -220,11 +220,11 @@ PyMODINIT_FUNC PyInit_spb_maxsat_c_fps() {
     SolverType.tp_methods = methods;
     if (PyType_Ready(&SolverType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     Py_INCREF(&SolverType);
-    if (PyModule_AddObject(m, "SPBMaxSATCFPS", (PyObject *)&SolverType) < 0) {
+    if (PyModule_AddObject(m, "SPBMaxSATCFPS", (PyObject*)&SolverType) < 0) {
         Py_DECREF(&SolverType);
         Py_DECREF(m);
         return nullptr;

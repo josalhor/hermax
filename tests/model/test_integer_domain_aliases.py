@@ -11,14 +11,22 @@ def _fixed(model, variable, value):
 
 
 @pytest.mark.parametrize("name", [None, "result"])
-@pytest.mark.parametrize("lb,ub,divisor", [
-    (0, 8, 10), (11, 18, 10), (-9, -1, 10), (-18, -11, 10),
-    (10, 10, 10), (0, 0, 1),
-])
+@pytest.mark.parametrize(
+    "lb,ub,divisor",
+    [
+        (0, 8, 10),
+        (11, 18, 10),
+        (-9, -1, 10),
+        (-18, -11, 10),
+        (10, 10, 10),
+        (0, 0, 1),
+    ],
+)
 def test_modulo_without_wrap_reuses_thresholds(lb, ub, divisor, name):
     m = Model()
     x = m.int("x", lb, ub)
-    bits = x._get_binary_view()
+    with m.physical_inspection():
+        bits = x._get_binary_view()
     before = m._top_id(), len(m.to_cnf().clauses)
     out = m.modulo(x, divisor, name=name)
     assert (m._top_id(), len(m.to_cnf().clauses)) == before
@@ -62,8 +70,10 @@ def test_domain_determined_extrema_reuse_winner(operation, name, touching):
     low = m.int("low", -3, 0)
     high = m.int("high", 0 if touching else 1, 4)
     winner = high if operation == "max" else low
-    bits = winner._get_binary_view()
-    before = m._top_id(), len(m.to_cnf().clauses)
+    with m.physical_inspection():
+        bits = winner._get_binary_view()
+    m.compile()
+    before = m._top_id(), len(m._hard)
     out = getattr(m, operation)([low, high], name=name)
     assert (m._top_id(), len(m.to_cnf().clauses)) == before
     assert out._threshold_lits is winner._threshold_lits
@@ -76,12 +86,13 @@ def test_domain_determined_extrema_reuse_winner(operation, name, touching):
         with pytest.raises(ValueError, match="already registered"):
             m.bool(name)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, c in itertools.product(range(low.lb, low.ub + 1), range(high.lb, high.ub + 1),
-                                         range(out.lb, out.ub + 1)):
+        for a, b, c in itertools.product(
+            range(low.lb, low.ub + 1), range(high.lb, high.ub + 1), range(out.lb, out.ub + 1)
+        ):
             expected = max(a, b) if operation == "max" else min(a, b)
-            assert solver.solve(assumptions=_fixed(m, low, a) + _fixed(m, high, b) + _fixed(m, out, c)) is (
-                c == expected
-            )
+            assert solver.solve(
+                assumptions=_fixed(m, low, a) + _fixed(m, high, b) + _fixed(m, out, c)
+            ) is (c == expected)
 
 
 @pytest.mark.parametrize("operation", ["max", "min"])
@@ -92,9 +103,9 @@ def test_overlapping_domains_do_not_select_an_unproven_winner(operation):
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b, c in itertools.product(range(-1, 3), range(4), range(out.lb, out.ub + 1)):
             expected = max(a, b) if operation == "max" else min(a, b)
-            assert solver.solve(assumptions=_fixed(m, x, a) + _fixed(m, y, b) + _fixed(m, out, c)) is (
-                c == expected
-            )
+            assert solver.solve(
+                assumptions=_fixed(m, x, a) + _fixed(m, y, b) + _fixed(m, out, c)
+            ) is (c == expected)
 
 
 @pytest.mark.parametrize("operation", ["modulo", "max", "min"])
@@ -120,7 +131,8 @@ def test_domain_aliases_preserve_validation(operation):
 def test_modulo_alias_of_shifted_source_preserves_binary_owner_and_objective():
     m = Model()
     source = m.interval("job", start=0, duration=10, end=18).end
-    bits = source._get_binary_view()
+    with m.physical_inspection():
+        bits = source._get_binary_view()
     before = m._top_id(), len(m.to_cnf().clauses)
     out = m.modulo(source, 10, name="remainder")
     assert out._get_binary_view() is bits
@@ -144,11 +156,15 @@ def test_extreme_aliases_preserve_existing_integer_views(operation, source_kind)
     boundary = winner.lb if operation == "max" else winner.ub
     lb, ub = (boundary - 2, boundary) if operation == "max" else (boundary, boundary + 2)
     other = m.int("other", lb, ub)
-    before = m._top_id(), len(m.to_cnf().clauses)
+    m.compile()
+    before = m._top_id(), len(m._hard)
     out = getattr(m, operation)([other, winner], name="result")
     assert out._threshold_lits is winner._threshold_lits
     assert (m._top_id(), len(m.to_cnf().clauses)) == before
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, c in itertools.product(range(winner.lb, winner.ub + 1), range(lb, ub + 1),
-                                         range(out.lb, out.ub + 1)):
-            assert solver.solve(assumptions=_fixed(m, winner, a) + _fixed(m, other, b) + _fixed(m, out, c)) is (c == a)
+        for a, b, c in itertools.product(
+            range(winner.lb, winner.ub + 1), range(lb, ub + 1), range(out.lb, out.ub + 1)
+        ):
+            assert solver.solve(
+                assumptions=_fixed(m, winner, a) + _fixed(m, other, b) + _fixed(m, out, c)
+            ) is (c == a)

@@ -39,19 +39,24 @@ random.seed(SEED)
 
 from pysat.formula import WCNF
 
+
 def _is_macos() -> bool:
     return sys.platform == "darwin"
 
+
 def _is_macos_arm64() -> bool:
     return sys.platform == "darwin" and os.uname().machine in {"arm64", "aarch64"}
+
 
 class Stopper:
     def __init__(self, L=None):
         self.limit = L
         self.calls = 0
+
     def __call__(self):
         self.calls += 1
         return 1 if self.limit is None or self.calls >= self.limit else 0
+
 
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.internal.model_check import (
@@ -62,6 +67,7 @@ from hermax.internal.model_check import (
     normalize_soft_units_last_wins as canonical_normalize_softs_units_by_literal,
 )
 
+
 def _build_solver_with_state(SolverClass, hard_clauses, soft_units):
     s = SolverClass()
     for cl in hard_clauses:
@@ -70,26 +76,31 @@ def _build_solver_with_state(SolverClass, hard_clauses, soft_units):
         s.add_soft_unit(lit, w)
     return s
 
+
 def lit_true_in_model(lit: int, model: Iterable[int]) -> bool:
     s = set(model)
     return lit in s
 
+
 def clause_satisfied(clause: Iterable[int], model: Iterable[int]) -> bool:
     return canonical_clause_satisfied(clause, model)
+
 
 def model_satisfies_hards(hards: Iterable[Iterable[int]], model: Iterable[int]) -> bool:
     return canonical_model_satisfies_hards(hards, model)
 
+
 def _max_var_from_model(model: List[int]) -> int:
     return max(abs(x) for x in model) if model else 0
 
+
 def _normalize_softs_units_by_literal(
-    softs: Iterable[Tuple[List[int], int]]
+    softs: Iterable[Tuple[List[int], int]],
 ) -> List[Tuple[List[int], int]]:
     return canonical_normalize_softs_units_by_literal(softs)
 
-def cost_of_model(model: Iterable[int],
-                  softs: Iterable[Tuple[List[int], int]]) -> int:
+
+def cost_of_model(model: Iterable[int], softs: Iterable[Tuple[List[int], int]]) -> int:
     return canonical_cost_of_model(model, softs)
 
 
@@ -105,7 +116,10 @@ def all_assignments(vars_: List[int]) -> Iterable[List[int]]:
             m.append(v if bit else -v)
         yield m
 
-def brute_force_optimum(hards: List[List[int]], softs: List[Tuple[List[int], int]]) -> Tuple[int, List[List[int]]]:
+
+def brute_force_optimum(
+    hards: List[List[int]], softs: List[Tuple[List[int], int]]
+) -> Tuple[int, List[List[int]]]:
     """
     Return (min_cost, all_models_achieving_min_cost) via brute force enumeration.
     Variables are inferred from abs(lit) appearing in hards and softs.
@@ -113,7 +127,6 @@ def brute_force_optimum(hards: List[List[int]], softs: List[Tuple[List[int], int
 
     # Normalize softs: IPAMIR semantics — overwrite duplicates of [-L]
     softs = _normalize_softs_units_by_literal(softs)
-
 
     varset = set()
     for cl in hards:
@@ -145,6 +158,7 @@ def brute_force_optimum(hards: List[List[int]], softs: List[Tuple[List[int], int
             uniq.append(m)
     return (best, uniq)
 
+
 def assert_model_consistency(
     tc: unittest.TestCase,
     hards: List[List[int]],
@@ -171,7 +185,10 @@ def assert_model_consistency(
                 tc.assertEqual(v, -1, f"val({signed}) should be -1 since negation is in model")
             # else may be 0 (unassigned) or assigned elsewhere
     if expected_cost is not None:
-        tc.assertEqual(cost_of_model(model, softs), expected_cost, "Reported cost must match model cost.")
+        tc.assertEqual(
+            cost_of_model(model, softs), expected_cost, "Reported cost must match model cost."
+        )
+
 
 def assert_solver_report_self_consistent(
     tc: unittest.TestCase,
@@ -182,7 +199,10 @@ def assert_solver_report_self_consistent(
 ):
     chk = canonical_check_model(model=model, hards=hards, softs=softs, reported_cost=reported_cost)
     tc.assertTrue(chk.hards_ok, "Returned model violates hard clauses.")
-    tc.assertTrue(bool(chk.reported_cost_matches), f"Reported cost {reported_cost} != recomputed {chk.recomputed_cost}.")
+    tc.assertTrue(
+        bool(chk.reported_cost_matches),
+        f"Reported cost {reported_cost} != recomputed {chk.recomputed_cost}.",
+    )
 
 
 class _ModelCheckingSolverProxy:
@@ -255,6 +275,7 @@ class _ModelCheckingSolverProxy:
         assert_solver_report_self_consistent(self._tc, temp_hards, self._softs, model, cost)
         return sat
 
+
 def try_expect_abnormal(tc: unittest.TestCase, solver: IPAMIRSolver):
     """
     Check that status reflects an abnormal state: INTERRUPTED/UNKNOWN/ERROR
@@ -263,8 +284,9 @@ def try_expect_abnormal(tc: unittest.TestCase, solver: IPAMIRSolver):
     tc.assertIn(
         st,
         {SolveStatus.INTERRUPTED, SolveStatus.UNKNOWN, SolveStatus.ERROR},
-        f"Expected abnormal status, got {st.name} ({int(st)})"
+        f"Expected abnormal status, got {st.name} ({int(st)})",
     )
+
 
 def make_amo_pairwise(vars_: List[int]) -> List[List[int]]:
     """
@@ -276,11 +298,12 @@ def make_amo_pairwise(vars_: List[int]) -> List[List[int]]:
             cls.append([-vars_[i], -vars_[j]])
     return cls
 
+
 def ensure_tautology_removed_or_ignored(tc: unittest.TestCase, solver: IPAMIRSolver):
     """
     Add tautological clause and ensure no change in result on a simple problem.
     """
-    solver.add_clause([1])        # makes SAT
+    solver.add_clause([1])  # makes SAT
     r1 = solver.solve()
     tc.assertTrue(r1)
     st1 = solver.get_status()
@@ -288,7 +311,7 @@ def ensure_tautology_removed_or_ignored(tc: unittest.TestCase, solver: IPAMIRSol
     cost1 = solver.get_cost()
     m1 = solver.get_model()
     tc.assertIsNotNone(m1)
-    solver.add_clause([2, -2])    # tautology should not affect anything
+    solver.add_clause([2, -2])  # tautology should not affect anything
     r2 = solver.solve()
     tc.assertTrue(r2)
     tc.assertEqual(solver.get_status(), SolveStatus.OPTIMUM)
@@ -296,6 +319,7 @@ def ensure_tautology_removed_or_ignored(tc: unittest.TestCase, solver: IPAMIRSol
     m2 = solver.get_model()
     tc.assertIsNotNone(m2)
     # No stronger assertion on model equality, solvers may return different but equivalent models.
+
 
 class TestIPAMIRSolverHardcore(unittest.TestCase):
     """
@@ -311,7 +335,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             raise unittest.SkipTest("SOLVER_CLASS is not available in this build.")
         if hasattr(cls.SolverClass, "is_available"):
             if not cls.SolverClass.is_available():
-                raise unittest.SkipTest(f"{cls.SolverClass.__name__} is not available in this build.")
+                raise unittest.SkipTest(
+                    f"{cls.SolverClass.__name__} is not available in this build."
+                )
         print(f"\n[INFO] Testing solver: {cls.SolverClass.__name__}")
         print(f"[INFO] SEED={SEED}")
 
@@ -406,7 +432,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_014_tautology_ignored(self):
         ensure_tautology_removed_or_ignored(self, self.solver)
-    
+
     def test_015_model_ordering_and_signs(self):
         self.solver.add_clause([1])
         self.solver.add_clause([-2])
@@ -423,8 +449,8 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertIsNotNone(m)
         # Model must be:
         # [1, -2, 3, -4, (+/-)5, 6, (+/-)7, -8]
-        
-        print('====>', m)
+
+        print("====>", m)
         self.assertEqual(len(m), 8)
         self.assertEqual(m[0], 1)
         self.assertEqual(m[1], -2)
@@ -477,8 +503,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
         c = self.solver.get_cost()
         self.assertEqual(c, 4, "deduplicates soft clauses; expected cost 4.")
-    
-    
+
     def test_021_soft_duplicate_clause_idempotent_unweighted(self):
         # Adding the same soft clause twice. The underlying solver may deduplicate them.
         # This test verifies the observed behavior.
@@ -503,7 +528,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     def test_023_soft_large_weights_64bit_bounds(self):
         # Accept large 64-bit weights, reject overflow if implemented.
         max_i64 = (1 << 63) - 1
-        self.solver.add_clause([1])            # hard -> make instance SAT
+        self.solver.add_clause([1])  # hard -> make instance SAT
         base_solver = getattr(self.solver, "_solver", self.solver)
         solver_name = type(base_solver).__name__
         is_uwr_comp = solver_name in {"UWrMaxSATCompSolver", "UWrMaxSATCompReentrant"}
@@ -592,7 +617,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Must satisfy XOR; either [1,-2] or [-1,2]
         self.assertTrue(
             set(m2) == set([1, -2]) or set(m2) == set([-1, 2]),
-            f"Unexpected model without assumptions: {m2}"
+            f"Unexpected model without assumptions: {m2}",
         )
 
     def test_033_assumption_reported_model_and_cost_self_consistency(self):
@@ -614,7 +639,10 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def _add_pigeonhole_problem(self, pigeons: int = 6, holes: int = 5):
         """Adds a non-trivial, unsatisfiable problem to the solver."""
-        def vid(i, j): return i * holes + j + 1
+
+        def vid(i, j):
+            return i * holes + j + 1
+
         # Each pigeon in at least one hole
         for i in range(pigeons):
             self.solver.add_clause([vid(i, j) for j in range(holes)])
@@ -631,7 +659,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(1, 1_000_000)
 
         # Install termination callback if supported
-        
+
         stopper = Stopper(1)
 
         self.solver.set_terminate(stopper)
@@ -674,7 +702,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         expect_closed_error_or_abnormal(lambda: self.solver.solve())
         # signature() MAY still work for diagnostics; do not require failure.
 
-    def _rand_formulas_with_oracle(self, nvars: int, nhards: int, nsofts: int, kmax: int, wmax: int, cases=20) -> Iterable[Tuple[List[List[int]], List[Tuple[List[int], int]]]]:
+    def _rand_formulas_with_oracle(
+        self, nvars: int, nhards: int, nsofts: int, kmax: int, wmax: int, cases=20
+    ) -> Iterable[Tuple[List[List[int]], List[Tuple[List[int], int]]]]:
         """
         Yield small random formulas with k-clauses up to kmax and positive weights up to wmax.
         Ensure nontriviality by mixing some AMO and XOR-like constraints.
@@ -717,14 +747,13 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def _add_clauses_on(self, hards: List[List[int]], softs: List[Tuple[List[int], int]]):
         max_var = max(
-            [abs(x) for cl in hards for x in cl] +
-            [abs(x) for cl, _ in softs for x in cl] + [1]
+            [abs(x) for cl in hards for x in cl] + [abs(x) for cl, _ in softs for x in cl] + [1]
         )
         new_var = max_var + 1
-        s :IPAMIRSolver = self.SolverClass()
+        s: IPAMIRSolver = self.SolverClass()
         for cl in hards:
             s.add_clause(cl)
-        
+
         for cl, w in softs:
             used_var = None
             if len(cl) > 1:
@@ -753,7 +782,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_060_random_mini_instances_match_bruteforce(self):
         # Small sizes to keep brute force tractable
-        for hards, softs in self._rand_formulas_with_oracle(nvars=6, nhards=4, nsofts=4, kmax=3, wmax=7):
+        for hards, softs in self._rand_formulas_with_oracle(
+            nvars=6, nhards=4, nsofts=4, kmax=3, wmax=7
+        ):
             min_cost, models = brute_force_optimum(hards, softs)
             status, model, cost = self._run_solver_on(hards, softs)
             if min_cost is math.inf:
@@ -770,11 +801,20 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
                 # self.assertIn(sorted(set(model)), [sorted(m) for m in models])
                 self.assertTrue(
                     self._equal_mod_irrelevant(model, models, hards, softs),
-                    f"Model differs only on irrelevant variables: got {sorted(set(model))}, expected one of {models}"
+                    f"Model differs only on irrelevant variables: got {sorted(set(model))}, expected one of {models}",
                 )
 
                 # Basic internal consistency
-                assert_model_consistency(self, hards, softs, model, lambda l: self.solver.val(l) if False else (1 if l in set(model) else -1 if -l in set(model) else 0), expected_cost=min_cost)
+                assert_model_consistency(
+                    self,
+                    hards,
+                    softs,
+                    model,
+                    lambda l: self.solver.val(l)
+                    if False
+                    else (1 if l in set(model) else -1 if -l in set(model) else 0),
+                    expected_cost=min_cost,
+                )
 
     def test_070_incremental_strengthening_never_decreases_cost(self):
         # Start with soft preferences only
@@ -790,7 +830,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertTrue(self.solver.solve())
         self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
         cost2 = self.solver.get_cost()
-        self.assertGreaterEqual(cost2, base_cost, "Adding hard constraints cannot improve best cost")
+        self.assertGreaterEqual(
+            cost2, base_cost, "Adding hard constraints cannot improve best cost"
+        )
 
     def test_071_incremental_additional_soft_can_only_increase_or_equal(self):
         # Hard XOR 1,2
@@ -852,7 +894,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_100_wcnf_real_instance_1(self):
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(current_dir, "data", "pseudoBoolean-normalized-par8-2.opb.msat.old.wcnf")
+        path = os.path.join(
+            current_dir, "data", "pseudoBoolean-normalized-par8-2.opb.msat.old.wcnf"
+        )
         wcnf = self._load_wcnf(path)
         # Load into solver
         for cl in wcnf.hard:
@@ -864,13 +908,17 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         ok = self.solver.solve()
         dur = time.time() - start
         st = self.solver.get_status()
-        print(f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st==SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s")
+        print(
+            f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st == SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s"
+        )
         # We don't assert specific optimum here; just require a definitive answer
         self.assertEqual(st, SolveStatus.OPTIMUM)
 
     def test_101_wcnf_real_instance_2(self):
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(current_dir, "data", "c-inference-pre-processing_c_inference_60_63_vq12.old.wcnf")
+        path = os.path.join(
+            current_dir, "data", "c-inference-pre-processing_c_inference_60_63_vq12.old.wcnf"
+        )
 
         wcnf = self._load_wcnf(path)
         for cl in wcnf.hard:
@@ -888,7 +936,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         ok = self.solver.solve()
         dur = time.time() - start
         st = self.solver.get_status()
-        print(f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st==SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s")
+        print(
+            f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st == SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s"
+        )
         self.assertEqual(st, SolveStatus.OPTIMUM)
 
     def test_110_many_redundant_soft_units(self):
@@ -913,7 +963,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_111_soft_clause_length_two(self):
         # Soft binary clause test
-        self.solver.add_clause([1, 2])          # hard: at least one of x1, x2 must be true
+        self.solver.add_clause([1, 2])  # hard: at least one of x1, x2 must be true
 
         # Soft clauses defining preferences:
         # Cost 1 if x1 is false (i.e., prefer x1 true)
@@ -930,7 +980,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Both satisfy the strong preference for x2 to be true.
         m = self.solver.get_model()
         self.assertIsNotNone(m)
-        self.assertIn(2, m) # We must have x2=true to avoid the high cost
+        self.assertIn(2, m)  # We must have x2=true to avoid the high cost
         self.assertEqual(self.solver.get_cost(), 1)
 
     def test_112_empty_soft_clause_rejected_or_cost_infinite(self):
@@ -953,7 +1003,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             with self.assertRaises((TypeError, ValueError, AssertionError, RuntimeError)):
                 self.solver.set_soft(-1, 3.14)  # float
         with self.assertRaises((TypeError, ValueError, AssertionError, RuntimeError)):
-            self.solver.set_soft(-2, "5")   # string
+            self.solver.set_soft(-2, "5")  # string
 
     def test_120_raise_on_abnormal_interrupt(self):
         # Add a non-trivial problem to ensure solver runs long enough to be interrupted.
@@ -1029,17 +1079,19 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
                 return True
         return False
 
-
     def test_150_random_campaign_with_bruteforce(self):
-        for hards, softs in self._rand_formulas_with_oracle(nvars=7, nhards=6, nsofts=5, kmax=3, wmax=9):
-            self.tearDown(); self.setUp()
+        for hards, softs in self._rand_formulas_with_oracle(
+            nvars=7, nhards=6, nsofts=5, kmax=3, wmax=9
+        ):
+            self.tearDown()
+            self.setUp()
             min_cost, models = brute_force_optimum(hards, softs)
             if min_cost is math.inf:
                 status, model, cost = self._run_solver_on(hards, softs)  # for coverage
                 self.assertEqual(status, SolveStatus.UNSAT)
                 continue
             s = self._add_clauses_on(hards, softs)
-            
+
             sat = s.solve()
             self.assertTrue(sat)
             self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
@@ -1049,12 +1101,14 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             # self.assertIn(sorted(set(m)), [sorted(mm) for mm in models])
             self.assertTrue(
                 self._equal_mod_irrelevant(m, models, hards, softs),
-                f"Model differs only on irrelevant variables: got {sorted(set(m))}, expected one of {models}"
+                f"Model differs only on irrelevant variables: got {sorted(set(m))}, expected one of {models}",
             )
 
     def test_160_wcnf_with_assumptions_perturbation(self):
         current_file_location = os.path.dirname(os.path.abspath(__file__))
-        path = os.path.join(current_file_location, "data", "pseudoBoolean-normalized-par8-2.opb.msat.old.wcnf")
+        path = os.path.join(
+            current_file_location, "data", "pseudoBoolean-normalized-par8-2.opb.msat.old.wcnf"
+        )
         wcnf = self._load_wcnf(path)
         # Load
         for cl in wcnf.hard:
@@ -1071,7 +1125,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         base_cost = self.solver.get_cost()
         base_model = set(self.solver.get_model())
         # Try a few random assumptions flipping some literals
-        lits = list({abs(x) for cl in wcnf.hard for x in cl} | {abs(x) for cl in wcnf.soft for x in cl})
+        lits = list(
+            {abs(x) for cl in wcnf.hard for x in cl} | {abs(x) for cl in wcnf.soft for x in cl}
+        )
         random.shuffle(lits)
         picked = lits[: min(5, len(lits))]
         # Force the opposite polarity for selected variables
@@ -1117,7 +1173,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         n = 6
         for i in range(1, n):
             # (¬x_i ∨ x_{i+1})
-            self.solver.add_clause([-i, i+1])
+            self.solver.add_clause([-i, i + 1])
         self.solver.add_clause([1])  # force x1 true -> all xi true by implications
         # Add random soft clauses preferring some variables false
         for i in range(1, n + 1):
@@ -1154,9 +1210,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     def test_210_unsat_then_relax_with_soft(self):
         # Hard contradictory structure, but with a relaxable literal
         # (1 ∨ ¬2) means: clause [1] can be violated if 2 = False
-        self.solver.add_clause([1, -2])   # "softened" 1 using new var 2
-        self.solver.add_clause([-1])      # hard contradiction if 2 is True
-        self.solver.add_soft_unit(-1, 1)   # soft clause to prefer -1 true (cost 1 if violated)
+        self.solver.add_clause([1, -2])  # "softened" 1 using new var 2
+        self.solver.add_clause([-1])  # hard contradiction if 2 is True
+        self.solver.add_soft_unit(-1, 1)  # soft clause to prefer -1 true (cost 1 if violated)
 
         # Assume 2=True (meaning we enforce the soft clause as hard)
         # => 1 and -1 conflict => UNSAT
@@ -1176,10 +1232,12 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # Two unit softs on the same variable with opposite polarity
         # Expectation under "units-last-by-var": only the LAST one remains
-        self.solver.add_soft_unit(1, 5)    # penalize x1=false with weight 5
-        self.solver.add_soft_unit(-1, 7)   # penalize x1=true with weight 7
-        self.solver.add_soft_unit(-1, 4)   # penalize x1=true with weight 4  (last wins)
-        self.solver.add_soft_unit(1, 9)    # penalize x1=false with weight 9 (THIS IS SATISFIED SO IT NOT PENALIZED)
+        self.solver.add_soft_unit(1, 5)  # penalize x1=false with weight 5
+        self.solver.add_soft_unit(-1, 7)  # penalize x1=true with weight 7
+        self.solver.add_soft_unit(-1, 4)  # penalize x1=true with weight 4  (last wins)
+        self.solver.add_soft_unit(
+            1, 9
+        )  # penalize x1=false with weight 9 (THIS IS SATISFIED SO IT NOT PENALIZED)
 
         ok = self.solver.solve()
         self.assertTrue(ok)
@@ -1198,14 +1256,15 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertEqual(reported, cR2)
         self.assertEqual(reported, 4)
 
-    
     def test_right_policy_unit_last_by_var_overwrites_polarity_unweighted(self):
         self.solver.add_clause([1])
 
-        self.solver.add_soft_unit(1, 1)    # penalize x1=false with weight 1
-        self.solver.add_soft_unit(-1, 1)   # penalize x1=true with weight 1
-        self.solver.add_soft_unit(-1, 1)   # penalize x1=true with weight 1  (last wins)
-        self.solver.add_soft_unit(1, 1)    # penalize x1=false with weight 1 (THIS IS SATISFIED SO IT NOT PENALIZED)
+        self.solver.add_soft_unit(1, 1)  # penalize x1=false with weight 1
+        self.solver.add_soft_unit(-1, 1)  # penalize x1=true with weight 1
+        self.solver.add_soft_unit(-1, 1)  # penalize x1=true with weight 1  (last wins)
+        self.solver.add_soft_unit(
+            1, 1
+        )  # penalize x1=false with weight 1 (THIS IS SATISFIED SO IT NOT PENALIZED)
 
         ok = self.solver.solve()
         self.assertTrue(ok)
@@ -1221,17 +1280,17 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertEqual(reported, cR2)
         self.assertEqual(reported, 1)
 
-
-
     def test_right_policy_unit_last_by_var_overwrites_polarity_inverse(self):
         self.solver.add_clause([-1])
 
         # Two unit softs on the same variable with opposite polarity
         # Expectation under "units-last-by-var": only the LAST one remains
-        self.solver.add_soft_unit(1, 5)    # penalize x1=false with weight 5
-        self.solver.add_soft_unit(-1, 7)   # penalize x1=true with weight 7
-        self.solver.add_soft_unit(-1, 4)   # penalize x1=true with weight 4  (last wins, THIS IS SATISFIED SO IT NOT PENALIZED)
-        self.solver.add_soft_unit(1, 9)    # penalize x1=false with weight 9 (last wins)
+        self.solver.add_soft_unit(1, 5)  # penalize x1=false with weight 5
+        self.solver.add_soft_unit(-1, 7)  # penalize x1=true with weight 7
+        self.solver.add_soft_unit(
+            -1, 4
+        )  # penalize x1=true with weight 4  (last wins, THIS IS SATISFIED SO IT NOT PENALIZED)
+        self.solver.add_soft_unit(1, 9)  # penalize x1=false with weight 9 (last wins)
 
         ok = self.solver.solve()
         self.assertTrue(ok)
@@ -1250,8 +1309,6 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertEqual(reported, cR2)
         self.assertEqual(reported, 9)
 
-
-
     def test_right_policy_nonunit_stays_multiset(self):
         self.solver.add_clause([-1])
         self.solver.add_clause([-2])
@@ -1266,7 +1323,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         m = set(self.solver.get_model())
 
         raw = [([1, 2], 3), ([2, 1], 4)]
-        R2 = _normalize_softs_units_by_literal(raw)        
+        R2 = _normalize_softs_units_by_literal(raw)
 
         reported = self.solver.get_cost()
         cR2 = cost_of_model(m, R2)
@@ -1315,11 +1372,13 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertTrue(ok2)
         self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(self.solver.get_cost(), 1)  # must pay for the violated non-unit soft
-        
+
         ok3 = self.solver.solve(assumptions=[-3])
         self.assertTrue(ok3)
         self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
-        self.assertEqual(self.solver.get_cost(), 0)  # can set -1 and -2 true to satisfy non-unit soft
+        self.assertEqual(
+            self.solver.get_cost(), 0
+        )  # can set -1 and -2 true to satisfy non-unit soft
 
         # And now, if we assume [1, 2, -3, 4], then it must give UNSAT
         ok = self.solver.solve(assumptions=[1, 2, -3, -4])
@@ -1342,19 +1401,18 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_h2c_hard_then_overwrite_soft_same_relax_var(self):
         s = self.SolverClass()
-        s.add_soft_relaxed([-1, -2], 4, relax_var=8)   # hard (... ∪ {+8}), soft [-8]=4
-        s.set_soft(-8, 9)                              # overwrite
+        s.add_soft_relaxed([-1, -2], 4, relax_var=8)  # hard (... ∪ {+8}), soft [-8]=4
+        s.set_soft(-8, 9)  # overwrite
 
-        ok = s.solve(assumptions=[1, 2])               # force +8
+        ok = s.solve(assumptions=[1, 2])  # force +8
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(s.get_cost(), 9)
 
-
     def test_h2d_two_nonunits_share_same_relax_var_single_cost(self):
         s = self.SolverClass()
         s.add_soft_relaxed([-1, -2], 2, relax_var=9)
-        s.add_soft_relaxed([-3, -4], 7, relax_var=9)   # same b
+        s.add_soft_relaxed([-3, -4], 7, relax_var=9)  # same b
         # Make both base clauses false ⇒ +9 must be true
         ok = s.solve(assumptions=[1, 2, 3, 4])
         self.assertTrue(ok)
@@ -1364,18 +1422,19 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_h2e_relax_var_reuses_existing_problem_var_id(self):
         s = self.SolverClass()
-        s.add_clause([5, -6])                 # mention var 5 in hard
+        s.add_clause([5, -6])  # mention var 5 in hard
         s.add_soft_relaxed([-1, -2], 4, relax_var=5)
 
-        ok = s.solve(assumptions=[1, 2])      # force +5, violate [-5]
+        ok = s.solve(assumptions=[1, 2])  # force +5, violate [-5]
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(s.get_cost(), 4)
+
     def test_h3a_driver_duplicates_overwrite_by_literal(self):
         s = self.SolverClass()
         for lit in [3, 4, 3, 3, 4, 3]:
             s.add_soft_unit(-lit, 1)
-        ok = s.solve(assumptions=[3, 4])      # violate [-3], [-4]
+        ok = s.solve(assumptions=[3, 4])  # violate [-3], [-4]
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(s.get_cost(), 2)
@@ -1391,7 +1450,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         ok = s.solve(assumptions=[1, 2, 3, 4])  # forces +11
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
-        self.assertEqual(s.get_cost(), 5)       # once, last wins
+        self.assertEqual(s.get_cost(), 5)  # once, last wins
 
     def test_h4a_redundant_excluding_clause_no_cost_drift(self):
         s = self.SolverClass()
@@ -1401,10 +1460,10 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertTrue(s.solve())
         c1 = s.get_cost()
 
-        s.add_clause([12])   # force +12, pay once
+        s.add_clause([12])  # force +12, pay once
         self.assertTrue(s.solve())
         c2 = s.get_cost()
-        s.add_clause([12])   # redundant identical hard
+        s.add_clause([12])  # redundant identical hard
         self.assertTrue(s.solve())
         c3 = s.get_cost()
 
@@ -1424,20 +1483,18 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
     def test_h5a_irrelevant_vars_padded_no_cost_effect(self):
         s = self.SolverClass()
-        s.add_clause([1])          # hard needs 1 = True
-        s.add_soft_unit(-2, 4)     # cost when 2 = True
+        s.add_clause([1])  # hard needs 1 = True
+        s.add_soft_unit(-2, 4)  # cost when 2 = True
 
         ok = s.solve(assumptions=[1, 2])  # satisfy hard, violate [-2]
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(s.get_cost(), 4)
 
-
-
     def test_h6a_reuse_relax_var_then_soft_unit_does_not_create_duplicate_selector(self):
         s = self.SolverClass()
         s.add_soft_relaxed([-1, -2], 6, relax_var=15)  # sets [-15]=6
-        s.add_soft_unit(-15, 9)                        # overwrite to 9 on the SAME internal lit
+        s.add_soft_unit(-15, 9)  # overwrite to 9 on the SAME internal lit
         ok = s.solve(assumptions=[1, 2])
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
@@ -1447,9 +1504,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         s = self.SolverClass()
         s.add_soft_relaxed([-1, -2], 4, relax_var=16)  # [-16]=4
         s.add_soft_relaxed([-3, -4], 7, relax_var=17)  # [-17]=7
-        s.set_soft(-16, 10)                             # overwrite first only
+        s.set_soft(-16, 10)  # overwrite first only
 
-        ok = s.solve(assumptions=[1, 2, 3, 4])         # force both bs
+        ok = s.solve(assumptions=[1, 2, 3, 4])  # force both bs
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
         self.assertEqual(s.get_cost(), 10 + 7)
@@ -1458,9 +1515,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         s = self.SolverClass()
         s.add_soft_relaxed([-1, -2], 1, relax_var=18)
         s.add_soft_relaxed([-3, -4], 1, relax_var=18)
-        s.set_soft(-18, 5)                  # unify to weight 5
+        s.set_soft(-18, 5)  # unify to weight 5
         # Add hard to force a unit core on the soft selector’s negation path
-        s.add_clause([18])                  # force +18
+        s.add_clause([18])  # force +18
         ok = s.solve()
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
@@ -1469,27 +1526,27 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     def test_h2f_triple_path_same_relax_var_unifies_and_overwrites(self):
         s = self.SolverClass()
         # Path A: create via non-unit relaxed clause
-        s.add_soft_relaxed([-1, -2], 2, relax_var=20)   # sets [-20] = 2
+        s.add_soft_relaxed([-1, -2], 2, relax_var=20)  # sets [-20] = 2
         # Path B: explicit soft-unit on same external literal later
-        s.add_soft_unit(-20, 7)                         # overwrite to 7
+        s.add_soft_unit(-20, 7)  # overwrite to 7
         # Path C: set_soft overwrite again
-        s.set_soft(-20, 5)                              # final weight 5
+        s.set_soft(-20, 5)  # final weight 5
 
-        ok = s.solve(assumptions=[1, 2])                # force +20
+        ok = s.solve(assumptions=[1, 2])  # force +20
         self.assertTrue(ok)
         self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
-        self.assertEqual(s.get_cost(), 5)               # once, last-wins
+        self.assertEqual(s.get_cost(), 5)  # once, last-wins
 
     def test_h4c_iterative_excludes_keep_singleton_selectors(self):
         s = self.SolverClass()
         # Two independent relaxed softs
-        s.add_soft_relaxed([-1, -2], 1, relax_var=30)   # [-30]=1
-        s.add_soft_relaxed([-3, -4], 1, relax_var=31)   # [-31]=1
+        s.add_soft_relaxed([-1, -2], 1, relax_var=30)  # [-30]=1
+        s.add_soft_relaxed([-3, -4], 1, relax_var=31)  # [-31]=1
 
         # Iteration 1: add an excluding clause that forces +30
         s.add_clause([30])
         self.assertTrue(s.solve())
-        c1 = s.get_cost()   # should be >=1
+        c1 = s.get_cost()  # should be >=1
 
         # Iteration 2: add the *same* exclude again, must be cost-stable
         s.add_clause([30])
@@ -1502,8 +1559,6 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertTrue(s.solve())
         c3 = s.get_cost()
         self.assertEqual(c3, c2 + 1)
-
-
 
     def test_totalizer_cache_reuse_matches_rebuild(self):
         SolverClass = self.SolverClass  # RC2 incremental implementation
@@ -1536,7 +1591,6 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         c2_reb = reb.get_cost()
 
         self.assertEqual(c2_inc, c2_reb, "Cache reuse across epochs diverged from rebuild")
-
 
     def test_totalizer_cache_epoch_clear_restores_equivalence(self):
         SolverClass = self.SolverClass
@@ -1571,7 +1625,6 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         c2_reb = reb.get_cost()
 
         self.assertEqual(c2_inc_cleared, c2_reb, "Epoch cache clear should match rebuild")
-
 
     # def test_totalizer_key_reuse_across_epochs_is_safe(self):
     #     SolverClass = self.SolverClass
@@ -1633,7 +1686,9 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertEqual(c2_inc, c2_reb)
 
         # Epoch 3: add another harmless clause that keeps rel-set {-1,-2} relevant
-        h3 = list(h2) + [[1, -2]]  # does not permit 1∧2 but doesn't change the initial conflict family
+        h3 = list(h2) + [
+            [1, -2]
+        ]  # does not permit 1∧2 but doesn't change the initial conflict family
         inc.add_clause([1, -2])
         self.assertTrue(inc.solve())
         c3_inc = inc.get_cost()
@@ -1641,7 +1696,6 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.assertTrue(reb3.solve())
         c3_reb = reb3.get_cost()
         self.assertEqual(c3_inc, c3_reb)
-
 
     # def test_h1a_duplicate_unit_soft_overwrite_not_sum(self):
     #     s = self.SolverClass()
@@ -1667,7 +1721,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     #     self.assertTrue(ok)
     #     self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
     #     self.assertEqual(s.get_cost(), 9)  # not 13
-    
+
     # def test_h2_soft_then_hard_same_var_mapping_ok(self):
     #     s = self.SolverClass()
     #     s.add_soft_unit(-10, 1)      # soft on external var 10
@@ -1676,7 +1730,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     #     self.assertTrue(ok)
     #     self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
     #     self.assertEqual(s.get_cost(), 1)
-        
+
     # def test_h3_driver_style_duplicate_feed(self):
     #     s = self.SolverClass()
     #     lits = [5, 6, 5, 6, 5]  # duplicates
@@ -1686,7 +1740,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     #     self.assertTrue(ok)
     #     self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
     #     self.assertEqual(s.get_cost(), 2)  # unique {5,6}
-        
+
     # def test_h4_cost_matches_bruteforce_on_returned_model(self):
     #     s = self.SolverClass()
     #     hards = [[1, -2], [3], [-4]]
@@ -1721,7 +1775,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     #     softs_dw = [([l], w) for l, w in softs_norm.items()]
 
     #     self.assertEqual(cost, bf_cost(m, softs_dw))
-        
+
     # def test_h5_iterative_excluding_clauses_stable_cost(self):
     #     s = self.SolverClass()
     #     s.add_soft_relaxed([-1, -2], 1, relax_var=4)
@@ -1748,8 +1802,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     #     self.assertTrue(self.solver.solve())
     #     v = self.solver.val(999999)
     #     self.assertIn(v, (-1, 0, 1))
-        # If var never appears, 0 is most reasonable; but we accept any in -1/0/1 here.
-
+    # If var never appears, 0 is most reasonable; but we accept any in -1/0/1 here.
 
 
 from hermax.core import RC2Reentrant, UWrMaxSATSolver
@@ -1759,7 +1812,13 @@ from hermax.core.uwrmaxsat_comp_py import UWrMaxSATCompSolver
 from hermax.core.cashwmaxsat_py import CASHWMaxSATSolver
 from hermax.core import ApertureSolver, CoreTrailSolver
 from hermax.core.openwbo_py import OLLSolver, PartMSU3Solver, AutoOpenWBOSolver
-from hermax.non_incremental.incomplete import SPBMaxSATCFPS, OpenWBOInc, TTOpenWBOInc, NuWLSCIBR, Loandra
+from hermax.non_incremental.incomplete import (
+    SPBMaxSATCFPS,
+    OpenWBOInc,
+    TTOpenWBOInc,
+    NuWLSCIBR,
+    Loandra,
+)
 from hermax.core import WMaxCDCLSolver
 from hermax.portfolio import (
     CompletePortfolioSolver,
@@ -1791,38 +1850,100 @@ class TestPartMSU3SolverTerminationCallback(TestIPAMIRSolverHardcore):
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("PartMSU3Solver does not support set_terminate")
-    
-    def test_020_soft_units_competing_weights(self): self._skip_if_no_weights()
-    def test_021_soft_duplicate_clause_idempotent(self): self._skip_if_no_weights()
-    def test_021_v2_soft_duplicate_clause_idempotent(self): self._skip_if_no_weights()
-    def test_right_policy_unit_last_by_var_overwrites_polarity(self): self._skip_if_no_weights()
-    def test_right_policy_unit_last_by_var_overwrites_polarity_inverse(self): self._skip_if_no_weights()
-    def test_right_policy_nonunit_stays_multiset(self): self._skip_if_no_weights()
-    def test_023_soft_large_weights_64bit_bounds(self): self._skip_if_no_weights()
-    def test_030_assumptions_scope_and_reversion(self): self._skip_if_no_weights()
-    def test_060_random_mini_instances_match_bruteforce(self): self._skip_if_no_weights()
-    def test_070_incremental_strengthening_never_decreases_cost(self): self._skip_if_no_weights()
-    def test_071_incremental_additional_soft_can_only_increase_or_equal(self): self._skip_if_no_weights()
-    def test_110_many_redundant_soft_units(self): self._skip_if_no_weights()
-    def test_111_soft_clause_length_two(self): self._skip_if_no_weights()
-    def test_130_model_val_consistency_multiple_queries(self): self._skip_if_no_weights()
-    def test_150_random_campaign_with_bruteforce(self): self._skip_if_no_weights()
-    def test_180_add_contradictory_hard_after_optimum(self): self._skip_if_no_weights()
-    def test_190_random_sat_skeleton_with_soft_noise(self): self._skip_if_no_weights()
-    def test_200_repeated_solve_idempotent(self): self._skip_if_no_weights()
-    def test_210_unsat_then_relax_with_soft(self): self._skip_if_no_weights()
-    def test_h2b_soft_before_hard_same_relax_var_unifies(self): self._skip_if_no_weights()
-    def test_h2c_hard_then_overwrite_soft_same_relax_var(self): self._skip_if_no_weights()
-    def test_h2d_two_nonunits_share_same_relax_var_single_cost(self): self._skip_if_no_weights()
-    def test_h2e_relax_var_reuses_existing_problem_var_id(self): self._skip_if_no_weights()
-    def test_h2f_triple_path_same_relax_var_unifies_and_overwrites(self): self._skip_if_no_weights()
-    def test_h3b_driver_duplicates_same_b_from_multiple_paths(self): self._skip_if_no_weights()
-    def test_h4a_redundant_excluding_clause_no_cost_drift(self): self._skip_if_no_weights()
-    def test_h4b_excluding_on_multiple_bs_do_not_alias(self): self._skip_if_no_weights()
-    def test_h5a_irrelevant_vars_padded_no_cost_effect(self): self._skip_if_no_weights()
-    def test_h6a_reuse_relax_var_then_soft_unit_does_not_create_duplicate_selector(self): self._skip_if_no_weights()
-    def test_h6b_overwrite_one_b_does_not_touch_other_b(self): self._skip_if_no_weights()
-    def test_h7_unit_core_on_shared_b_still_overwrites_correctly(self): self._skip_if_no_weights()
+
+    def test_020_soft_units_competing_weights(self):
+        self._skip_if_no_weights()
+
+    def test_021_soft_duplicate_clause_idempotent(self):
+        self._skip_if_no_weights()
+
+    def test_021_v2_soft_duplicate_clause_idempotent(self):
+        self._skip_if_no_weights()
+
+    def test_right_policy_unit_last_by_var_overwrites_polarity(self):
+        self._skip_if_no_weights()
+
+    def test_right_policy_unit_last_by_var_overwrites_polarity_inverse(self):
+        self._skip_if_no_weights()
+
+    def test_right_policy_nonunit_stays_multiset(self):
+        self._skip_if_no_weights()
+
+    def test_023_soft_large_weights_64bit_bounds(self):
+        self._skip_if_no_weights()
+
+    def test_030_assumptions_scope_and_reversion(self):
+        self._skip_if_no_weights()
+
+    def test_060_random_mini_instances_match_bruteforce(self):
+        self._skip_if_no_weights()
+
+    def test_070_incremental_strengthening_never_decreases_cost(self):
+        self._skip_if_no_weights()
+
+    def test_071_incremental_additional_soft_can_only_increase_or_equal(self):
+        self._skip_if_no_weights()
+
+    def test_110_many_redundant_soft_units(self):
+        self._skip_if_no_weights()
+
+    def test_111_soft_clause_length_two(self):
+        self._skip_if_no_weights()
+
+    def test_130_model_val_consistency_multiple_queries(self):
+        self._skip_if_no_weights()
+
+    def test_150_random_campaign_with_bruteforce(self):
+        self._skip_if_no_weights()
+
+    def test_180_add_contradictory_hard_after_optimum(self):
+        self._skip_if_no_weights()
+
+    def test_190_random_sat_skeleton_with_soft_noise(self):
+        self._skip_if_no_weights()
+
+    def test_200_repeated_solve_idempotent(self):
+        self._skip_if_no_weights()
+
+    def test_210_unsat_then_relax_with_soft(self):
+        self._skip_if_no_weights()
+
+    def test_h2b_soft_before_hard_same_relax_var_unifies(self):
+        self._skip_if_no_weights()
+
+    def test_h2c_hard_then_overwrite_soft_same_relax_var(self):
+        self._skip_if_no_weights()
+
+    def test_h2d_two_nonunits_share_same_relax_var_single_cost(self):
+        self._skip_if_no_weights()
+
+    def test_h2e_relax_var_reuses_existing_problem_var_id(self):
+        self._skip_if_no_weights()
+
+    def test_h2f_triple_path_same_relax_var_unifies_and_overwrites(self):
+        self._skip_if_no_weights()
+
+    def test_h3b_driver_duplicates_same_b_from_multiple_paths(self):
+        self._skip_if_no_weights()
+
+    def test_h4a_redundant_excluding_clause_no_cost_drift(self):
+        self._skip_if_no_weights()
+
+    def test_h4b_excluding_on_multiple_bs_do_not_alias(self):
+        self._skip_if_no_weights()
+
+    def test_h5a_irrelevant_vars_padded_no_cost_effect(self):
+        self._skip_if_no_weights()
+
+    def test_h6a_reuse_relax_var_then_soft_unit_does_not_create_duplicate_selector(self):
+        self._skip_if_no_weights()
+
+    def test_h6b_overwrite_one_b_does_not_touch_other_b(self):
+        self._skip_if_no_weights()
+
+    def test_h7_unit_core_on_shared_b_still_overwrites_correctly(self):
+        self._skip_if_no_weights()
+
 
 class TestRC2ReentrantTerminationCallback(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = RC2Reentrant
@@ -1846,11 +1967,6 @@ class TestCGSSTerminationCallback(TestIPAMIRSolverHardcore):
 
 # class TestCGSSPMRESTerminationCallback(TestIPAMIRSolverHardcore):
 #     SOLVER_CLASS = CGSSPMRES
-
-
-
-
-
 
 
 class TestIMaxHSSolverTerminationCallback(TestIPAMIRSolverHardcore):
@@ -1881,8 +1997,10 @@ class TestMaxHSSolverTerminationCallback(TestIPAMIRSolverHardcore):
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("MaxHS rebuild wrapper does not support set_terminate")
 
+
 class TestUWrMaxSATCompSolverTerminationCallback(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = UWrMaxSATCompSolver
+
 
 class TestCASHWMaxSATSolverTerminationCallback(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = CASHWMaxSATSolver
@@ -1898,17 +2016,23 @@ class TestWMaxCDCLSolverTerminationCallback(TestIPAMIRSolverHardcore):
         self.skipTest("WMaxCDCL fake-incremental wrapper does not support set_terminate")
 
     def test_023_soft_large_weights_64bit_bounds(self):
-        self.skipTest("WMaxCDCL backend cannot represent soft weight INT64_MAX distinctly from hard/top weight.")
+        self.skipTest(
+            "WMaxCDCL backend cannot represent soft weight INT64_MAX distinctly from hard/top weight."
+        )
 
 
 class TestSPBMaxSATCFPSIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = SPBMaxSATCFPS
 
     def setUp(self):
-        self.solver = self._wrap_solver(self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5))
+        self.solver = self._wrap_solver(
+            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+        )
 
     def test_024_reported_model_and_cost_self_consistency(self):
-        self.skipTest("SPB-MaxSAT-c-FPS subprocess wrapper may time out on this weighted self-consistency case.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS subprocess wrapper may time out on this weighted self-consistency case."
+        )
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("SPB-MaxSAT-c-FPS subprocess wrapper does not support set_terminate.")
@@ -1920,29 +2044,43 @@ class TestSPBMaxSATCFPSIncomplete(TestIPAMIRSolverHardcore):
         self.skipTest("SPB-MaxSAT-c-FPS is incomplete; real-data optimum tests are not required.")
 
     def test_020_soft_units_competing_weights(self):
-        self.skipTest("SPB-MaxSAT-c-FPS is incomplete and may return non-optimal weighted feasible solutions.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS is incomplete and may return non-optimal weighted feasible solutions."
+        )
 
     def test_030_assumptions_scope_and_reversion(self):
-        self.skipTest("SPB-MaxSAT-c-FPS is incomplete and exact weighted optimum under assumptions is not guaranteed.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS is incomplete and exact weighted optimum under assumptions is not guaranteed."
+        )
 
     def test_060_random_mini_instances_match_bruteforce(self):
-        self.skipTest("SPB-MaxSAT-c-FPS is incomplete; brute-force optimum matching is not required.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS is incomplete; brute-force optimum matching is not required."
+        )
 
     def test_071_incremental_additional_soft_can_only_increase_or_equal(self):
-        self.skipTest("SPB-MaxSAT-c-FPS may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_130_model_val_consistency_multiple_queries(self):
-        self.skipTest("SPB-MaxSAT-c-FPS may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_150_random_campaign_with_bruteforce(self):
-        self.skipTest("SPB-MaxSAT-c-FPS is incomplete; brute-force optimum campaign is not required.")
+        self.skipTest(
+            "SPB-MaxSAT-c-FPS is incomplete; brute-force optimum campaign is not required."
+        )
 
 
 class TestOpenWBOIncIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = OpenWBOInc
 
     def setUp(self):
-        self.solver = self._wrap_solver(self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5))
+        self.solver = self._wrap_solver(
+            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+        )
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("OpenWBOInc subprocess wrapper does not support set_terminate.")
@@ -1955,7 +2093,9 @@ class TestTTOpenWBOIncIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = TTOpenWBOInc
 
     def setUp(self):
-        self.solver = self._wrap_solver(self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5))
+        self.solver = self._wrap_solver(
+            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+        )
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("TTOpenWBOInc subprocess wrapper does not support set_terminate.")
@@ -1968,10 +2108,14 @@ class TestNuWLSCIBRIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = NuWLSCIBR
 
     def setUp(self):
-        self.solver = self._wrap_solver(self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5))
+        self.solver = self._wrap_solver(
+            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+        )
 
     def test_024_reported_model_and_cost_self_consistency(self):
-        self.skipTest("NuWLS-c-IBR subprocess wrapper may crash on this weighted self-consistency case.")
+        self.skipTest(
+            "NuWLS-c-IBR subprocess wrapper may crash on this weighted self-consistency case."
+        )
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("NuWLS-c-IBR subprocess wrapper does not support set_terminate.")
@@ -1980,16 +2124,22 @@ class TestNuWLSCIBRIncomplete(TestIPAMIRSolverHardcore):
         self.skipTest("NuWLS-c-IBR is incomplete; exact weighted optimum is not guaranteed.")
 
     def test_030_assumptions_scope_and_reversion(self):
-        self.skipTest("NuWLS-c-IBR is incomplete; exact weighted optimum under assumptions is not guaranteed.")
+        self.skipTest(
+            "NuWLS-c-IBR is incomplete; exact weighted optimum under assumptions is not guaranteed."
+        )
 
     def test_060_random_mini_instances_match_bruteforce(self):
         self.skipTest("NuWLS-c-IBR is incomplete; brute-force optimum matching is not required.")
 
     def test_071_incremental_additional_soft_can_only_increase_or_equal(self):
-        self.skipTest("NuWLS-c-IBR may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "NuWLS-c-IBR may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_130_model_val_consistency_multiple_queries(self):
-        self.skipTest("NuWLS-c-IBR may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "NuWLS-c-IBR may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_150_random_campaign_with_bruteforce(self):
         self.skipTest("NuWLS-c-IBR is incomplete; brute-force optimum campaign is not required.")
@@ -2095,7 +2245,9 @@ class TestLoandraIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = Loandra
 
     def setUp(self):
-        self.solver = self._wrap_solver(self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5))
+        self.solver = self._wrap_solver(
+            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+        )
 
     def test_040_termination_interrupt_and_raise_flag(self):
         self.skipTest("Loandra subprocess wrapper does not support set_terminate.")
@@ -2147,55 +2299,85 @@ class TestIncompletePortfolioPresetConformance(TestIPAMIRSolverHardcore):
         self.skipTest("Incomplete portfolio preset does not support set_terminate.")
 
     def test_020_soft_units_competing_weights(self):
-        self.skipTest("Incomplete portfolio preset may return non-optimal weighted feasible solutions.")
+        self.skipTest(
+            "Incomplete portfolio preset may return non-optimal weighted feasible solutions."
+        )
 
     def test_030_assumptions_scope_and_reversion(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee exact weighted optimum under assumptions.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee exact weighted optimum under assumptions."
+        )
 
     def test_060_random_mini_instances_match_bruteforce(self):
         self.skipTest("Incomplete portfolio preset is not required to match brute-force optima.")
 
     def test_071_incremental_additional_soft_can_only_increase_or_equal(self):
-        self.skipTest("Incomplete portfolio preset may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "Incomplete portfolio preset may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_130_model_val_consistency_multiple_queries(self):
-        self.skipTest("Incomplete portfolio preset may be interrupted under short test timeout on repeated exact solves.")
+        self.skipTest(
+            "Incomplete portfolio preset may be interrupted under short test timeout on repeated exact solves."
+        )
 
     def test_150_random_campaign_with_bruteforce(self):
         self.skipTest("Incomplete portfolio preset is not required to match brute-force optima.")
 
     def test_100_wcnf_real_instance_1(self):
-        self.skipTest("Incomplete portfolio preset is not required to solve real-data optimum tests.")
+        self.skipTest(
+            "Incomplete portfolio preset is not required to solve real-data optimum tests."
+        )
 
     def test_101_wcnf_real_instance_2(self):
-        self.skipTest("Incomplete portfolio preset is not required to solve real-data optimum tests.")
+        self.skipTest(
+            "Incomplete portfolio preset is not required to solve real-data optimum tests."
+        )
 
     def test_011_hard_unsat_contradiction(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification."
+        )
 
     def test_012_empty_clause_is_unsat(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification."
+        )
 
     def test_031_assumptions_conflict_with_hards(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification."
+        )
 
     def test_140_unsat_forbids_model_and_cost(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification."
+        )
 
     def test_160_wcnf_with_assumptions_perturbation(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT/OPTIMUM classification on perturbed real data.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT/OPTIMUM classification on perturbed real data."
+        )
 
     def test_180_add_contradictory_hard_after_optimum(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification after contradiction.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification after contradiction."
+        )
 
     def test_210_unsat_then_relax_with_soft(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification."
+        )
 
     def test_nonunit_soft_allocates_aux_and_costs_when_clause_false(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification under non-unit soft assumptions.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification under non-unit soft assumptions."
+        )
 
     def test_nonunit_soft_allocates_aux_and_costs_when_clause_false_inverse(self):
-        self.skipTest("Incomplete portfolio preset does not guarantee trusted UNSAT classification under non-unit soft assumptions.")
+        self.skipTest(
+            "Incomplete portfolio preset does not guarantee trusted UNSAT classification under non-unit soft assumptions."
+        )
 
 
 del TestIPAMIRSolverHardcore

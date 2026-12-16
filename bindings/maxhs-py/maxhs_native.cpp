@@ -14,8 +14,8 @@ using Minisat::l_True;
 using Minisat::Lit;
 using Minisat::mkLit;
 struct MaxHSWrapperNative::Impl {
-    Wcnf *f = nullptr;
-    MaxHS::MaxSolver *solver = nullptr;
+    Wcnf* f = nullptr;
+    MaxHS::MaxSolver* solver = nullptr;
     int num_vars = 0;
     bool solved = false;
     int last_status = 60;
@@ -39,7 +39,7 @@ void MaxHSWrapperNative::setNInputVars(int n) {
     if (n > impl_->num_vars)
         impl_->num_vars = n;
 }
-void MaxHSWrapperNative::addClause(const std::vector<int> &cl, std::optional<long long> w) {
+void MaxHSWrapperNative::addClause(const std::vector<int>& cl, std::optional<long long> w) {
     std::vector<Lit> ls;
     for (int x : cl) {
         int v = std::abs(x);
@@ -78,7 +78,7 @@ long long MaxHSWrapperNative::cost() {
 std::vector<int> MaxHSWrapperNative::model() {
     if (!impl_->solved || !impl_->solver)
         return {};
-    const auto &m = impl_->solver->getBestModel();
+    const auto& m = impl_->solver->getBestModel();
     std::vector<int> v;
     for (int i = 0; i < impl_->num_vars; ++i)
         v.push_back(i < (int)m.size() && m[i] == l_True ? i + 1 : -(i + 1));

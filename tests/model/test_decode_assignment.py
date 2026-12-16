@@ -73,6 +73,7 @@ def test_decode_int_prefers_exact_equality_literal_when_present():
 
     eq2 = speed == 2
     # Give contradictory threshold hints on purpose; equality literal should win.
+    m.compile()
     raw = [eq2.id] + [lit.id for lit in speed._threshold_lits]
     dec = m.decode_model(raw)
     assert dec[speed] == 2
@@ -81,6 +82,7 @@ def test_decode_int_prefers_exact_equality_literal_when_present():
 def test_decode_int_fallback_uses_threshold_prefix_count():
     m = Model()
     speed = m.int("speed", lb=0, ub=5)  # compact thresholds count = 4
+    m.compile()
     ts = speed._threshold_lits
 
     # Prefix true count = 3 => decoded value = lb + 3 = 3
@@ -91,6 +93,7 @@ def test_decode_int_fallback_uses_threshold_prefix_count():
 def test_decode_int_fallback_clamps_if_all_thresholds_true():
     m = Model()
     speed = m.int("speed", lb=0, ub=4)  # valid values 0..4
+    m.compile()
     raw = [lit.id for lit in speed._threshold_lits]
     dec = m.decode_model(raw)
     # Invalid raw assignment is clamped by current decode implementation.
@@ -113,6 +116,7 @@ def test_decode_intvector_enumvector_and_intmatrix_shapes():
     # matrix values through threshold prefixes (0,1 / 2,0)
     m00, m01 = mat._grid[0][0], mat._grid[0][1]
     m10, m11 = mat._grid[1][0], mat._grid[1][1]
+    m.compile()
     raw.extend([-lit.id for lit in m00._threshold_lits])  # 0
     raw.extend([m01._threshold_lits[0].id, -m01._threshold_lits[1].id])  # 1
     raw.extend([lit.id for lit in m10._threshold_lits[:2]])  # 2 (all thresholds true for ub=3)
@@ -152,8 +156,8 @@ def test_decode_end_to_end_with_model_solve_on_mixed_types():
 
     # Pin a satisfiable assignment using literals produced by the model layer.
     m &= a
-    m &= (color == "green")
-    m &= (speed == 2)
+    m &= color == "green"
+    m &= speed == 2
     m &= bv[0]
     m &= ~bv[1]
 
@@ -168,10 +172,10 @@ def test_decode_lazy_scale_expr_uses_solved_value_without_realizing():
     m = Model()
     x = m.int("x", lb=0, ub=5)
     y = x.scale(2)
-    m &= (x == 3)
+    m &= x == 3
 
-    hard_before = len(m._hard)
     r = _solve_ok(m)
+    hard_before = len(m._hard)
 
     assert r[y] == 6
     assert len(m._hard) == hard_before
@@ -181,10 +185,10 @@ def test_decode_lazy_floor_div_expr_uses_solved_value_without_realizing():
     m = Model()
     x = m.int("x", lb=0, ub=11)
     q = x // 3
-    m &= (x == 10)
+    m &= x == 10
 
-    hard_before = len(m._hard)
     r = _solve_ok(m)
+    hard_before = len(m._hard)
 
     assert r[q] == 3
     assert len(m._hard) == hard_before
@@ -197,12 +201,12 @@ def test_decode_lazy_max_expr_uses_solved_values_without_realizing():
     mn = xs.min()
     ubv = xs.upper_bound()
     lbv = xs.lower_bound()
-    m &= (xs[0] == 2)
-    m &= (xs[1] == 7)
-    m &= (xs[2] == 4)
+    m &= xs[0] == 2
+    m &= xs[1] == 7
+    m &= xs[2] == 4
 
-    hard_before = len(m._hard)
     r = _solve_ok(m)
+    hard_before = len(m._hard)
 
     assert r[mx] == 7
     assert r[mn] == 2
@@ -215,14 +219,13 @@ def test_decode_multiplexer_int_uses_solved_index_without_realizing():
     m = Model()
     idx = m.int("idx", lb=0, ub=2)
     pick = [10, 20, 30] @ idx
-    m &= (idx == 1)
+    m &= idx == 1
 
-    hard_before = len(m._hard)
     r = _solve_ok(m)
+    hard_before = len(m._hard)
 
     assert r[pick] == 20
     assert len(m._hard) == hard_before
-
 
 
 def test_decode_vector_element_int_uses_solved_index_without_realizing():
@@ -230,13 +233,13 @@ def test_decode_vector_element_int_uses_solved_index_without_realizing():
     vals = m.int_vector("v", length=3, lb=0, ub=9)
     idx = m.int("idx", lb=0, ub=2)
     el = vals[idx]
-    m &= (vals[0] == 2)
-    m &= (vals[1] == 5)
-    m &= (vals[2] == 8)
-    m &= (idx == 2)
+    m &= vals[0] == 2
+    m &= vals[1] == 5
+    m &= vals[2] == 8
+    m &= idx == 2
 
-    hard_before = len(m._hard)
     r = _solve_ok(m)
+    hard_before = len(m._hard)
 
     assert r[el] == 8
     assert len(m._hard) == hard_before
@@ -349,7 +352,9 @@ def test_late_predicates_decode_without_posting_or_solving(kind, value):
     assert first[predicate] is expected
 
 
-@pytest.mark.parametrize("kind", ["floor_div", "modulo", "scale", "max", "min", "sum", "card", "union"])
+@pytest.mark.parametrize(
+    "kind", ["floor_div", "modulo", "scale", "max", "min", "sum", "card", "union"]
+)
 def test_new_materialized_variables_cannot_silently_decode_from_an_older_result(kind):
     m = Model()
     x, y = m.int("x", 0, 10), m.int("y", 0, 10)
@@ -370,6 +375,9 @@ def test_new_materialized_variables_cannot_silently_decode_from_an_older_result(
         "card": selected.card,
         "union": lambda: selected | other,
     }[kind]()
+    # A newly declared symbolic integer is not yet materialized. Compile it
+    # before checking that its new physical IDs cannot decode an older model.
+    m.compile()
     with pytest.raises(ValueError, match="created after"):
         result[target]
     assert result[[x // 3, x % 3, y.scale(-1), x + y]] == [2, 2, -3, 11]
@@ -424,3 +432,19 @@ def test_late_equality_cannot_use_an_old_backend_auxiliary_as_a_decode_hint():
     assert second.ok and second[x] != value
     assert first[x] == value and first[equality] is True
     assert second[equality] is False
+
+
+def test_new_declared_singleton_is_not_a_saved_assignment_constant():
+    m = Model()
+    x = m.int("x", 0, 10)
+    m &= x == 6
+    result = _solve_ok(m)
+    late = m.int("late", 3, 3)
+    derived = m.scale(x, -1)
+    m.compile()
+    assert derived._compact_owner is not None
+    for target in (late, derived):
+        with pytest.raises(ValueError, match="created after"):
+            result[target]
+    assert result[m.as_int(3)] == 3
+    assert result[-x] == -6

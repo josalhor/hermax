@@ -6,8 +6,8 @@ import random
 import pytest
 
 import hermax.model as hm
-import hermax.model.encoders as model_encoders
-from hermax.model.encoders import _EncoderDispatch
+import hermax.model.compilation.encoders as model_encoders
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus
 from hermax.model import Clause, Model, Term
 
@@ -90,7 +90,8 @@ def test_private_extract_multi_int_affine_accepts_full_lift_and_rejects_partial_
     y = m.int("y", 0, 4)
 
     expression = (2 * x) + (3 * y) + 7
-    ok = _EncoderDispatch._extract_multi_int_affine(m, expression._realize_int_terms(m))
+    with m.physical_inspection():
+        ok = _EncoderDispatch._extract_multi_int_affine(m, expression._realize_int_terms(m))
     assert ok is not None
     coeffs, offset = ok
     by_name = {v.name: c for v, c in coeffs}
@@ -228,7 +229,8 @@ def test_private_incremental_route_soft_zero_weight_disables_in_backend():
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
         ref = m.obj.add_soft(a, weight=5)
     s = _PrivateFakeIP()
-    m._inc_state.bind_maxsat(s, {})
+    with m.physical_inspection():
+        m._inc_state.bind_maxsat(s, {})
     sid = ref.soft_ids[0]
     # Ensure mapped in backend first.
     assert sid in m._inc_state.soft_lit_by_id
@@ -378,7 +380,7 @@ def test_objective_add_does_not_scan_existing_soft_entries():
     m &= a
     m &= b
     m.obj.add(a, weight=2)
-    m._soft = NoIteration(m._soft)
+    m._soft_store.rows = NoIteration(m._soft_store.rows)
     m.obj.add(b, weight=3)
-    m._soft = m._soft[:]
+    m._soft_store.rows = m._soft_store.rows[:]
     assert m.solve().cost == 5

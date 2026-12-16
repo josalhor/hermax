@@ -5,7 +5,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import ClauseGroup, IntervalVar, Model
-from hermax.model._integer_views import binary_view_ready
+from hermax.model.integer.views import binary_view_ready
 
 
 def _solve_ok(m: Model):
@@ -27,7 +27,7 @@ def test_interval_construction_creates_start_end_and_enforces_duration_relation(
     assert task.end.lb == 5 and task.end.ub == 24
 
     # Pin start and verify end is forced by the structural equality.
-    m &= (task.start == 7)
+    m &= task.start == 7
     r = _solve_ok(m)
     assert r[task.start] == 7
     assert r[task.end] == 12
@@ -41,6 +41,8 @@ def test_interval_endpoints_share_one_order_encoding():
 
     span = task.start.ub - task.start.lb
     assert span == (task.end.ub - task.end.lb)
+    assert task.start._encoding_pending
+    m.compile()
     ncuts = len(task.start._threshold_lits)
 
     assert task.end._threshold_lits is task.start._threshold_lits
@@ -67,7 +69,8 @@ def test_shifted_endpoint_predicates_reuse_start_predicates(start, duration, wid
 def test_interval_endpoints_reuse_the_same_binary_view(first_endpoint):
     m = Model()
     task = m.interval("job", start=-3, duration=5, end=42)
-    first = getattr(task, first_endpoint)._get_binary_view()
+    with m.physical_inspection():
+        first = getattr(task, first_endpoint)._get_binary_view()
     before = m._next_id, len(m._pending_literal_defs)
     assert task.start._get_binary_view() is first
     assert task.end._get_binary_view() is first
@@ -87,7 +90,8 @@ def test_interval_end_equality_preserves_canonical_integer_ownership():
 def test_shifted_endpoint_binary_readiness_follows_the_shared_owner():
     m = Model()
     task = m.interval("job", start=0, duration=3, end=43)
-    task.start._get_binary_view()
+    with m.physical_inspection():
+        task.start._get_binary_view()
     assert not binary_view_ready(task.end)
     m.to_cnf()
     assert binary_view_ready(task.start)
@@ -103,8 +107,11 @@ def test_shared_interval_endpoints_in_weighted_reified_arithmetic(comparison):
     m &= comparison(2 * a.end - 3 * a.start + b.end, 7).iff(flag)
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for av, bv, fv in itertools.product(range(-2, 3), range(-1, 3), (False, True)):
-            fixed = [m._lit_to_dimacs(lit) for var, value in [(a.start, av), (b.start, bv)]
-                     for lit in var._exact_value_atoms(value)]
+            fixed = [
+                m._lit_to_dimacs(lit)
+                for var, value in [(a.start, av), (b.start, bv)]
+                for lit in var._exact_value_atoms(value)
+            ]
             fixed.append(flag.id if fv else -flag.id)
             assert solver.solve(assumptions=fixed) is (
                 fv == comparison(2 * (av + 3) - 3 * av + bv + 2, 7)
@@ -153,8 +160,8 @@ def test_interval_ends_before_semantics():
     m &= c
 
     # Force a to end at 10 and b to start at 10 (touching allowed).
-    m &= (a.start == 5)
-    m &= (b.start == 10)
+    m &= a.start == 5
+    m &= b.start == 10
     r = _solve_ok(m)
     assert r[a.end] == 10
     assert r[b.start] == 10
@@ -164,8 +171,8 @@ def test_interval_ends_before_semantics():
     a2 = m2.interval("A", start=0, duration=5, end=24)
     b2 = m2.interval("B", start=0, duration=3, end=24)
     m2 &= a2.ends_before(b2)
-    m2 &= (a2.start == 8)   # a2.end = 13
-    m2 &= (b2.start == 12)  # 13 <= 12 false
+    m2 &= a2.start == 8  # a2.end = 13
+    m2 &= b2.start == 12  # 13 <= 12 false
     assert m2.solve().status == "unsat"
 
 
@@ -175,8 +182,8 @@ def test_interval_no_overlap_allows_both_orientations_and_rejects_overlap():
     a1 = m1.interval("A", start=0, duration=5, end=24)
     b1 = m1.interval("B", start=0, duration=3, end=24)
     m1 &= a1.no_overlap(b1)
-    m1 &= (a1.start == 2)   # a1.end = 7
-    m1 &= (b1.start == 7)   # touching okay
+    m1 &= a1.start == 2  # a1.end = 7
+    m1 &= b1.start == 7  # touching okay
     r1 = _solve_ok(m1)
     assert r1[a1.end] == 7
     assert r1[b1.start] == 7
@@ -186,8 +193,8 @@ def test_interval_no_overlap_allows_both_orientations_and_rejects_overlap():
     a2 = m2.interval("A", start=0, duration=5, end=24)
     b2 = m2.interval("B", start=0, duration=3, end=24)
     m2 &= a2.no_overlap(b2)
-    m2 &= (a2.start == 10)  # a2.end = 15
-    m2 &= (b2.start == 7)   # b2.end = 10
+    m2 &= a2.start == 10  # a2.end = 15
+    m2 &= b2.start == 7  # b2.end = 10
     r2 = _solve_ok(m2)
     assert r2[b2.end] == 10
     assert r2[a2.start] == 10
@@ -197,8 +204,8 @@ def test_interval_no_overlap_allows_both_orientations_and_rejects_overlap():
     a3 = m3.interval("A", start=0, duration=5, end=24)
     b3 = m3.interval("B", start=0, duration=3, end=24)
     m3 &= a3.no_overlap(b3)
-    m3 &= (a3.start == 2)  # [2,7]
-    m3 &= (b3.start == 6)  # [6,9] overlaps
+    m3 &= a3.start == 2  # [2,7]
+    m3 &= b3.start == 6  # [6,9] overlaps
     assert m3.solve().status == "unsat"
 
 
@@ -242,6 +249,6 @@ def test_interval_no_overlap_duplicate_deferred_construction_reuses_internal_hel
     assert len(m._hard) >= hard_before
     assert m._top_id() == top_after_first
 
-    m &= (a.start == 0)
-    m &= (b.start == 1)
+    m &= a.start == 0
+    m &= b.start == 1
     assert m.solve().status == "unsat"

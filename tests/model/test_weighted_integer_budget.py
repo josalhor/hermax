@@ -1,4 +1,5 @@
 from hermax.internal import _encoding_policy as policy
+
 """Weighted integer sums retain the original encoder until its budget is hit."""
 import itertools
 import operator
@@ -46,11 +47,7 @@ def test_small_weighted_constraint_retains_original_cnf():
     assert cnf.nv == expected.nv
     assert (
         cnf.clauses
-        == [
-            [-b.id, a.id]
-            for x in xs
-            for a, b in zip(x._threshold_lits, x._threshold_lits[1:])
-        ]
+        == [[-b.id, a.id] for x in xs for a, b in zip(x._threshold_lits, x._threshold_lits[1:])]
         + expected.clauses
     )
 
@@ -58,6 +55,7 @@ def test_small_weighted_constraint_retains_original_cnf():
 def test_reported_equality_switches_to_cached_binary_views():
     model = Model()
     xs = [model.int(name, 0, 100) for name in ["b", "o", "g"]]
+    model.compile()
     model &= 189 * xs[0] + 180 * xs[1] + 175 * xs[2] == 15750
     cnf = model.to_cnf()
     assert all(x._binary_view is not None for x in xs)
@@ -81,6 +79,7 @@ def test_aborted_attempt_is_atomic_and_fallback_is_sound(reason, op):
 
     model = Model()
     xs = [model.int(f"x{i}", lb, lb + 2) for i, lb in enumerate([-2, 1, 0])]
+    model.compile()
     with patch.object(integer_native, "_encode_pb_packed", side_effect=bounded):
         model &= OPS[op](2 * xs[0] - 3 * xs[1] + 5 * xs[2] + 7, 5)
         cnf = model.to_cnf()
@@ -105,9 +104,7 @@ def budget_route(request, monkeypatch):
     from hermax.encoder._integer_sum import weighted
 
     monkeypatch.setattr(policy, "STATE_LIMIT", 1 if request.param == "states" else 0)
-    monkeypatch.setattr(
-        policy, "CLAUSE_LIMIT", 1 if request.param == "clauses" else 0
-    )
+    monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1 if request.param == "clauses" else 0)
     return request.param
 
 
@@ -117,6 +114,7 @@ def test_real_native_budget_routes_signed_shifted_scaled_sums(budget_route, op, 
     for bound in [-8, 1, 4, 12]:
         model = Model()
         xs = [model.int(f"x{i}", lb, lb + 3) for i, lb in enumerate([-2, 1, -1])]
+        model.compile()
         expr = scale * (2 * xs[0] - 3 * xs[1] + 5 * xs[2]) + 2
         model &= OPS[op](expr, scale * bound + 1)
         with Solver(name="g4", bootstrap_with=model.to_cnf().clauses) as solver:
@@ -168,6 +166,7 @@ def test_binary_view_is_shared_with_unit_sum_path_and_defined_once(monkeypatch):
     monkeypatch.setattr(policy, "STATE_LIMIT", 1)
     model = Model()
     xs = [model.int(f"x{i}", 0, 5) for i in range(4)]
+    model.compile()
     model &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] + 7 * xs[3] <= 30
     model.to_cnf()
     views = tuple(x._binary_view for x in xs)
@@ -180,7 +179,9 @@ def test_binary_view_is_shared_with_unit_sum_path_and_defined_once(monkeypatch):
     for view in views:
         for bit in view[:-1]:
             assert bit in model._realized_literal_defs
-            assert all(counts[c] == 1 for c in model._pending_literal_defs[bit].iter_enforcement_dimacs())
+            assert all(
+                counts[c] == 1 for c in model._pending_literal_defs[bit].iter_enforcement_dimacs()
+            )
 
 
 def test_budget_fallback_can_be_added_after_incremental_solver_binding(monkeypatch):
@@ -192,9 +193,11 @@ def test_budget_fallback_can_be_added_after_incremental_solver_binding(monkeypat
     assert model.solve(incremental=True, backend="sat").ok
     assert all(x._binary_view is None for x in xs)
     monkeypatch.setattr(policy, "STATE_LIMIT", 1)
+    model &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] <= 11
+    assert model.solve(incremental=True, backend="sat").ok
+    assert all(x._binary_view is not None for x in xs)
     model &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] <= 9
     assert model.solve(incremental=True, backend="sat").status == "unsat"
-    assert all(x._binary_view is not None for x in xs)
     model.close_incremental()
 
 
@@ -204,9 +207,11 @@ def test_other_native_errors_are_not_silently_treated_as_budget_overflow(monkeyp
 
     model = Model()
     xs = [model.int(f"x{i}", 0, 3) for i in range(3)]
+    model.compile()
     monkeypatch.setattr(integer_native, "_encode_pb_packed", fail)
+    model &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] <= 12
     with pytest.raises(ValueError, match="deliberate native error"):
-        model &= 2 * xs[0] + 3 * xs[1] + 5 * xs[2] <= 12
+        model.compile()
     assert all(x._binary_view is None for x in xs)
 
 
@@ -225,6 +230,7 @@ def test_boolean_and_bivariate_constraints_keep_existing_routes(monkeypatch):
     m = Model()
     x = m.int("x", 0, 3)
     y = m.int("y", 0, 3)
+    m.compile()
     m &= 2 * x + 3 * y <= 7
     m.to_cnf()
     assert x._binary_view is None and y._binary_view is None
@@ -239,6 +245,7 @@ def test_explicit_amo_structure_uses_binary_without_threshold_attempt(monkeypatc
     monkeypatch.setattr(weighted, "encode_thresholds", fail)
     model = Model()
     xs = [model.int(f"x{i}", 0, 3) for i in range(3)]
+    model.compile()
     model &= ((xs[0] >= 1) + (xs[1] >= 1)) <= 1
     # Explicit structural metadata, as supplied by a group encoder.
     model._register_amo_group([(xs[0] >= 1).id, (xs[1] >= 1).id])
@@ -247,9 +254,9 @@ def test_explicit_amo_structure_uses_binary_without_threshold_attempt(monkeypatc
     assert all(x._binary_view is not None for x in xs)
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for vs in itertools.product(range(4), repeat=3):
-            expected = (int(vs[0] >= 1) + int(vs[1] >= 1) <= 1) and 2 * vs[0] + 3 * vs[
-                1
-            ] + 5 * vs[2] <= 10
+            expected = (int(vs[0] >= 1) + int(vs[1] >= 1) <= 1) and 2 * vs[0] + 3 * vs[1] + 5 * vs[
+                2
+            ] <= 10
             assert solver.solve(assumptions=assignment(xs, vs)) == expected
 
 

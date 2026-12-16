@@ -1,4 +1,5 @@
 """Exercise setup.py's cache policy without running package setup or compilers."""
+
 import ast
 from pathlib import Path
 
@@ -11,8 +12,13 @@ def builder():
     if not setup_path.exists():
         pytest.skip("Build source is unavailable in installed-wheel tests")
     tree = ast.parse(setup_path.read_text())
-    tree.body = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))
-                 or isinstance(node, ast.ClassDef) and node.name == "CMakeBuild"]
+    tree.body = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        or isinstance(node, ast.ClassDef)
+        and node.name == "CMakeBuild"
+    ]
     namespace = {"__file__": str(setup_path)}
     exec(compile(tree, str(setup_path), "exec"), namespace)
     return namespace["CMakeBuild"].__new__(namespace["CMakeBuild"])
@@ -59,7 +65,9 @@ def test_cached_archive_is_invalidated_by_source_changes(builder, tmp_path, monk
 
 
 @pytest.mark.parametrize("compiler_type", ["unix", "msvc"])
-def test_regular_extensions_keep_abi_objects_and_toolchains_separate(builder, monkeypatch, tmp_path, compiler_type):
+def test_regular_extensions_keep_abi_objects_and_toolchains_separate(
+    builder, monkeypatch, tmp_path, compiler_type
+):
     from types import SimpleNamespace
     from setuptools.command.build_ext import build_ext
 
@@ -83,8 +91,7 @@ def test_regular_extensions_keep_abi_objects_and_toolchains_separate(builder, mo
     builder._build_regular_extension(ext)
     monkeypatch.setattr(config, "get_config_var", lambda name: "cpython-311-test")
     builder._build_regular_extension(ext)
-    assert directories == [str(tmp_path / "cpython-310-test"),
-                           str(tmp_path / "cpython-311-test")]
+    assert directories == [str(tmp_path / "cpython-310-test"), str(tmp_path / "cpython-311-test")]
     assert calls[0][0][0] == ("/cache/cxx" if compiler_type == "unix" else "original-cxx")
     assert calls[1][0][0] == "original-linker"
     assert builder.build_temp == str(tmp_path)

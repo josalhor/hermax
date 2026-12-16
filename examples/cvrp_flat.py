@@ -9,10 +9,7 @@ capacity = 10
 vehicles = 2
 n = len(demands)
 
-dist = [
-    [int(math.hypot(ax - bx, ay - by) * 10) for bx, by in coords]
-    for ax, ay in coords
-]
+dist = [[int(math.hypot(ax - bx, ay - by) * 10) for bx, by in coords] for ax, ay in coords]
 
 m = Model()
 edge = m.bool_matrix("edge", n, n)

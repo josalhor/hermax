@@ -204,4 +204,3 @@ def test_tier_obj_rejects_float_weight_without_precision():
     a = m.bool("a")
     with pytest.raises((TypeError, ValueError)):
         m.tier_obj.add(a, weight=1.25, tier=0)  # type: ignore[index]
-

@@ -8,48 +8,48 @@
 #include "tt_openwbo_native.h"
 
 typedef struct {
-    PyObject_HEAD TTOpenWBOIncNative *native;
+    PyObject_HEAD TTOpenWBOIncNative* native;
 } PyTTOpenWBOInc;
 static PyTypeObject TTType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void tt_translate() {
     try {
         throw;
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *tt_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* tt_new(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
-    auto *s = (PyTTOpenWBOInc *)t->tp_alloc(t, 0);
+    auto* s = (PyTTOpenWBOInc*)t->tp_alloc(t, 0);
     if (!s)
         return nullptr;
     s->native = nullptr;
     try {
         s->native = new TTOpenWBOIncNative();
     } catch (...) {
-        Py_DECREF((PyObject *)s);
+        Py_DECREF((PyObject*)s);
         tt_translate();
         return nullptr;
     }
-    return (PyObject *)s;
+    return (PyObject*)s;
 }
-static void tt_dealloc(PyTTOpenWBOInc *s) {
+static void tt_dealloc(PyTTOpenWBOInc* s) {
     delete s->native;
     s->native = nullptr;
-    Py_TYPE(s)->tp_free((PyObject *)s);
+    Py_TYPE(s)->tp_free((PyObject*)s);
 }
-static PyObject *tt_newvar(PyTTOpenWBOInc *s, PyObject *) {
+static PyObject* tt_newvar(PyTTOpenWBOInc* s, PyObject*) {
     try {
         return PyLong_FromLong(s->native->new_var());
     } catch (...) {
@@ -57,12 +57,12 @@ static PyObject *tt_newvar(PyTTOpenWBOInc *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *tt_add(PyTTOpenWBOInc *s, PyObject *args, PyObject *kw) {
-    static const char *n[] = {"clause", "weight", nullptr};
+static PyObject* tt_add(PyTTOpenWBOInc* s, PyObject* args, PyObject* kw) {
+    static const char* n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O:addClause", (char **)n, &c, &w))
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O:addClause", (char**)n, &c, &w))
         return nullptr;
-    PyObject *q = PySequence_Fast(c, "clause must be iterable");
+    PyObject* q = PySequence_Fast(c, "clause must be iterable");
     if (!q)
         return nullptr;
     std::vector<int> v;
@@ -102,7 +102,7 @@ static PyObject *tt_add(PyTTOpenWBOInc *s, PyObject *args, PyObject *kw) {
         return nullptr;
     }
 }
-static PyObject *tt_solve(PyTTOpenWBOInc *s, PyObject *) {
+static PyObject* tt_solve(PyTTOpenWBOInc* s, PyObject*) {
     try {
         bool r = false;
         std::exception_ptr e;
@@ -116,7 +116,7 @@ static PyObject *tt_solve(PyTTOpenWBOInc *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *tt_cost(PyTTOpenWBOInc *s, PyObject *) {
+static PyObject* tt_cost(PyTTOpenWBOInc* s, PyObject*) {
     try {
         return PyLong_FromUnsignedLongLong(s->native->cost());
     } catch (...) {
@@ -124,7 +124,7 @@ static PyObject *tt_cost(PyTTOpenWBOInc *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *tt_value(PyTTOpenWBOInc *s, PyObject *o) {
+static PyObject* tt_value(PyTTOpenWBOInc* s, PyObject* o) {
     long x = PyLong_AsLong(o);
     if (x == -1 && PyErr_Occurred())
         return nullptr;
@@ -157,11 +157,11 @@ PyMODINIT_FUNC PyInit_tt_openwbo_inc() {
     TTType.tp_methods = tt_methods;
     if (PyType_Ready(&TTType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&tt_module);
+    PyObject* m = PyModule_Create(&tt_module);
     if (!m)
         return nullptr;
     Py_INCREF(&TTType);
-    if (PyModule_AddObject(m, "TTOpenWBOInc", (PyObject *)&TTType) < 0) {
+    if (PyModule_AddObject(m, "TTOpenWBOInc", (PyObject*)&TTType) < 0) {
         Py_DECREF(&TTType);
         Py_DECREF(m);
         return nullptr;

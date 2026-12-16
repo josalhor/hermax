@@ -9,8 +9,7 @@ from hermax.model import Model
 def _feasible(starts, durations, demands, capacity):
     times = {t for s, d in zip(starts, durations) for t in range(s, s + d)}
     return all(
-        sum(r for s, d, r in zip(starts, durations, demands) if s <= t < s + d)
-        <= capacity
+        sum(r for s, d, r in zip(starts, durations, demands) if s <= t < s + d) <= capacity
         for t in times
     )
 
@@ -21,9 +20,7 @@ def _feasible(starts, durations, demands, capacity):
     "durations,demands,capacity",
     [([2, 2], [2, 2], 3), ([0, 2], [9, 1], 0), ([1, 2], [0, 1], 1)],
 )
-def test_cumulative_composition_truth_table(
-    backend, mode, durations, demands, capacity
-):
+def test_cumulative_composition_truth_table(backend, mode, durations, demands, capacity):
     m = Model()
     starts = m.int_vector("s", 2, -1, 1)
     flag = m.bool("flag")

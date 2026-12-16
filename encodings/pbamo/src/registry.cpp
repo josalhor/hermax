@@ -37,4 +37,4 @@ std::vector<std::string> available_encoders() {
     return {"mdd", "gswc", "ggpw", "glpw", "gmto", "rggt"};
 }
 
-}  // namespace structuredpb
+} // namespace structuredpb

@@ -51,7 +51,9 @@ def test_comparators_are_normalized_and_in_range():
 
 def test_network_is_deterministic():
     assert batcher_odd_even_sorting_network(13) == batcher_odd_even_sorting_network(13)
-    assert batcher_odd_even_sorting_network_layers(13) == batcher_odd_even_sorting_network_layers(13)
+    assert batcher_odd_even_sorting_network_layers(13) == batcher_odd_even_sorting_network_layers(
+        13
+    )
 
 
 def test_layers_have_no_wire_conflicts():
@@ -73,7 +75,9 @@ def test_flattened_layers_is_valid_topological_reordering():
         assert len(flat) == len(batcher_odd_even_sorting_network(n))
         for _ in range(10):
             xs = [rng.randrange(-30, 31) for _ in range(n)]
-            assert apply_sorting_network(xs, flat) == apply_sorting_network(xs, batcher_odd_even_sorting_network(n))
+            assert apply_sorting_network(xs, flat) == apply_sorting_network(
+                xs, batcher_odd_even_sorting_network(n)
+            )
 
 
 def test_apply_network_does_not_mutate_input():

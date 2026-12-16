@@ -7,7 +7,9 @@ from hermax.model import Model
 SEED = 1337
 
 
-def _build_expr_from_spec(model: Model, vars_map: dict[str, object], terms_spec: list[tuple[int, str, bool]]):
+def _build_expr_from_spec(
+    model: Model, vars_map: dict[str, object], terms_spec: list[tuple[int, str, bool]]
+):
     expr = 0
     for coeff, name, positive in terms_spec:
         lit = vars_map[name]
@@ -19,15 +21,15 @@ def _build_expr_from_spec(model: Model, vars_map: dict[str, object], terms_spec:
 
 def _apply_compare(model: Model, expr, op: str, bound: int):
     if op == "<=":
-        model &= (expr <= bound)
+        model &= expr <= bound
     elif op == "<":
-        model &= (expr < bound)
+        model &= expr < bound
     elif op == ">=":
-        model &= (expr >= bound)
+        model &= expr >= bound
     elif op == ">":
-        model &= (expr > bound)
+        model &= expr > bound
     elif op == "==":
-        model &= (expr == bound)
+        model &= expr == bound
     else:
         raise ValueError(op)
 
@@ -38,7 +40,9 @@ def _lit_value(assignment: dict[str, bool], name: str, positive: bool) -> int:
 
 
 def _expr_value(assignment: dict[str, bool], terms_spec: list[tuple[int, str, bool]]) -> int:
-    return sum(int(coeff) * _lit_value(assignment, name, positive) for coeff, name, positive in terms_spec)
+    return sum(
+        int(coeff) * _lit_value(assignment, name, positive) for coeff, name, positive in terms_spec
+    )
 
 
 def _compare_value(lhs: int, op: str, rhs: int) -> bool:
@@ -55,15 +59,22 @@ def _compare_value(lhs: int, op: str, rhs: int) -> bool:
     raise ValueError(op)
 
 
-def _bruteforce_sat(var_names: list[str], constraints_spec: list[tuple[list[tuple[int, str, bool]], str, int]]) -> bool:
+def _bruteforce_sat(
+    var_names: list[str], constraints_spec: list[tuple[list[tuple[int, str, bool]], str, int]]
+) -> bool:
     for bits in itertools.product([False, True], repeat=len(var_names)):
         asg = dict(zip(var_names, bits))
-        if all(_compare_value(_expr_value(asg, terms), op, bound) for terms, op, bound in constraints_spec):
+        if all(
+            _compare_value(_expr_value(asg, terms), op, bound)
+            for terms, op, bound in constraints_spec
+        ):
             return True
     return False
 
 
-def _random_terms(rng: random.Random, var_names: list[str], *, max_terms: int, coeff_choices: list[int]):
+def _random_terms(
+    rng: random.Random, var_names: list[str], *, max_terms: int, coeff_choices: list[int]
+):
     n_terms = rng.randint(1, max_terms)
     terms: list[tuple[int, str, bool]] = []
     for _ in range(n_terms):
@@ -161,7 +172,7 @@ def test_random_normalization_regressions_cancellation_and_merging_hold_semantic
         vars_map = {name: m.bool(name) for name in var_names}
         e1 = _build_expr_from_spec(m, vars_map, terms1)
         e2 = _build_expr_from_spec(m, vars_map, terms2)
-        m &= (e1 == e2)
+        m &= e1 == e2
 
         r = m.solve()
         assert r.ok, f"normalization equality should be satisfiable, got status={r.status}"

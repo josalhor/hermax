@@ -98,9 +98,10 @@ def test_obj_add_pbexpr_realizes_lazy_int_terms_inside_expression():
     expr = q + 2
     top_before = m._top_id()
     m.obj += expr
-    # Realization may allocate the quotient IntVar and links.
-    assert m._top_id() > top_before
+    assert m._top_id() == top_before and x._encoding_pending
+    assert q._realized is None
     r = _solve_ok(m)
+    assert m._top_id() > top_before
     # All three values have the same optimal quotient; do not depend on
     # the encoding or solver's choice among equivalent optimal assignments.
     assert r[x] in {0, 1, 2}
@@ -132,9 +133,9 @@ def test_obj_add_pbexpr_exact_cost_matches_bruteforce_small_bools():
         c = m.bool("c")
         expr = 7 + 2 * a + (-3) * b + c
         m.obj += 2 * expr
-        m &= (a if aval else ~a)
-        m &= (b if bval else ~b)
-        m &= (c if cval else ~c)
+        m &= a if aval else ~a
+        m &= b if bval else ~b
+        m &= c if cval else ~c
         r = _solve_ok(m)
         realized = expr._realize_int_terms(m)
         expect = 2 * _value_pbexpr(

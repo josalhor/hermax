@@ -29,9 +29,11 @@ def test_integer_membership_preserves_boolean_contexts(path, mode, allowed):
         return
     if mode == "gated_iff":
         condition = condition.only_if(gate)
-    model &= condition if mode == "post" else getattr(
-        condition, "iff" if mode == "gated_iff" else mode
-    )(flag)
+    model &= (
+        condition
+        if mode == "post"
+        else getattr(condition, "iff" if mode == "gated_iff" else mode)(flag)
+    )
     with Solver(bootstrap_with=model.to_cnf().clauses) as solver:
         for value, f, g in itertools.product(range(3, 9), [False, True], [False, True]):
             expected = value in allowed
@@ -53,6 +55,7 @@ def test_integer_membership_excludes_whole_gaps_without_helpers(path):
     model = Model()
     model.set_integer_binary_threshold(None)
     x = model.int("x", 0, 1000)
+    model.compile()
     before = model._top_id(), len(model._hard)
     model &= _membership(model, x, range(200, 801), path)
     formula = model.to_cnf()

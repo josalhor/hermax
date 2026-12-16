@@ -11,15 +11,15 @@ namespace {
 class ModelAccessOBV : public OBV {
   public:
     using OBV::OBV;
-    vec<lbool> &exposed() { return model; }
+    vec<lbool>& exposed() { return model; }
 };
 class ModelAccessLinear : public LinearSUClustering {
   public:
     using LinearSUClustering::LinearSUClustering;
-    vec<lbool> &exposed() { return model; }
+    vec<lbool>& exposed() { return model; }
 };
 enum class Kind { Obv, Linear };
-void apply_defaults(MaxSATFormula *f) {
+void apply_defaults(MaxSATFormula* f) {
     Torc::Instance()->SetMsVerbosity(0);
     Torc::Instance()->SetPrintEveryModel(0);
     if (!f)
@@ -49,8 +49,8 @@ void apply_defaults(MaxSATFormula *f) {
 }
 } // namespace
 struct TTOpenWBOIncNative::Impl {
-    MaxSATFormulaExtended *formula = new MaxSATFormulaExtended();
-    MaxSAT *solver = nullptr;
+    MaxSATFormulaExtended* formula = new MaxSATFormulaExtended();
+    MaxSAT* solver = nullptr;
     bool transferred = false;
     Kind kind = Kind::Obv;
     ~Impl() {
@@ -58,10 +58,10 @@ struct TTOpenWBOIncNative::Impl {
             delete formula;
         delete solver;
     }
-    vec<lbool> &model() {
+    vec<lbool>& model() {
         if (kind == Kind::Obv)
-            return static_cast<ModelAccessOBV *>(solver)->exposed();
-        return static_cast<ModelAccessLinear *>(solver)->exposed();
+            return static_cast<ModelAccessOBV*>(solver)->exposed();
+        return static_cast<ModelAccessLinear*>(solver)->exposed();
     }
 };
 TTOpenWBOIncNative::TTOpenWBOIncNative() : impl_(new Impl()) {}
@@ -72,7 +72,7 @@ int TTOpenWBOIncNative::new_var() {
     impl_->formula->newVar();
     return impl_->formula->nVars();
 }
-void TTOpenWBOIncNative::add_clause(const std::vector<int> &c, bool soft, long long weight) {
+void TTOpenWBOIncNative::add_clause(const std::vector<int>& c, bool soft, long long weight) {
     if (impl_->transferred)
         throw std::runtime_error("formula already loaded");
     vec<Lit> lits;
@@ -110,7 +110,7 @@ bool TTOpenWBOIncNative::solve() {
         }
         impl_->solver->loadFormula(impl_->formula);
         if (impl_->formula->getProblemType() != _UNWEIGHTED_)
-            static_cast<ModelAccessLinear *>(impl_->solver)->initializeCluster();
+            static_cast<ModelAccessLinear*>(impl_->solver)->initializeCluster();
         impl_->solver->setPrintModel(true);
         impl_->transferred = true;
     }

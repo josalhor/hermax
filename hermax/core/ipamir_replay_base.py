@@ -22,11 +22,11 @@ class ReplaySolveResult:
 
 
 class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
-
     # Non-unit soft policy:
     # - "store": keep as weighted non-unit in _soft_nonunit
     # - "relax": rewrite via add_soft_relaxed with a fresh relax var
     nonunit_soft_policy: str = "store"
+
     def __init__(self, formula: Optional[WCNF] = None, *args, **kwargs):
         formula = normalize_wcnf_formula(formula)
         super().__init__(formula, *args, **kwargs)
@@ -83,9 +83,7 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
 
     def _validate_weight_capability(self, weight: int | float) -> None:
         if isinstance(weight, float) and not self.supports_float_weights:
-            raise TypeError(
-                f"{self.signature()} does not support floating-point weights."
-            )
+            raise TypeError(f"{self.signature()} does not support floating-point weights.")
 
     def add_soft_unit(self, lit: int, weight: int | float) -> None:
         w = self._normalize_positive_weight(weight)

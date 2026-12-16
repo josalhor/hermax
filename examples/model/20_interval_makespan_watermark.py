@@ -23,4 +23,3 @@ print("A =", r[a])
 print("B =", r[b])
 print("C =", r[c])
 print("makespan =", r[makespan])
-
