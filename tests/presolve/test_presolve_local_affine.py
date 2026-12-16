@@ -4,7 +4,13 @@ import operator
 import random
 
 import test_arithmetic  # Load the solver-free package.
-from _presolve_test_target.local_affine import simplify_affine
+from _presolve_test_target.queries import simplify_affine as query_simplify
+from test_arithmetic import Domain
+
+
+def simplify_affine(terms, op, rhs):
+    return query_simplify(tuple((i, a) for i, a, _, _ in terms),
+                          {i: Domain(l, u) for i, _, l, u in terms}, op, rhs)
 
 
 OPS = {"<=": operator.le, "<": operator.lt, ">=": operator.ge,

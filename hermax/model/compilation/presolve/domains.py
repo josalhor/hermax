@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from math import gcd
 
-from .kernels import align_interval, linear_congruence
+from .kernels import align_interval, linear_congruence, isolate, covers_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +85,12 @@ class Domain:
                 vals = None
         result = Domain(lo, hi, vals, m if lo != hi else 1)
         return self if result == self else result
+
+    def preimage(self, a, b, lo, hi):
+        if not a:
+            return self if covers_bounds(b, b, lo, hi) else None
+        return self.intersect(*isolate(a, None if lo is None else lo-b,
+                                      None if hi is None else hi-b))
 
     def small_domain(self, cap=256):
         """Compiler-facing view. Large progressions retain only their hull."""

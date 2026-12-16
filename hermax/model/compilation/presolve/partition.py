@@ -10,7 +10,7 @@ from math import gcd
 
 from .engine import Row, Domain, Engine, Exhausted
 from .guarded import GuardedRow, valid_partition
-from .kernels import Budget, isolate, linear_congruence, residual_bounds
+from .kernels import Budget, isolate, linear_congruence, box_parts, residuals
 
 
 @dataclass(frozen=True)
@@ -48,11 +48,7 @@ class Segment:
         return self if rank == self.rank else Segment(self.case, self.x, self.y, rank)
 
     def restrict(self, c, d, L, U):
-        k, b = self.form(c, d)
-        if not k:
-            return self if (L is None or b >= L) and (U is None or b <= U) else None
-        return self.with_rank(self.rank.intersect(*isolate(
-            k, None if L is None else L-b, None if U is None else U-b)))
+        return self.with_rank(self.rank.preimage(*self.form(c, d), L, U))
 
     def restrict_progressions(self, x, y):
         rank = self.rank
@@ -373,23 +369,16 @@ class PartitionEngine(Budget):
                 self.conflict = True
                 return
             vals, lo, hi = self._project_block(j, co[u], co[v])
-            parts.append((j, vals, lo, hi))
+            parts.append(((j, vals), lo, hi))
             used.update((u, v))
-        for i, a in r.a:
-            if i not in used:
-                d = self.d[i]
-                lo, hi = sorted((a*d.lo, a*d.hi))
-                parts.append((None, (i, a), lo, hi))
+        parts.extend(((None, key), lo, hi) for key, lo, hi in
+                     box_parts(((i, a) for i, a in r.a if i not in used), self.d))
         self.tick(len(parts))
-        mn = sum(p[2] for p in parts)
-        mx = sum(p[3] for p in parts)
-        if (r.lo is not None and mx < r.lo) or (r.hi is not None and mn > r.hi):
+        proposals = residuals(r, parts)
+        if proposals is None:
             self.conflict = True
             return
-        for j, vals, lo, hi in parts:
-            L, U = residual_bounds(r.lo, r.hi, mn, mx, lo, hi)
-            if (L is None or L <= lo) and (U is None or U >= hi):
-                continue
+        for (j, vals), L, U in proposals:
             if j is None:
                 self._restrict_singleton(*vals, L, U)
             else:

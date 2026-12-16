@@ -66,6 +66,53 @@ class ArithmeticTests(unittest.TestCase):
                 assert_sound(self, e.d, e.conflict, worlds)
                 self.assertLessEqual(e.work, work)
 
+    def test_rank_congruence_maps_back_to_original_coordinates(self):
+        ds = [Domain(0, 60, step=2), Domain(0, 60, step=3)]
+        row = eq({0: 1, 1: 1}, 35)
+        expected = [w for w in product(*(d.small(100) for d in ds)) if row.holds(w)]
+        for work in (0, 20, 100, 10000):
+            e = Engine(ds, progressions=True, work=work)
+            e.learn(row)
+            e.saturate()
+            assert_sound(self, e.d, e.conflict, expected)
+        self.assertEqual(e.d[0].small(100), tuple(w[0] for w in expected))
+        self.assertEqual(e.d[0].step, 6)
+
+    def test_permutation_activity_bounds_external_variable(self):
+        ds = [Domain(0, 3)]*4 + [Domain(-100, 100)]
+        e = Engine(ds, graph=False)
+        e.add_distinct(range(4))
+        e.learn(eq({0: 2, 1: 3, 2: 5, 3: 7, 4: -1}, 0))
+        e.saturate()
+        self.assertFalse(e.conflict)
+        self.assertEqual((e.d[4].lo, e.d[4].hi), (17, 34))
+
+    def test_permutation_activity_detects_impossible_weighted_row(self):
+        e = Engine([Domain(0, 3)]*4, graph=False)
+        e.add_distinct(range(4))
+        e.learn(eq({0: 2, 1: 3, 2: 5, 3: 7}, 35))
+        self.assertTrue(e.saturate().conflict)
+
+    def test_mixed_permutation_rows_sound(self):
+        from itertools import permutations
+        rng = random.Random(938)
+        for _ in range(120):
+            n = rng.randrange(3, 6)
+            values = tuple(sorted(rng.sample(range(-8, 9), n)))
+            ds = [Domain.finite(values)]*n + [Domain(-10, 10)]
+            terms = [(i, rng.randint(-4, 4)) for i in range(n)] + [(n, rng.choice((-3, -1, 1, 2)))]
+            lo = rng.randrange(-20, 20)
+            row = Row.make(terms, lo, lo+rng.randrange(8))
+            worlds = [(*w, z) for w in permutations(values) for z in range(-10, 11)
+                      if row.holds((*w, z))]
+            for work in (0, 50, 500, 10000):
+                e = Engine(ds, graph=False, work=work)
+                e.add_distinct(range(n))
+                e.learn(row)
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, worlds)
+                self.assertLessEqual(e.work, work)
+
     def test_progressions_and_finite_relations_share_exact_domains(self):
         n = 10**12
         ds = [Domain(0, 10*n), Domain(0, n), Domain(0, n),
