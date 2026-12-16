@@ -345,7 +345,7 @@ class Facts:
         An entire relation is selected or omitted. Three frontier layers
         preserve a small locality radius without scanning unrelated history.
         """
-        tables, distinct = [], []
+        relations = []
         seen = set()
         frontier = sorted(atoms)
         work = 0
@@ -364,7 +364,7 @@ class Facts:
             for i in frontier:
                 for key in chain(self._relation_incidence.get(i, ()), pending_index.get(i, ())):
                     if work >= limit:
-                        return tables, distinct, work
+                        return relations, work
                     work += 1
                     if key in seen:
                         continue
@@ -373,12 +373,9 @@ class Facts:
                                       else (pending_distinct[key-base], None))
                     cost = len(members) + (0 if pairs is None else len(pairs))
                     if work + cost > limit:
-                        return tables, distinct, work
+                        return relations, work
                     work += cost
-                    if pairs is None:
-                        distinct.append(members)
-                    else:
-                        tables.append((*members, pairs))
+                    relations.append((members, pairs))
                     for j in members:
                         if j not in atoms:
                             next_atoms.add(j)
@@ -386,7 +383,7 @@ class Facts:
             if not next_atoms:
                 break
             frontier = sorted(next_atoms)
-        return tables, distinct, work
+        return relations, work
 
     def record_internal(self, i):
         self.internal.add(i)
@@ -454,10 +451,9 @@ class Facts:
         # Optional definition graph: only explicit registered relations.
         # Eager uses the same passes, with a much smaller budget.
         # No guessing of nonlinear definitions from SAT clauses.
-        tables = []
-        distinct = []
+        relations = ()
         if policy.finite and work:
-            tables, distinct, relwork = self._select_relations(
+            relations, relwork = self._select_relations(
                 atoms, min(policy.max_terms, work // 4), pending_distinct,
             )
             stats["relation_work"] = relwork
@@ -490,10 +486,8 @@ class Facts:
         )
         for r in rows:
             en.learn(r)
-        for x, y, p in tables:
-            en.add_table(ren[x], ren[y], p)
-        for v in distinct:
-            en.add_distinct(ren[i] for i in v)
+        for members, tuples in relations:
+            en.add_relation((ren[i] for i in members), tuples)
         derived = []
         if policy.projection and work:
             p, ps = project_equalities(

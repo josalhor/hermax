@@ -113,6 +113,65 @@ class ArithmeticTests(unittest.TestCase):
                 assert_sound(self, e.d, e.conflict, worlds)
                 self.assertLessEqual(e.work, work)
 
+    def test_disjoint_tables_combine_activity(self):
+        ds = [Domain(0, 3)]*4 + [Domain(0, 12)]
+        e = Engine(ds, graph=False)
+        e.add_table(0, 1, tuple((i, 3-i) for i in range(4)))
+        e.add_table(2, 3, tuple((i, 3-i) for i in range(4)))
+        e.learn(eq({0: 1, 1: 1, 2: 1, 3: 1, 4: -1}, 0))
+        self.assertFalse(e.saturate().conflict)
+        self.assertEqual(e.d[4].lo, 6)
+        self.assertEqual(e.d[4].hi, 6)
+
+    def test_joined_functions_filter_exact_support(self):
+        ds = [Domain(0, 6)]*3
+        f = (0, 2, 1, 4, 3, 6, 5)
+        g = (5, 4, 3, 2, 1, 0, 6)
+        e = Engine(ds, graph=False)
+        e.add_table(0, 1, enumerate(f))
+        e.add_table(0, 2, enumerate(g))
+        e.learn(eq({1: 1, 2: 1}, 6))
+        self.assertFalse(e.saturate().conflict)
+        self.assertEqual(e.d[0].small(10), (1, 3, 5))
+        self.assertEqual(e.d[1].small(10), (2, 4, 6))
+        self.assertEqual(e.d[2].small(10), (0, 2, 4))
+
+    def test_nary_relation_and_shared_key_soundness(self):
+        rng = random.Random(901)
+        universe = tuple(product(range(-2, 3), repeat=3))
+        for _ in range(100):
+            ds = [Domain.finite(rng.sample(range(-2, 3), rng.randint(1, 5))) for _ in range(4)]
+            table = tuple(rng.sample(universe, rng.randrange(1, 30)))
+            function = tuple((x, rng.randrange(-2, 3)) for x in range(-2, 3))
+            if rng.randrange(2):
+                table = tuple((x, rng.randrange(-2, 3), rng.randrange(-2, 3))
+                              for x in range(-2, 3))
+            rows = []
+            for j in range(2):
+                lo = rng.randrange(-6, 7)
+                rows.append(Row.make({i: rng.randrange(-3, 4) for i in range(4)},
+                                     lo, lo+rng.randrange(5)))
+            good = [w for w in worlds(ds) if w[:3] in table and (w[0], w[3]) in function
+                    and all(r.holds(w) for r in rows)]
+            for work in (0, 20, 100, 1000, 10000):
+                e = Engine(ds, graph=False, work=work)
+                e.add_relation((0, 1, 2), table)
+                e.add_table(0, 3, function)
+                for r in rows:
+                    e.learn(r)
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, good)
+                self.assertLessEqual(e.work, work)
+
+    def test_relation_with_repeated_member(self):
+        for pairs, expected in ((((0, 1), (2, 2)), (2,)), (((0, 1),), ())):
+            e = Engine([Domain(0, 2)])
+            e.add_table(0, 0, pairs)
+            e.saturate()
+            self.assertEqual(e.conflict, not expected)
+            if expected:
+                self.assertEqual(e.d[0].small(10), expected)
+
     def test_progressions_and_finite_relations_share_exact_domains(self):
         n = 10**12
         ds = [Domain(0, 10*n), Domain(0, n), Domain(0, n),

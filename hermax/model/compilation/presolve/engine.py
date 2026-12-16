@@ -7,7 +7,7 @@ The engine does not mutate an encoder or emit CNF. Batch transforms are separate
 
 from dataclasses import dataclass
 from math import gcd
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, defaultdict
 from .domains import Domain
 from .queries import interval_bounds, classify, WitnessBounds
 
@@ -89,6 +89,7 @@ class Engine(Budget):
         self.rows = {}
         self.tables = []
         self.distinct = []
+        self._table_index = None
         self.rounds = rounds
         super().__init__(work)
         self.domain_cap = domain_cap
@@ -151,10 +152,28 @@ class Engine(Budget):
         """Trusted exact binary relation (e.g. existing piecewise definition), not arbitrary learned fact.
         Large tables are left to ordinary encoders. Explicit table cost is charged in saturation.
         """
-        pairs = tuple(pairs)
-        if len(pairs) <= self.domain_cap:
-            self.tables.append((x, y, pairs))
-            self.version += 1
+        self.add_relation((x, y), pairs)
+
+    def add_relation(self, members, tuples):
+        """Same relation record as committed history; None denotes AllDifferent."""
+        if tuples is None:
+            self.add_distinct(members)
+            return
+        members, tuples = tuple(members), tuple(map(tuple, tuples))
+        if not members or len(members) > 16 or len(tuples) > self.domain_cap:
+            return
+        if any(len(t) != len(members) for t in tuples):
+            raise ValueError("invalid finite relation arity")
+        if len(set(members)) != len(members):
+            columns = tuple(dict.fromkeys(members))
+            positions = [members.index(i) for i in columns]
+            aliases = tuple(members.index(i) for i in members)
+            tuples = tuple(t for t in tuples if all(t[j] == t[k] for j, k in enumerate(aliases)))
+            tuples = tuple(tuple(t[j] for j in positions) for t in tuples)
+            members = columns
+        self.tables.append((members, tuples))
+        self._table_index = None
+        self.version += 1
 
     def add_distinct(self, variables):
         """Existing hard AllDifferent fact; bounded finite-domain consequences."""
@@ -249,14 +268,20 @@ class Engine(Budget):
         lo, hi = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
         parts = [*box_parts(((i, a) for i, a in row.a if i not in members), self.d),
                  (None, lo, hi)]
+        self._propagate_parts(row, parts, "permutation activity")
+
+    def _propagate_parts(self, row, parts, why, restrict=None):
         proposals = residuals(row, parts)
         if proposals is None:
-            self.fail(("permutation activity", row))
+            self.fail((why, row))
             return
-        for key, L, U in proposals:
+        for key, lo, hi in proposals:
             if key is not None:
-                i, a = key
-                self.set_domain(i, *isolate(a, L, U), why=("permutation activity", row))
+                if restrict is not None and isinstance(key, int):
+                    restrict(key, lo, hi)
+                else:
+                    i, a = key
+                    self.set_domain(i, *isolate(a, lo, hi), why=(why, row))
                 if self.conflict:
                     return
 
@@ -345,14 +370,9 @@ class Engine(Budget):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
             self.fail(('gcd', r))
             return
-        proposals = residuals(r, box_parts(r.a, self.d))
-        if proposals is None:
-            self.fail(('activity', r))
+        self._propagate_parts(r, box_parts(r.a, self.d), "activity")
+        if self.conflict:
             return
-        for (i, a), lo, hi in proposals:
-            self.set_domain(i, *isolate(a, lo, hi), why=r)
-            if self.conflict:
-                return
         # In rank coordinates x = origin + step*k, the other coefficients
         # describe exactly the same modular query. Ordinary intervals use step 1.
         terms = r.a
@@ -410,30 +430,104 @@ class Engine(Budget):
                     y, rem = divmod(r.lo - a * x, b)
                     if rem == 0 and dj.lo <= y <= dj.hi and (y-dj.lo) % dj.step == 0 and (other is None or y in other):
                         p.append((x, y))
-                self._pair_support(i, j, p, ('binary', r))
+                self._support((i, j), p, ('binary', r))
 
-    def _table(self, x, y, pairs):
-        self.tick(len(pairs) + self.d[x].size if self.d[x].vals is not None else len(pairs))
-        dx, dy = self.d[x], self.d[y]
-        xs = None if dx.vals is None else set(dx.vals)
-        ys = None if dy.vals is None else set(dy.vals)
-        self.tick(len(ys) if ys is not None else 0)
-        p = [
-            (a, b)
-            for a, b in pairs
-            if dx.lo <= a <= dx.hi
-            and dy.lo <= b <= dy.hi
-            and (a-dx.lo) % dx.step == 0
-            and (b-dy.lo) % dy.step == 0
-            and (xs is None or a in xs)
-            and (ys is None or b in ys)
-            and (x != y or a == b)
-        ]
-        self._pair_support(x, y, p, ("table", x, y))
+    def _support(self, members, tuples, why):
+        for i, column in zip(members, zip(*tuples)):
+            self.set_domain(i, vals=column, why=why)
+            if self.conflict:
+                return
+        if not tuples:
+            self.fail(why)
 
-    def _pair_support(self, x, y, pairs, why):
-        self.set_domain(x, vals=[a for a, b in pairs], why=why)
-        self.set_domain(y, vals=[b for a, b in pairs], why=why)
+    def _prepare_tables(self):
+        if self._table_index is not None:
+            return
+        merged, groups = [], {}
+        for members, tuples in self.tables:
+            self.tick(len(members) + len(tuples))
+            key = members[0]
+            prev = groups.get(key)
+            data = {t[0]: t[1:] for t in tuples}
+            if len(data) == len(tuples):
+                if prev is not None:
+                    old_members, old_tuples = merged[prev]
+                    if (len(old_members)+len(members) <= 17
+                            and set(old_members[1:]).isdisjoint(members[1:])):
+                        self.tick(len(old_members)*len(old_tuples) + len(members)*len(tuples))
+                        merged[prev] = (old_members+members[1:],
+                            tuple(t+data[t[0]] for t in old_tuples if t[0] in data))
+                        continue
+                groups[key] = len(merged)
+            merged.append((members, tuples))
+        index = defaultdict(list)
+        for k, (members, _) in enumerate(merged):
+            self.tick(len(members))
+            for i in members:
+                index[i].append(k)
+        self.tables, self._table_index = merged, index
+
+    def _table(self, k):
+        members, tuples = self.tables[k]
+        ds = [self.d[i] for i in members]
+        self.tick(len(tuples)*len(members) + sum(len(d.vals or ()) for d in ds))
+        explicit = [None if d.vals is None else set(d.vals) for d in ds]
+        out = tuple(t for t in tuples if all(
+            d.lo <= v <= d.hi and (v-d.lo) % d.step == 0 and
+            (vs is None or v in vs) for d, v, vs in zip(ds, t, explicit)))
+        self._restrict_table(k, out, ("table", members))
+
+    def _restrict_table(self, k, tuples, why):
+        members, old = self.tables[k]
+        if len(tuples) < len(old):
+            self.tables[k] = members, tuples
+            self.version += 1
+        self._support(members, tuples, why)
+
+    def _table_activity(self):
+        """Disjoint finite relation projections of affine rows.
+
+        Relations are private to this engine, including derived restrictions.
+        No filtered tuple set becomes a committed premise for row deletion.
+        """
+        for row in self.rows.values():
+            self.tick(1 + len(row.a))
+            if len(row.a) < 2:
+                continue
+            co = dict(row.a)
+            used, seen, parts, projections = set(), set(), [], {}
+            for i, _ in row.a:
+                if i in used:
+                    continue
+                for k in self._table_index.get(i, ()):
+                    self.tick()
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    members, tuples = self.tables[k]
+                    if (not used.isdisjoint(members) or
+                        sum(j in co for j in members) < 2):
+                        continue
+                    self.tick(len(members)*(1+len(tuples)))
+                    weights = tuple(co.get(j, 0) for j in members)
+                    values = [sum(a*v for a, v in zip(weights, t)) for t in tuples]
+                    projections[k] = values
+                    parts.append((k, min(values), max(values)))
+                    used.update(members)
+                    break
+            if not parts:
+                continue
+            parts.extend(box_parts(((i, a) for i, a in row.a if i not in used), self.d))
+
+            def restrict(k, lo, hi):
+                members, tuples = self.tables[k]
+                self.tick(len(tuples)*(1+len(members)))
+                self._restrict_table(k, tuple(t for t, v in zip(tuples, projections[k])
+                    if (lo is None or lo <= v) and (hi is None or v <= hi)), ("table activity", row))
+
+            self._propagate_parts(row, parts, "table activity", restrict)
+            if self.conflict:
+                return
 
     def _modular(self, p, fill=64):
         # Work in original x coordinates. Include known fixed residues as
@@ -721,10 +815,14 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
                             break
                     if self.conflict:
                         break
-                    for x, y, p in self.tables:
-                        self._table(x, y, p)
-                        if self.conflict:
-                            break
+                    if self.tables:
+                        self._prepare_tables()
+                        for k in range(len(self.tables)):
+                            self._table(k)
+                            if self.conflict:
+                                break
+                        if not self.conflict:
+                            self._table_activity()
                 if self.conflict or old == self.version:
                     break
             else:
