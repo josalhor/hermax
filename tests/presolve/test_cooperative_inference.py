@@ -6,7 +6,6 @@ from random import Random
 from test_arithmetic import Domain, Engine, Row, eq, assert_sound
 from _presolve_test_target.analysis import AnalysisPolicy, infer
 from _presolve_test_target.partition import Segment
-from _presolve_test_target.domains import Lattice
 from _presolve_test_target.guarded import GuardedRow
 from _presolve_test_target.planner import Entry, Facts, Policy
 
@@ -97,7 +96,7 @@ class CooperativeTests(unittest.TestCase):
             GuardedRow(((5, 1),), eq({2: 1, 3: -1}, -1)),
         )
         # The output is even, but its parity is not encoded by another row.
-        ds[3] = Lattice(0, 2*n+2, 2, 0)
+        ds[3] = Domain(0, 2*n+2, step=2)
         eos = (((4, 0), (4, 1)), ((5, 0), (5, 1)))
         out = infer(ds, rows, eos=eos, guarded=guards,
                     policy=AnalysisPolicy(cover=False, work=10000))
@@ -120,8 +119,8 @@ class CooperativeTests(unittest.TestCase):
     def test_progression_case_kernel_matches_bruteforce(self):
         for a,b,m,n,r,t in product(range(-2,3), range(-1,2), range(1,4),
                                      range(1,4), range(3), range(3)):
-            x = Lattice(-12, 12, m, r % m)
-            y = Lattice(-40, 40, n, t % n)
+            x = Domain(-12, 12).intersect(step=m, residue=r)
+            y = Domain(-40, 40).intersect(step=n, residue=t)
             s = Segment(0, a, b, -5, 5)
             good = [i for i in range(-5,6) if x.contains(i) and y.contains(a*i+b)]
             result = s.restrict_progressions(x, y)

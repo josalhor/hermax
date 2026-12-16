@@ -3,8 +3,14 @@ from itertools import product
 
 import test_arithmetic  # Load the solver-free package.
 from _presolve_test_target.engine import Domain, Row
-from _presolve_test_target.gated_product import inverse_product_bounds, conditional_product_bounds
+from _presolve_test_target.affine_batch import product_bounds
 from _presolve_test_target.planner import Entry
+
+
+from functools import partial
+
+inverse_product_bounds = product_bounds
+conditional_product_bounds = partial(product_bounds, scoped=True)
 
 
 def hard(terms, lo=None, hi=None):

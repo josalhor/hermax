@@ -4,9 +4,10 @@ No facts are learned here. The caller owns domain provenance and determines
 which witnesses are admissible, especially when deleting constraints.
 """
 from collections import defaultdict
+from math import lcm
 from fractions import Fraction
 
-from .kernels import activity, coeff, covers_bounds, intersect_bounds
+from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality
 
 
 def interval_bounds(terms, domains, known=None):
@@ -49,7 +50,7 @@ def pack_disjoint(candidates):
     return gain, tuple(witnesses)
 
 
-class WitnessBounds:
+class WitnessBounds(Budget):
     """Box bounds strengthened by bounded row combinations and disjoint packing.
 
     A token identifies a premise. The query checks admissibility at use time,
@@ -58,15 +59,8 @@ class WitnessBounds:
     """
     def __init__(self, domains, *, budget=20000):
         self.domains = domains
-        self.limit = budget
-        self.work = 0
+        super().__init__(budget)
         self.index = defaultdict(list)
-
-    def charge(self, n):
-        if self.work + n > self.limit:
-            return False
-        self.work += n
-        return True
 
     def add(self, row, token=None):
         for a, b in sides(row):
@@ -163,3 +157,170 @@ class WitnessBounds:
         # Integral activity permits exact rounding of fractional certificates.
         bound = self.lower_bound(terms, goal=rhs-1, admissible=admissible)
         return bound is not None and bound > rhs-1
+
+
+def project_equalities(
+    rows, internal, *, work_limit=400000, support_cap=128, bits=128, output_cap=16
+):
+    """Dual row-space projection; return each equation and its certificate."""
+    from .engine import Row
+
+    internal = set(internal)
+    if not internal:
+        return [], dict(work=0, exhausted=False, skipped=0, free=0)
+    rows = [r for r in rows if r.eq]
+    columns = defaultdict(list)
+    active = set()
+    meter = Budget(work_limit)
+    basis = {}
+    skipped = 0
+    for k, r in enumerate(rows):
+        if not meter.charge(len(r.a)):
+            return [], dict(work=meter.work, exhausted=True, skipped=0)
+        for i, v in r.a:
+            if i in internal:
+                columns[i].append((k, v))
+                active.add(k)
+    if not active:
+        return [], dict(work=meter.work, exhausted=False, skipped=0, free=0)
+
+    try:
+        for i, c in sorted(columns.items(), key=lambda z: (len(z[1]), z[0])):
+            if learn_equality(Row, Row.make(c, 0, 0), basis,
+                              support_cap, bits, meter.tick) is None:
+                skipped += 1
+    except Exhausted:
+        return [], dict(work=meter.work, exhausted=True, skipped=skipped)
+    # An equation with no internal columns is already in the main engine.
+    # Its nullspace vector is just itself; do not spend a projection slot on it.
+    free = [i for i in sorted(active) if i not in basis]
+    out = []
+    seen = set()
+    for f in free[:output_cap]:
+        weights = {f: Fraction(1)}
+        valid = True
+        for i, equation in sorted(basis.items(), reverse=True):
+            q = equation.a
+            if not meter.charge(len(q)):
+                return out, dict(work=meter.work, exhausted=True, skipped=skipped, free=len(free))
+            v = -sum((weights.get(j, 0) * b for j, b in q[1:]), Fraction(0)) / q[0][1]
+            if v:
+                if max(v.numerator.bit_length(), v.denominator.bit_length()) > bits:
+                    valid = False
+                    break
+                weights[i] = v
+        if not valid:
+            continue
+        mul = lcm(*(x.denominator for x in weights.values()))
+        if mul.bit_length() > bits:
+            continue
+        lam = {k: int(w * mul) for k, w in weights.items()}
+        a = defaultdict(int)
+        b = 0
+        for k, w in lam.items():
+            r = rows[k]
+            if not meter.charge(len(r.a)):
+                return out, dict(work=meter.work, exhausted=True, skipped=skipped, free=len(free))
+            for i, v in r.a:
+                a[i] += w * v
+            b += w * r.lo
+        a = coeff(a)
+        # Critical: verify cancellation even if incomplete elimination skipped columns.
+        if any(i in internal for i, v in a):
+            continue
+        r = Row.make(a, b, b)
+        if not r.a and r.holds([]):
+            continue
+        if r not in seen:
+            out.append((r, lam))
+            seen.add(r)
+    return out, dict(work=meter.work, exhausted=False, skipped=skipped, free=len(free))
+
+
+def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
+    """Only matching ranges and exact equality span of retained rows."""
+    from .engine import Row
+
+    mask = list(keep)
+    ranges = {}
+    basis = {}
+    meter = Budget(budget)
+    skips = 0
+
+    def reduce(r):
+        if not r.eq or not bounded_equality(r, support, bits):
+            return None
+        return learn_equality(Row, r, basis, support, bits, meter.tick)
+
+    def learn(r):
+        ranges[r.a] = intersect_bounds(*ranges.get(r.a, (None, None)), r.lo, r.hi)
+
+    try:
+        for e in history:
+            meter.tick(1 + len(e.row.a))
+            if e.hard:
+                reduce(e.row)
+                learn(e.row)
+
+        # Labeled/native and direct-order rows are protected by this pass.
+        for k, e in enumerate(entries):
+            meter.tick(1 + len(e.row.a))
+            if mask[k] and e.hard and (e.order or e.label):
+                reduce(e.row)
+                learn(e.row)
+
+        # Only previously retained witnesses can justify removing a row.
+        for k, e in enumerate(entries):
+            meter.tick(1 + len(e.row.a))
+            if not mask[k] or not e.hard or e.order or e.label:
+                continue
+            r = e.row
+            if covers_bounds(*ranges.get(r.a, (None, None)), r.lo, r.hi):
+                mask[k] = False
+                skips += 1
+                continue
+            residual = reduce(r)
+            if residual is not None and residual.eq and not residual.a and residual.lo == 0:
+                mask[k] = False
+                skips += 1
+                continue
+            learn(r)
+    except Exhausted:
+        pass
+    return tuple(mask), dict(
+        affine_removed=skips, affine_work=meter.work, affine_budget_exit=int(meter.exhausted)
+    )
+
+
+def prune_inequalities(entries, keep, history, domains, *, budget=20000):
+    """Reverse deletion against admissible retained inequality witnesses."""
+    mask = list(keep)
+    query = WitnessBounds(domains, budget=budget)
+    removed = 0
+
+    def finish():
+        return tuple(mask), dict(inequality_removed=removed, inequality_work=query.work)
+
+    for batch, prior in ((history, True), (entries, False)):
+        for k, e in enumerate(batch):
+            if not query.charge(1):
+                return finish()
+            if not e.hard or (not prior and (not mask[k] or e.label not in ("", "native_deferred_pb"))):
+                continue
+            if not query.add(e.row, None if prior else k):
+                return finish()
+
+    # Each step preserves the conjunction. Removed rows cannot witness deletion.
+    for k in range(len(entries)-1, -1, -1):
+        if not query.charge(1):
+            break
+        e = entries[k]
+        if not mask[k] or not e.hard or e.order or e.label or len(e.row.a) < 2:
+            continue
+        if (e.row.lo is None) == (e.row.hi is None):
+            continue
+        for a, b in sides(e.row):
+            if query.implies_lower(a, b, admissible=lambda j: j is None or (j != k and mask[j])):
+                mask[k] = False
+                removed += 1
+    return finish()

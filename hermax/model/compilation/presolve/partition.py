@@ -9,9 +9,8 @@ from collections import defaultdict, Counter
 from math import gcd
 
 from .engine import Row, Domain, Exhausted
-from .domains import Lattice
 from .guarded import valid_partition
-from .kernels import align_interval, isolate, linear_congruence, residual_bounds
+from .kernels import Budget, align_interval, isolate, linear_congruence, residual_bounds
 
 
 @dataclass(frozen=True)
@@ -66,15 +65,15 @@ class Segment:
 
     def restrict_progressions(self, x, y):
         """Intersect affine rank progressions without enumerating their span."""
-        ranks = Lattice(self.lo, self.hi, self.step, self.lo % self.step)
-        ranks = ranks.intersect(x.step, x.residue)
+        ranks = Domain(self.lo, self.hi, step=self.step)
+        ranks = ranks.intersect(step=x.step, residue=x.residue)
         if ranks is None:
             return None
         solution = linear_congruence(self.a, y.residue - self.b, y.step)
         if solution is None:
             return None
         period, residue = solution
-        ranks = ranks.intersect(period, residue)
+        ranks = ranks.intersect(step=period, residue=residue)
         if ranks is None:
             return None
         return self if (ranks.lo, ranks.hi, ranks.step) == (self.lo, self.hi, self.step) else Segment(
@@ -82,15 +81,14 @@ class Segment:
         )
 
 
-class PartitionEngine:
+class PartitionEngine(Budget):
     def __init__(
-        self, domains, rows, blocks, *, work=2_000_000, rounds=6, domain_cap=256, pair_cap=4096, holes=False, lattices=None
+        self, domains, rows, blocks, *, work=2_000_000, rounds=6, domain_cap=256, pair_cap=4096, holes=False, progressions=False
     ):
         self.d = list(domains)
         self.rows = tuple(rows)
         self.blocks = tuple(blocks)
-        self.limit = work
-        self.work = 0
+        super().__init__(work)
         self.rounds = rounds
         self.cap = domain_cap
         self.pair_cap = pair_cap
@@ -99,17 +97,14 @@ class PartitionEngine:
         self.conflict = False
         self.changed = False
         self.holes = holes
-        self.lattices = None if lattices is None else list(lattices)
+        self.progressions = progressions
         self.neighbors = None
 
-    def tick(self, n=1):
-        if self.work + n > self.limit:
-            raise Exhausted
-        self.work += n
-
-    def _restrict_domain(self, i, lo=None, hi=None, vals=None):
+    def _restrict_domain(self, i, lo=None, hi=None, vals=None, *, step=1, residue=0):
         old = self.d[i]
-        new = old.intersect(lo, hi, vals)
+        new = old.intersect(lo, hi, vals, step=step, residue=residue)
+        if new is not None and new is not old and self.progressions:
+            new = new.progression()
         if new is None:
             self.conflict = True
         elif new.size != old.size:
@@ -234,20 +229,11 @@ class PartitionEngine:
                 step = gcd(step, k * s.step)
             if step == 1:
                 return
-        old = self.lattices[i]
-        view = self.d[i]
-        self.tick(1 + len(old.vals or ()) + len(view.vals or ()))
-        new = old.intersect(step or 1, origin, view.lo, view.hi, vals=view.vals)
-        if new is None:
-            self.conflict = True
-        elif new.size < old.size:
-            if new.vals is not None or (new.step > 1 and new.size <= self.cap):
-                self.tick(new.size)
-            self.lattices[i] = new
-            self.changed = True
+        old = self.d[i]
+        self.tick(1 + len(old.vals or ()))
+        self._restrict_domain(i, step=step or 1, residue=origin)
+        if self.d[i].step != old.step:
             self.stats["progressions_shared"] += 1
-            view = new.small_domain(self.cap)
-            self._restrict_domain(i, view.lo, view.hi, view.vals)
 
     def local(self, j):
         b = self.blocks[j]
@@ -268,8 +254,8 @@ class PartitionEngine:
                 lower, upper = s.bounds(0, 1)
                 if lower < dy.lo or upper > dy.hi:
                     s = s.restrict(0, 1, dy.lo, dy.hi)
-            if s is not None and self.lattices is not None:
-                lx, ly = self.lattices[x], self.lattices[y]
+            if s is not None and self.progressions:
+                lx, ly = dx, dy
                 if lx.step > 1 or ly.step > 1:
                     self.tick(2)
                     restricted = s.restrict_progressions(lx, ly)
@@ -290,7 +276,7 @@ class PartitionEngine:
         self.bound(x, min(s.lo for s in out), max(s.hi for s in out), out, 0)
         bs = [s.bounds(0, 1) for s in out]
         self.bound(y, min(v[0] for v in bs), max(v[1] for v in bs), out, 1)
-        if self.lattices is not None and not self.conflict:
+        if self.progressions and not self.conflict:
             self.share_progression(x, out, 1, 0)
             if not self.conflict:
                 self.share_progression(y, out, 0, 1)

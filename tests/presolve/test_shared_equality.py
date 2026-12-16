@@ -4,11 +4,11 @@ from random import Random
 import unittest
 
 from test_arithmetic import Domain, Row, eq
-from _presolve_test_target.kernels import align_interval, linear_congruence, reduce_equality
+from _presolve_test_target.kernels import align_interval, linear_congruence, reduce_equality, order_mask
 from _presolve_test_target.engine import Engine
 from _presolve_test_target.planner import Entry
-from _presolve_test_target.projection import project_equalities
-from _presolve_test_target.redundancy import prune
+from _presolve_test_target.queries import project_equalities
+from _presolve_test_target.queries import prune_affine as prune
 
 
 class SharedEqualityTests(unittest.TestCase):
@@ -51,6 +51,34 @@ class SharedEqualityTests(unittest.TestCase):
             mask, stats = prune([a, b, implied], (True,)*3, (), budget=budget)
             self.assertLessEqual(stats["affine_work"], budget)
             self.assertTrue(mask[0] and mask[1])
+
+    def test_order_overlay_matches_native_insertion_order(self):
+        rng = Random(197)
+        for _ in range(120):
+            original = {}
+            for _ in range(100):
+                u, v, w = rng.randrange(12), rng.randrange(12), rng.randrange(-8, 9)
+                neighbors = original.setdefault(u, {})
+                neighbors[v] = max(neighbors.get(v, w), w)
+            trial = [(rng.randrange(12), rng.randrange(12), rng.randrange(-15, 16))
+                     if rng.randrange(5) else None for _ in range(80)]
+            current = {i: dict(row) for i, row in original.items()}
+            expected = []
+            for item in trial:
+                if item is None:
+                    expected.append(True)
+                    continue
+                u, v, w = item
+                row = current.setdefault(u, {})
+                implied = (v in row and row[v] >= w) or any(
+                    v in current.get(mid, {}) and a + current[mid][v] >= w
+                    for mid, a in list(row.items())[:8])
+                expected.append(not implied)
+                if not implied:
+                    row[v] = max(row.get(v, w), w)
+            snapshot = {i: dict(row) for i, row in original.items()}
+            self.assertEqual(order_mask(original, trial), tuple(expected))
+            self.assertEqual(original, snapshot)
 
     def test_projection_budget_never_overshoots(self):
         rows = [eq({0: 1, 1: 1}, 3), eq({1: 1, 2: 1}, 4)]

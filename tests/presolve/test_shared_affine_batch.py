@@ -3,11 +3,17 @@ import unittest
 from itertools import product
 
 from test_arithmetic import Domain, Row
-from _presolve_test_target.affine_batch import prepare_batch, derive_guarded_rows
-from _presolve_test_target.conservation import gated_conservation
-from _presolve_test_target.demand_projection import project_demands
-from _presolve_test_target.gated_product import inverse_product_bounds, conditional_product_bounds
+from _presolve_test_target.affine_batch import (
+    prepare_batch, derive_guarded_rows, gated_conservation, project_demands,
+    product_bounds, ProjectionIndex, Budget, gate_form, gated_row,
+)
 from _presolve_test_target.planner import Entry, Facts
+
+
+from functools import partial
+
+inverse_product_bounds = product_bounds
+conditional_product_bounds = partial(product_bounds, scoped=True)
 
 
 class SharedAffineBatchTests(unittest.TestCase):
@@ -37,7 +43,7 @@ class SharedAffineBatchTests(unittest.TestCase):
         batch.add_hard(shared[0])
         self.assertFalse(gated_conservation(batch, self.ints, self.flags)[0])
         rows = self.rows + [Entry(shared[0])]
-        for fn in (project_demands, inverse_product_bounds, conditional_product_bounds):
+        for fn in (project_demands, product_bounds):
             args = self.domains, self.ints, self.flags
             self.assertEqual(fn(rows, *args)[0], fn(batch, *args)[0])
         for world in product(range(4), range(4), range(4), range(4), range(2)):
@@ -74,6 +80,42 @@ class SharedAffineBatchTests(unittest.TestCase):
         batch, _ = prepare_batch(self.rows[:-1], self.ints, self.flags, 30000)
         self.assertEqual(batch.copies, ((0, 2, (4, 1)),))
         self.assertFalse(gated_conservation(batch, self.ints, self.flags)[0])
+
+    def test_normalization_and_factorization_are_exact(self):
+        batch, _ = prepare_batch(self.rows, self.ints, self.flags, 30000)
+        index = ProjectionIndex(batch, self.domains, self.ints, self.flags)
+        budget = Budget(100)
+        mapping = index.copies(budget)
+        used = budget.work
+        self.assertIs(index.copies(budget), mapping)
+        self.assertEqual(budget.work, used)
+        terms = ((2, 2), (3, 3))
+        factors = index.factor(terms, complete=True)
+        self.assertEqual(set(factors), {0, 1})
+        self.assertIsNone(index.factor(terms + ((0, 1),), complete=True))
+        self.assertEqual(index.factor(terms + ((0, 1),)), factors)
+        for world in product(*(d.small(10) for d in self.domains)):
+            if not all(e.row.holds(world) for e in self.rows
+                       if e.hard or world[e.guard[0]] == e.guard[1]):
+                continue
+            actual = sum(a*world[i] for i, a in terms)
+            expected = sum(world[i]*sum(a*(world[g] == active)
+                                        for (g, active), a in ws.items())
+                           for i, ws in factors.items())
+            self.assertEqual(actual, expected)
+        # Reusing a raw batch under different declared domains must not reuse
+        # nonnegativity certificates from the first query.
+        signed = [Domain(-3, 3)]*4 + [Domain(0, 1)]
+        other = ProjectionIndex(batch, signed, self.ints, self.flags)
+        self.assertFalse(other.copies(Budget(100)))
+        for gates in (((4, 0, 3),), ((4, 1, -2),), ((4, 0, 2), (4, 1, 5))):
+            terms, constant = gate_form(gates)
+            row = gated_row([(0, 1)], gates, lo=0, hi=1)
+            for x, g in product(range(-4, 7), (0, 1)):
+                w = (x, 0, 0, 0, g)
+                value = sum(a*(g == active) for _, active, a in gates)
+                self.assertEqual(value, constant + sum(a*w[i] for i, a in terms))
+                self.assertEqual(row.holds(w), 0 <= x-value <= 1)
 
     def test_committed_duplicates_do_not_grow_incidence(self):
         facts = Facts()

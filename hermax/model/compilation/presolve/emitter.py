@@ -3,7 +3,7 @@
 from .planner import Policy, Entry, Row, Domain, edge
 from .ladder import Ladder, order_rows
 from .session import Session
-from itertools import islice, chain
+from .kernels import order_mask
 
 
 class NativeEmitter:
@@ -43,40 +43,13 @@ class NativeEmitter:
         """Replicate native first-eight two-hop policy without modifying it."""
         if identity is None:
             from hermax.internal.operation_cache import _Identity as identity
-        original = model._structure_facts._ladder_orders
-        changes = {}
-        mask = []
+        def native(entry):
+            if entry.order:
+                u, v, w = edge(entry.row)
+                return identity(self.objects[v]), identity(self.objects[u]), -w
 
-        def val(s, t):
-            v = original.get(s, {}).get(t)
-            w = changes.get(s, {}).get(t)
-            if v is None:
-                return w
-            if w is None:
-                return v
-            return max(v, w)
-
-        for e, _ in self.session.pending:
-            if not e.order:
-                mask.append(True)
-                continue
-            u, v, w = edge(e.row)
-            s, t = identity(self.objects[v]), identity(self.objects[u])
-            off = -w
-            a = original.get(s, {})
-            b = changes.get(s, {})
-            q = val(s, t)
-            implied = q is not None and q >= off
-            if not implied:
-                for middle in islice(chain(a, (j for j in b if j not in a)), 8):
-                    tail = val(middle, t)
-                    if tail is not None and val(s, middle) + tail >= off:
-                        implied = True
-                        break
-            mask.append(not implied)
-            if not implied:
-                changes.setdefault(s, {})[t] = off if q is None else max(q, off)
-        return tuple(mask)
+        return order_mask(model._structure_facts._ladder_orders,
+                          (native(e) for e, _ in self.session.pending))
 
     def _compact_payloads(self, model, plan, payloads, bindings):
         return payloads

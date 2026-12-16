@@ -4,7 +4,7 @@ from itertools import product
 
 import pytest
 
-from hermax.model.compilation.presolve.conservation import gated_conservation
+from hermax.model.compilation.presolve.affine_batch import gated_conservation
 from hermax.model.compilation.presolve.engine import Row
 from hermax.model.compilation.presolve.planner import Entry
 

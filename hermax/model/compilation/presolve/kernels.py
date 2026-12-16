@@ -5,6 +5,30 @@ caps, and abstract work accounting; they do not choose new deduction rules.
 """
 
 from math import gcd
+from itertools import chain, islice
+
+
+class Exhausted(Exception):
+    pass
+
+
+class Budget:
+    """One bounded work counter; callers choose the allowance and fallback."""
+    def __init__(self, limit, used=0):
+        self.limit, self.work = limit, used
+        self.exhausted = False
+
+    def charge(self, n):
+        if self.work + n > self.limit:
+            return False
+        self.work += n
+        return True
+
+    def tick(self, n=1):
+        if self.work + n > self.limit:
+            self.exhausted = True
+            raise Exhausted
+        self.work += n
 
 
 def remember(cache, key, value, cap):
@@ -198,6 +222,20 @@ def reduce_equality(row_type, row, basis, support, bits, tick):
     return row
 
 
+def learn_equality(row_type, row, basis, support, bits, tick):
+    """Reduce against a witness basis, then install a certified nonzero pivot.
+
+    A zero residual is an implication certificate; a nondivisible residual
+    is not. Consumers decide what to do with contradictions and size exits.
+    """
+    row = reduce_equality(row_type, row, basis, support, bits, tick)
+    if row is not None and row.eq and row.a:
+        if not bounded_equality(row, support, bits):
+            return None
+        basis[row.a[0][0]] = row
+    return row
+
+
 def linear_congruence(a, rhs, modulus):
     """Exact solutions of a*x == rhs (mod modulus), modulus > 0.
 
@@ -271,3 +309,42 @@ def permutation_support(terms, domains, values, rhs, tick):
 
     visit(0, tuple(sorted(values)), rhs)
     return zip(ids, supported)
+
+def order_implied(orders, source, target, offset, overlay=None):
+    """Native direct/first-eight two-hop implication, with a sparse overlay.
+
+    Entries store lower offsets; overlay values are already at least as
+    strong as their committed counterparts. Keep original insertion order.
+    """
+    overlay = {} if overlay is None else overlay
+    old, new = orders.get(source, {}), overlay.get(source, {})
+    direct = new.get(target, old.get(target))
+    if direct is not None and direct >= offset:
+        return True
+    neighbors = chain(old, (i for i in new if i not in old)) if new else old
+    for mid in islice(neighbors, 8):
+        tail = overlay.get(mid, {}).get(target, orders.get(mid, {}).get(target))
+        if tail is not None and new.get(mid, old.get(mid)) + tail >= offset:
+            return True
+    return False
+
+
+def record_order(orders, source, target, offset):
+    row = orders.setdefault(source, {})
+    row[target] = max(offset, row.get(target, offset))
+
+
+def order_mask(orders, edges):
+    """Retained-witness selection without mutating committed order facts."""
+    overlay = {}
+    keep = []
+    for e in edges:
+        if e is None:
+            keep.append(True)
+            continue
+        source, target, offset = e
+        take = not order_implied(orders, source, target, offset, overlay)
+        keep.append(take)
+        if take:
+            record_order(overlay, source, target, offset)
+    return tuple(keep)

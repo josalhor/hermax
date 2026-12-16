@@ -6,6 +6,7 @@ Only the hard-posting caller can establish Abs and ladder-order facts.
 
 from hermax.internal.operation_cache import _Identity
 from hermax.internal.structure_facts import StructureFacts
+from .presolve.kernels import order_implied, record_order
 
 
 class ModelFacts(StructureFacts):
@@ -30,23 +31,7 @@ class ModelFacts(StructureFacts):
         self._abs_upper[key] = min(limit, self._abs_upper.get(key, limit))
 
     def implies_ladder_order(self, left, right, offset):
-        source, target = _Identity(left), _Identity(right)
-        neighbors = self._ladder_orders.get(source)
-        if neighbors:
-            direct = neighbors.get(target)
-            if direct is not None and direct >= offset:
-                return True
-            # Keep the existing deterministic insertion order and budget.
-            for i, (middle, first) in enumerate(neighbors.items()):
-                if i == 8:
-                    break
-                tail = self._ladder_orders.get(middle)
-                second = tail.get(target) if tail is not None else None
-                if second is not None and first + second >= offset:
-                    return True
-        return False
+        return order_implied(self._ladder_orders, _Identity(left), _Identity(right), offset)
 
     def record_ladder_order(self, left, right, offset):
-        source, target = _Identity(left), _Identity(right)
-        neighbors = self._ladder_orders.setdefault(source, {})
-        neighbors[target] = max(offset, neighbors.get(target, offset))
+        record_order(self._ladder_orders, _Identity(left), _Identity(right), offset)

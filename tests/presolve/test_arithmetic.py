@@ -22,10 +22,9 @@ spec.loader.exec_module(package)
 
 from _presolve_test_target.analysis import AnalysisPolicy, GuardedRow, infer
 from _presolve_test_target.engine import Domain, Engine, Exhausted, Row, ceildiv
-from _presolve_test_target.projection import project_equalities
+from _presolve_test_target.queries import project_equalities
 from _presolve_test_target.partition import Block, PartitionEngine
-from _presolve_test_target.lattice import Lattice, LatticeEngine
-from _presolve_test_target.cover import Cover
+from _presolve_test_target.queries import WitnessBounds
 
 
 def eq(a, b):
@@ -66,6 +65,68 @@ class ArithmeticTests(unittest.TestCase):
                 e.saturate()
                 assert_sound(self, e.d, e.conflict, worlds)
                 self.assertLessEqual(e.work, work)
+
+    def test_progressions_and_finite_relations_share_exact_domains(self):
+        n = 10**12
+        ds = [Domain(0, 10*n), Domain(0, n), Domain(0, n),
+              Domain(0, 10*n+3), Domain(0, 3)]
+        rows = [eq({0: 1, 1: -10, 2: -10}, 0),
+                eq({3: 1, 0: -1}, 3)]
+        table = ((3, 0), (13, 1), (10*n+2, 2), (10*n+3, 3))
+        exact = Engine(ds, progressions=True, work=10000)
+        for r in rows:
+            exact.learn(r)
+        exact.add_table(3, 4, table)
+        exact.saturate()
+        self.assertFalse(exact.conflict)
+        self.assertEqual(exact.d[3].small(10), (3, 13, 10*n+3))
+        self.assertEqual(exact.d[4].small(10), (0, 1, 3))
+        self.assertEqual(exact.d[0].step, 10)
+
+        # A large numerical span never needs expansion, even without tables.
+        exact = Engine(ds, progressions=True, work=10000)
+        for r in rows:
+            exact.learn(r)
+        exact.saturate()
+        self.assertEqual(exact.d[0].step, 10)
+        self.assertEqual(exact.d[3].step, 10)
+        self.assertEqual(exact.d[3].residue, 3)
+        self.assertIsNone(exact.d[3].small(256))
+
+    def test_rank_arithmetic_with_signed_sparse_domains(self):
+        rng = random.Random(273)
+        for _ in range(160):
+            ds = [Domain(-6, 6).intersect(step=rng.randint(1, 4),
+                                           residue=rng.randrange(4)) for i in range(3)]
+            if rng.randrange(2):
+                ds[1] = Domain.finite(rng.sample(ds[1].small(20), 2)) if ds[1].size >= 2 else ds[1]
+            rows = []
+            for j in range(3):
+                a = {i: rng.randint(-4, 4) for i in range(3)}
+                lo = rng.randint(-12, 12)
+                rows.append(Row.make(a, lo, lo+rng.randrange(4)))
+            good = [w for w in product(*(d.small(20) for d in ds))
+                    if all(r.holds(w) for r in rows)]
+            for work in (0, 13, 200, 4000):
+                e = Engine(ds, progressions=True, work=work)
+                for r in rows:
+                    e.learn(r)
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, good)
+                self.assertLessEqual(e.work, work)
+
+    def test_cover_definitions_use_general_witness_queries(self):
+        # The lower bounds are independent; their sum determines the minimum
+        # of a defined result, although ordinary box propagation cannot.
+        ds = [Domain(0, 5)]*6 + [Domain(0, 30)]
+        rows = [Row.make({i: 1, i+1: 1}, lo=3) for i in (0, 2, 4)]
+        rows += [eq({**{i: 1 for i in range(6)}, 6: -1}, 0)]
+        e = Engine(ds, cover=True, work=10000)
+        for r in rows:
+            e.learn(r)
+        e.saturate()
+        self.assertFalse(e.conflict)
+        self.assertEqual(e.d[6].lo, 9)
 
     def test_graph_table_distinct_and_congruence(self):
         e = Engine([Domain(0, 10)] * 3)
@@ -148,9 +209,12 @@ class ArithmeticTests(unittest.TestCase):
                     self.assertNotEqual(answer, "INCONSISTENT")
                     if answer in ("TRUE", "FALSE"):
                         self.assertTrue(all(target.holds(x) == (answer == "TRUE") for x in solutions))
-                result = LatticeEngine(ds, rows, work=limit, primes=(2, 3)).run()
-                assert_sound(self, result.domains, result.conflict, solutions)
-                self.assertLessEqual(result.stats["work"], limit)
+                exact = Engine(ds, work=limit, progressions=True, primes=(2, 3))
+                for row in rows:
+                    exact.learn(row)
+                exact.saturate()
+                assert_sound(self, exact.d, exact.conflict, solutions)
+                self.assertLessEqual(exact.work, limit)
 
     def test_signed_partitions_and_exhaustion(self):
         ds = [Domain(-2, 2)] * 2 + [Domain(0, 1)] * 2
@@ -202,9 +266,10 @@ class ArithmeticTests(unittest.TestCase):
         projected, _ = project_equalities(rows, [1])
         self.assertIn(eq({0: 1, 2: -1}, 1), [r for r, _ in projected])
         ds = [Domain(0, 8)] * 3
-        cover = Cover(ds, [Row.make({0: 1, 1: 1}, hi=8)])
-        self.assertEqual(cover.bounds({0: 1, 1: 1})[:2], (0, 8))
-        self.assertIsNone(Lattice(0, 10, 2, 0).intersect(2, 1))
+        query = WitnessBounds(ds)
+        query.add(Row.make({0: 1, 1: 1}, hi=8))
+        self.assertEqual(query.bounds({0: 1, 1: 1}), (0, 8))
+        self.assertIsNone(Domain(0, 10, step=2).intersect(step=2, residue=1))
 
 
 if __name__ == "__main__":
