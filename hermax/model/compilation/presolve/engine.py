@@ -9,12 +9,12 @@ from dataclasses import dataclass
 from math import gcd
 from collections import Counter, OrderedDict
 from .domains import Domain
-from .queries import interval_bounds, classify
+from .queries import interval_bounds, classify, WitnessBounds
 
 from .kernels import (
-    activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
+    Budget, Exhausted, activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
     intersect_bounds, isolate, linear_congruence, other_gcds,
-    reduce_equality, reduce_query, remember, residual_bounds, permutation_support,
+    learn_equality, reduce_query, remember, residual_bounds, permutation_support,
 )
 
 
@@ -59,20 +59,20 @@ def merge_row(old, row):
     return Row(row.a, lo, hi)
 
 
-class Exhausted(Exception):
-    pass
-
-
-class Engine:
-    def __init__(self, domains, *, rounds=8, work=400000, domain_cap=256, eq_support=32, eq_bits=128, eq_cap=2048, graph=True, algebra=True, finite=True, congruence=True, propagate=True, trace=False):
+class Engine(Budget):
+    def __init__(self, domains, *, rounds=8, work=400000, domain_cap=256, eq_support=32, eq_bits=128, eq_cap=2048, graph=True, algebra=True, finite=True, congruence=True, propagate=True, trace=False, progressions=False, primes=(), cover=False):
         """All caches are instance-local and bounded; warm caches retain logical work charges."""
-        self.d = list(domains)
+        if any(p not in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31) for p in primes):
+            raise ValueError("unsupported prime")
+        self.progressions = progressions
+        self.primes = primes
+        self.cover = cover
+        self.d = [d.progression() for d in domains] if progressions else list(domains)
         self.rows = {}
         self.tables = []
         self.distinct = []
         self.rounds = rounds
-        self.limit = work
-        self.work = 0
+        super().__init__(work)
         self.domain_cap = domain_cap
         self.eq_support = eq_support
         self.eq_bits = eq_bits
@@ -83,7 +83,6 @@ class Engine:
         self.congruence = congruence
         self.propagate = propagate
         self.conflict = False
-        self.exhausted = False
         self.stats = Counter()
         self.version = 0
         self.basis = {}
@@ -102,12 +101,6 @@ class Engine:
         self._edge_scan_cost = 0
         self._graph_extra = OrderedDict()
 
-    def tick(self, n=1):
-        if self.work + n > self.limit:
-            self.exhausted = True
-            raise Exhausted
-        self.work += n
-
     def fail(self, why):
         self.conflict = True
         self.stats["conflicts"] += 1
@@ -115,9 +108,11 @@ class Engine:
         if self.source is not None:
             self.source.append(("conflict", why))
 
-    def set_domain(self, i, lo=None, hi=None, vals=None, why=''):
+    def set_domain(self, i, lo=None, hi=None, vals=None, why='', *, step=1, residue=0):
         d = self.d[i]
-        nd = d.intersect(lo, hi, vals)
+        nd = d.intersect(lo, hi, vals, step=step, residue=residue)
+        if nd is not None and nd is not d and self.progressions:
+            nd = nd.progression()
         if nd is None:
             self.fail(('domain restriction', i, why))
             return False
@@ -302,7 +297,7 @@ class Engine:
         if len(r.a) > 32:
             return self._prop_uncached(r)
         state = tuple((self.d[i] for i, _ in r.a))
-        key = (r, self.finite, self.congruence, self.domain_cap)
+        key = (r, self.finite, self.congruence, self.domain_cap, self.progressions)
         old = self._prop_cache.get(key)
         if old is not None and old[0] == state and (self.work + old[1] <= self.limit):
             self.tick(old[1])
@@ -340,13 +335,29 @@ class Engine:
             self.set_domain(i, lo, hi, why=r)
             if self.conflict:
                 return
+        # In rank coordinates x = origin + step*k, the other coefficients
+        # describe exactly the same modular query. Ordinary intervals use step 1.
+        terms = r.a
+        origin = 0
+        ranked = self.progressions and any(self.d[i].step > 1 for i, _ in terms)
+        if ranked:
+            self.tick(len(terms))
+            terms = tuple((i, a*self.d[i].step) for i, a in r.a)
+            origin = sum(a*self.d[i].lo for i, a in r.a)
+            if r.lo is not None and r.hi is not None:
+                g = gcd(*(a for _, a in terms))
+                if ceildiv(r.lo-origin, g) > (r.hi-origin)//g:
+                    self.fail(('rank gcd', r))
+                    return
         if not r.eq:
             return
         if self.congruence and len(r.a) > 1:
             self.tick(3 * len(r.a))
-            for k, g in other_gcds(r.a):
+            for k, g in other_gcds(terms):
                 i, a = r.a[k]
-                solution = linear_congruence(a, r.lo, g)
+                target = r.lo - origin + a*self.d[i].lo if ranked else r.lo
+                # Origins must be from the same snapshot as the coefficients.
+                solution = linear_congruence(a, target, g)
                 if solution is None:
                     self.fail(('congruence', r))
                     return
@@ -354,11 +365,17 @@ class Engine:
                 if mod == 1:
                     continue
                 d = self.d[i]
-                lo, hi = align_interval(d.lo, d.hi, mod, residue)
-                vs = d.small(self.domain_cap) if self.finite else None
-                if vs is not None:
-                    self.tick(len(vs))
-                self.set_domain(i, lo, hi, None if vs is None else [v for v in vs if v % mod == residue], why=('mod', r))
+                if self.progressions:
+                    if (d.step * mod).bit_length() > 256:
+                        continue
+                    self.tick(1 + len(d.vals or ()))
+                    self.set_domain(i, step=mod, residue=residue, why=('mod', r))
+                else:
+                    lo, hi = align_interval(d.lo, d.hi, mod, residue)
+                    vs = d.small(self.domain_cap) if self.finite else None
+                    if vs is not None:
+                        self.tick(len(vs))
+                    self.set_domain(i, lo, hi, None if vs is None else [v for v in vs if v % mod == residue], why=('mod', r))
                 if self.conflict:
                     return
         if self.finite and len(r.a) == 2:
@@ -373,7 +390,7 @@ class Engine:
                 p = []
                 for x in vals:
                     y, rem = divmod(r.lo - a * x, b)
-                    if rem == 0 and dj.lo <= y <= dj.hi and (other is None or y in other):
+                    if rem == 0 and dj.lo <= y <= dj.hi and (y-dj.lo) % dj.step == 0 and (other is None or y in other):
                         p.append((x, y))
                 self.set_domain(i, vals=[x for x, y in p], why=('binary', r))
                 self.set_domain(j, vals=[y for x, y in p], why=('binary', r))
@@ -389,12 +406,110 @@ class Engine:
             for a, b in pairs
             if dx.lo <= a <= dx.hi
             and dy.lo <= b <= dy.hi
+            and (a-dx.lo) % dx.step == 0
+            and (b-dy.lo) % dy.step == 0
             and (xs is None or a in xs)
             and (ys is None or b in ys)
             and (x != y or a == b)
         ]
         self.set_domain(x, vals=[a for a, b in p], why=("table", x, y))
         self.set_domain(y, vals=[b for a, b in p], why=("table", x, y))
+
+    def _modular(self, p, fill=64):
+        # Work in original x coordinates. Include known fixed residues as
+        # singleton equations. Drop overly dense rows (sound relaxation).
+        basis = {}
+
+        def insert(a, b):
+            while a:
+                self.tick(len(a) + 1)
+                i = min(a)
+                v = a[i]
+                if i not in basis:
+                    inv = pow(v, -1, p)
+                    basis[i] = ({j: c * inv % p for j, c in a.items()}, b * inv % p)
+                    return
+                q, c = basis[i]
+                self.tick(len(q))
+                b = (b - v * c) % p
+                for j, u in q.items():
+                    t = (a.get(j, 0) - v * u) % p
+                    if t:
+                        a[j] = t
+                    elif j in a:
+                        del a[j]
+                if len(a) > fill:
+                    return
+            if b % p:
+                self.fail(("finite field", p))
+
+        for i, d in enumerate(self.d):
+            self.tick()
+            if d.lo == d.hi or d.step % p == 0:
+                insert({i: 1}, d.lo % p)
+            if self.conflict:
+                return
+        for r in self.rows.values():
+            self.tick(len(r.a) + 1)
+            if not r.eq:
+                continue
+            a = {i: v % p for i, v in r.a if v % p}
+            if len(a) <= fill:
+                insert(a, r.lo % p)
+            if self.conflict:
+                return
+        # backward substitute singleton pivots (and bounded fill for general rows)
+        for i in sorted(basis, reverse=True):
+            a, b = basis[i]
+            a = dict(a)
+            for j, v in list(a.items()):
+                if j == i or j not in basis:
+                    continue
+                v = a.get(j, 0)
+                if not v:
+                    continue
+                q, c = basis[j]
+                self.tick(len(q))
+                b = (b - v * c) % p
+                for k, u in q.items():
+                    t = (a.get(k, 0) - v * u) % p
+                    if t:
+                        a[k] = t
+                    elif k in a:
+                        del a[k]
+                if len(a) > fill:
+                    break
+            else:
+                basis[i] = a, b
+                if len(a) == 1:
+                    self.set_domain(i, step=p, residue=b * pow(a[i], -1, p) % p, why=("finite field", p))
+                    self.stats["modular_singletons"] += 1
+                    if self.conflict:
+                        return
+
+    def _cover(self):
+        """Definition bounds through the same retained-witness query engine."""
+        q = WitnessBounds(self.d, budget=min(20_000, (self.limit-self.work)//2))
+        try:
+            for k, r in enumerate(self.rows.values()):
+                if not q.charge(len(r.a)+1) or not q.add(r, k):
+                    return
+            for r in self.rows.values():
+                if not r.eq or len(r.a) < 3:
+                    continue
+                for i, a in r.a[:16]:
+                    if not q.charge(len(r.a)):
+                        return
+                    lo, hi = q.bounds((j, c) for j, c in r.a if j != i)
+                    lo = None if lo is None else ceildiv(lo.numerator, lo.denominator)
+                    hi = None if hi is None else hi.numerator // hi.denominator
+                    L = None if hi is None else r.lo-hi
+                    U = None if lo is None else r.lo-lo
+                    self.set_domain(i, *isolate(a, L, U), why="witness bounds")
+                    if self.conflict:
+                        return
+        finally:
+            self.tick(q.work)
 
     def _algebra(self):
         """Sparse, fraction-free echelon plus bounded back reduction. No substitutions into model rows.
@@ -435,15 +550,13 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
         for r in equations:
             if len(basis) >= self.eq_cap:
                 break
-            t = reduce_equality(Row, r, basis, self.eq_support, self.eq_bits, self.tick)
+            t = learn_equality(Row, r, basis, self.eq_support, self.eq_bits, self.tick)
             if t is None:
                 continue
             if not t.eq:
                 self.fail(('integer elimination', t))
                 return
-            if t.a:
-                basis[t.a[0][0]] = t
-            elif t.lo != 0:
+            if not t.a and t.lo != 0:
                 self.fail(('inconsistent equations', t))
                 return
         for i in sorted(basis, reverse=True):
@@ -574,6 +687,16 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
                         self._prop(r)
                         if self.conflict:
                             break
+                if self.conflict:
+                    break
+                if self.cover:
+                    self._cover()
+                if self.conflict:
+                    break
+                for p in self.primes:
+                    self._modular(p)
+                    if self.conflict:
+                        break
                 if self.conflict:
                     break
                 if self.finite:

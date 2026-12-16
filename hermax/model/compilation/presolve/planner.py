@@ -7,11 +7,11 @@ all retained rows and any selected domain units before calling commit().
 from dataclasses import dataclass
 from collections import defaultdict, deque, Counter
 from heapq import heappush, heappop
-from itertools import islice, chain
+from itertools import chain
 from .engine import Engine, Row, Domain, merge_row
-from .projection import project_equalities
-from .queries import interval_bounds, classify
+from .queries import interval_bounds, classify, project_equalities, prune_affine, prune_inequalities
 from .guarded import GuardedIndex, GuardedRow
+from .kernels import order_mask, record_order
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,33 +214,17 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
 
 
 def legacy_selection(entries, prior=()):
-    """Reference of ModelFacts' direct + first-eight two-hop order inference.
-    Used ONLY as a cost-control for the order subset, never for unsupported rows.
-    """
-    adj = defaultdict(dict)
-    keep = []
+    """Native two-hop cost baseline, expressed in the same offset coordinates."""
+    def native(e):
+        if e.hard and e.order and (ed := edge(e.row)) is not None:
+            u, v, w = ed
+            return v, u, -w
 
-    # Native stores x+offset<=y, the reverse of our cost edge.
-    def insert(e):
-        y, x, c = edge(e.row)
-        adj[x][y] = min(adj[x].get(y, c), c)
-
+    orders = {}
     for e in prior:
-        if e.hard and e.order and edge(e.row) is not None:
-            insert(e)
-    for e in entries:
-        if not (e.hard and e.order and edge(e.row) is not None):
-            keep.append(True)
-            continue
-        y, x, c = edge(e.row)
-        a = adj[x]
-        known = (y in a and a[y] <= c) or any(
-            y in adj[m] and w + adj[m][y] <= c for m, w in islice(a.items(), 8)
-        )
-        keep.append(not known)
-        if not known:
-            insert(e)
-    return tuple(keep)
+        if (ed := native(e)) is not None:
+            record_order(orders, *ed)
+    return order_mask(orders, map(native, entries))
 
 
 def dag_tighten(domains, edges, budget):
@@ -626,13 +610,9 @@ class Facts:
             keep = legacy
             reduced = legacy_cost
         if policy.prune_affine and work:
-            from .redundancy import prune
-
-            keep, info = prune(es, keep, hist, budget=min(work // 4, policy.graph_work))
+            keep, info = prune_affine(es, keep, hist, budget=min(work // 4, policy.graph_work))
             stats.update(info)
         if policy.prune_inequalities and not eager and work:
-            from .inequalities import prune_inequalities
-
             keep, info = prune_inequalities(
                 es, keep, hist, self.declared,
                 budget=min(work // 4, policy.graph_work, 20000),

@@ -4,14 +4,18 @@ from random import Random
 import unittest
 
 from test_arithmetic import Domain, Row, Engine, eq
-from _presolve_test_target.affine_batch import prepare_batch, derive_guarded_rows
-from _presolve_test_target.conservation import gated_conservation
-from _presolve_test_target.gated_product import (
-    ProductIndex, inverse_product_bounds, conditional_product_bounds,
+from _presolve_test_target.affine_batch import (
+    prepare_batch, derive_guarded_rows, gated_conservation, ProjectionIndex, product_bounds,
 )
 from _presolve_test_target.guarded import GuardedIndex, PendingGuarded
 from _presolve_test_target.planner import Entry, Facts
 from test_presolve_gated_product import instance
+
+
+from functools import partial
+
+inverse_product_bounds = product_bounds
+conditional_product_bounds = partial(product_bounds, scoped=True)
 
 
 class SharedIntakeTests(unittest.TestCase):
@@ -42,7 +46,7 @@ class SharedIntakeTests(unittest.TestCase):
             rows, cutoff, expected, domains, integers, booleans = instance(complement)
             rows.append(Entry(Row(cutoff.row.a, lo=cutoff.row.hi)))
             batch, _ = prepare_batch(rows, integers, booleans, 30000)
-            index = ProductIndex(batch, domains, integers, booleans)
+            index = ProjectionIndex(batch, domains, integers, booleans)
             args = batch, domains, integers, booleans
             direct, _ = inverse_product_bounds(*args, _index=index)
             self.assertFalse(direct)
@@ -61,7 +65,7 @@ class SharedIntakeTests(unittest.TestCase):
             self.assertEqual(index.cursor, len(batch.hard))
             self.assertEqual(tuple(index.products), before[1])
             for work in range(50):
-                q = ProductIndex(batch, domains, integers, booleans)
+                q = ProjectionIndex(batch, domains, integers, booleans)
                 _, used = inverse_product_bounds(*args, work=work, _index=q)
                 self.assertLessEqual(used, work)
                 actual, used = inverse_product_bounds(*args, _index=q)
@@ -118,7 +122,6 @@ class SharedIntakeTests(unittest.TestCase):
 class GeneralWitnessTests(unittest.TestCase):
     def test_disjoint_pack_and_admissibility(self):
         from _presolve_test_target.queries import WitnessBounds
-        from _presolve_test_target.cover import Cover
         domains = [Domain(0, 3)]*6
         rows = [Row.make({i: 1, i+1: 1}, lo=2) for i in (0, 2, 4)]
         terms = tuple((i, 1) for i in range(6))
@@ -126,7 +129,7 @@ class GeneralWitnessTests(unittest.TestCase):
         for k, row in enumerate(rows):
             query.add(row, k)
         self.assertTrue(query.implies_lower(terms, 6))
-        self.assertEqual(query.bounds(terms)[0], Cover(domains, rows).bounds(terms)[0])
+        self.assertEqual(query.bounds(terms)[0], 6)
         self.assertFalse(query.implies_lower(terms, 6, admissible=lambda k: k != 1))
         self.assertTrue(query.implies_lower(terms, 4, admissible=lambda k: k != 1))
         for budget in range(200):

@@ -4,7 +4,6 @@ from random import Random
 import unittest
 
 from test_arithmetic import Domain, eq, worlds, assert_sound
-from _presolve_test_target.domains import Lattice
 from _presolve_test_target.partition import Block, PartitionEngine
 from _presolve_test_target.analysis import AnalysisPolicy, infer
 from _presolve_test_target.guarded import GuardedRow
@@ -14,9 +13,9 @@ class DomainPartitionTests(unittest.TestCase):
     def test_exact_lattice_intersection(self):
         for step, residue, period, target in product(range(1, 6), range(5), range(1, 6), range(5)):
             values = tuple(v for v in range(-12, 13) if v % step == residue % step)
-            d = Lattice(values[0], values[-1], step, residue % step)
+            d = Domain(values[0], values[-1], step=step)
             for support in (None, (-10, -5, 0, 3, 10)):
-                q = d.intersect(period, target, -10, 10, vals=support)
+                q = d.intersect(-10, 10, vals=support, step=period, residue=target)
                 expected = tuple(v for v in values if -10 <= v <= 10
                                  and v % period == target % period
                                  and (support is None or v in support))
@@ -27,11 +26,11 @@ class DomainPartitionTests(unittest.TestCase):
 
     def test_sparse_support_never_reintroduces_values(self):
         d = Domain.finite((-8, -2, 0, 4, 10))
-        l = Lattice.from_domain(d)
-        q = l.intersect(3, 1, vals=(-8, -2, 1, 4, 7, 10))
+        l = d.progression()
+        q = l.intersect(step=3, residue=1, vals=(-8, -2, 1, 4, 7, 10))
         self.assertEqual(q.small_domain().small(20), (-8, -2, 4, 10))
-        big = Lattice(0, 10**12, 4, 0)
-        self.assertEqual(big.intersect(6, 2).step, 12)
+        big = Domain(0, 10**12, step=4)
+        self.assertEqual(big.intersect(step=6, residue=2).step, 12)
         self.assertEqual(big.small_domain(5), Domain(0, 10**12))
 
     def test_partition_engines_sound_with_sparse_domains(self):

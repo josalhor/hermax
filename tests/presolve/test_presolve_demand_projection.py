@@ -3,7 +3,7 @@ from itertools import product
 import random
 
 import test_arithmetic  # Load the solver-free package.
-from _presolve_test_target.demand_projection import project_demands
+from _presolve_test_target.affine_batch import project_demands
 from _presolve_test_target.engine import Domain, Row
 from _presolve_test_target.planner import Entry
 

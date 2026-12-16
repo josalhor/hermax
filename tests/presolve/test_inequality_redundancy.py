@@ -4,7 +4,7 @@ from random import Random
 import unittest
 
 from test_arithmetic import Domain, Row
-from _presolve_test_target.inequalities import prune_inequalities
+from _presolve_test_target.queries import prune_inequalities
 from _presolve_test_target.planner import Entry, Facts, Policy
 
 
