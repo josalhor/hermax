@@ -4,8 +4,8 @@ from itertools import product
 from random import Random
 
 from test_arithmetic import Domain, Engine, Row, eq, assert_sound
-from _presolve_test_target.analysis import AnalysisPolicy, infer
-from _presolve_test_target.partition import Segment
+from _presolve_test_target.partition import AnalysisPolicy, infer
+from _presolve_test_target.partition import Segment, affine_line
 from _presolve_test_target.guarded import GuardedRow
 from _presolve_test_target.planner import Entry, Facts, Policy
 
@@ -76,8 +76,8 @@ class CooperativeTests(unittest.TestCase):
                     policy=AnalysisPolicy(cover=False, lattice=True, work=5000))
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[4], Domain(1, 1))
-        self.assertEqual(out.lattices[0].step, 2)
-        self.assertEqual(out.lattices[1].step, 2)
+        self.assertEqual(out.domains[0].step, 2)
+        self.assertEqual(out.domains[1].step, 2)
         self.assertGreater(out.stats["partition_progression_restrictions"], 0)
         self.assertLessEqual(out.stats["work"], 5000)
 
@@ -101,8 +101,8 @@ class CooperativeTests(unittest.TestCase):
         out = infer(ds, rows, eos=eos, guarded=guards,
                     policy=AnalysisPolicy(cover=False, work=10000))
         self.assertFalse(out.conflict)
-        self.assertEqual(out.lattices[1].step, 2)
-        self.assertEqual(out.lattices[2].step, 2)
+        self.assertEqual(out.domains[1].step, 2)
+        self.assertEqual(out.domains[2].step, 2)
         self.assertEqual(out.domains[5], Domain(0, 0))
         self.assertGreater(out.stats["partition_progressions_shared"], 0)
         self.assertLessEqual(out.stats["work"], 10000)
@@ -114,22 +114,53 @@ class CooperativeTests(unittest.TestCase):
                     guarded=tuple(GuardedRow(((2, i),), g.row) for i, g in enumerate(mixed)),
                     policy=AnalysisPolicy(cover=False, work=10000))
         self.assertFalse(out.conflict)
-        self.assertEqual(out.lattices[1].step, 1)
+        self.assertEqual(out.domains[1].step, 1)
 
     def test_progression_case_kernel_matches_bruteforce(self):
         for a,b,m,n,r,t in product(range(-2,3), range(-1,2), range(1,4),
                                      range(1,4), range(3), range(3)):
             x = Domain(-12, 12).intersect(step=m, residue=r)
             y = Domain(-40, 40).intersect(step=n, residue=t)
-            s = Segment(0, a, b, -5, 5)
+            s = Segment(0, (1, 0), (a, b), Domain(-5, 5))
             good = [i for i in range(-5,6) if x.contains(i) and y.contains(a*i+b)]
             result = s.restrict_progressions(x, y)
-            self.assertEqual([] if result is None else list(range(result.lo, result.hi + 1, result.step)),
+            self.assertEqual([] if result is None else list(result.rank.small(100)),
                              good)
             if result is not None:
                 clipped = result.restrict(1, 0, -2, 3)
-                self.assertEqual([] if clipped is None else list(range(clipped.lo, clipped.hi + 1, clipped.step)),
+                self.assertEqual([] if clipped is None else list(clipped.rank.small(100)),
                                  [v for v in good if -2 <= v <= 3])
+
+    def test_integer_parameterization_matches_brute_force(self):
+        for c, d, rhs in product(range(-4, 5), (-4, -3, -2, -1, 1, 2, 3, 4), range(-5, 6)):
+            dx, dy = Domain(-5, 5), Domain(-7, 7)
+            expected = {(x, y) for x, y in product(dx.small(20), dy.small(20))
+                        if c*x+d*y == rhs}
+            line = affine_line(c, d, rhs, dx)
+            s = None if line is None else Segment(0, *line).restrict(0, 1, dy.lo, dy.hi)
+            actual = set() if s is None else {
+                (s.x[0]*t+s.x[1], s.y[0]*t+s.y[1]) for t in s.rank.small(20)}
+            self.assertEqual(actual, expected)
+
+    def test_nonintegral_affine_branches_share_modular_facts(self):
+        # Both branches imply that x is a multiple of 3; neither branch
+        # can be written as an integer-slope affine function of the other.
+        n = 10**12
+        ds = [Domain(0, n), Domain(0, n), Domain(0, 1),
+              Domain(0, n), Domain(0, 1)]
+        guarded = (
+            GuardedRow(((2, 0),), eq({0: 2, 1: -3}, 0)),
+            GuardedRow(((2, 1),), eq({0: 2, 1: -3}, 6)),
+            GuardedRow(((4, 0),), eq({0: 1, 3: -1}, 0)),
+            GuardedRow(((4, 1),), eq({0: 1, 3: -1}, 1)),
+        )
+        ds[3] = Domain(0, 3*(n//3), step=3)
+        out = infer(ds, (), eos=(((2, 0), (2, 1)), ((4, 0), (4, 1))),
+                    guarded=guarded, policy=AnalysisPolicy(cover=False, work=10000))
+        self.assertFalse(out.conflict)
+        self.assertEqual(out.domains[0].step, 3)
+        self.assertEqual(out.domains[4], Domain(0, 0))
+        self.assertLessEqual(out.stats["work"], 10000)
 
     def test_random_cooperation_and_budget(self):
         rng = Random(231)
@@ -146,6 +177,5 @@ class CooperativeTests(unittest.TestCase):
                 result = infer(ds, rows, eos=(((3,0),(3,1)),), guarded=guards,
                                policy=AnalysisPolicy(work=work, cover=False))
                 assert_sound(self, result.domains, result.conflict, good)
-                assert_sound(self, result.lattices, result.conflict, good)
                 self.assertLessEqual(result.stats["work"], work)
                 self.assertLessEqual(result.stats.get("cooperation_rounds",0),3)

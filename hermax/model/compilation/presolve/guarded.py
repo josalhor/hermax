@@ -8,7 +8,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import chain
 
-from .engine import Exhausted, Row
+from .engine import Row
+from .kernels import Budget, Exhausted
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,21 +88,14 @@ class GuardedIndex:
         groups = []
         rows = {}
         seen_groups = set()
-        used = pending.work if reuse else 0
-        exhausted = False
-
-        def tick(n=1):
-            nonlocal used
-            if used + n > work:
-                raise Exhausted
-            used += n
+        budget = Budget(work, pending.work if reuse else 0)
 
         try:
             if not reuse:
                 for entry in entries:
                     if not entry.hard and entry.guard is None:
                         continue
-                    tick(1 + len(entry.row.a))
+                    budget.tick(1 + len(entry.row.a))
                     if entry.guard is not None:
                         local.record(entry.guard, entry.row)
                         seeds.add(entry.guard)
@@ -111,20 +105,20 @@ class GuardedIndex:
             # reaches the cap. This also handles a completed group in eager mode.
             for atom in sorted(atoms):
                 for item in chain(local._by_atom.get(atom, ()), self._by_atom.get(atom, ())):
-                    if used >= work // 2:
+                    if budget.work >= work // 2:
                         break
-                    tick()
+                    budget.tick()
                     seeds.add(item.guards[0])
-                if used >= work // 2:
+                if budget.work >= work // 2:
                     break
             for guard in sorted(seeds):
                 def candidates():
                     for raw in groups_for(guard):
-                        tick(1 + len(raw))
+                        budget.tick(1 + len(raw))
                         yield tuple(resolve(lit) for lit in raw)
                     opposite = (guard[0], 1 - guard[1])
                     if opposite in local._by_guard or opposite in self._by_guard:
-                        tick(3)
+                        budget.tick(3)
                         yield ((guard[0], 0), (guard[0], 1))
 
                 for group in candidates():
@@ -139,11 +133,11 @@ class GuardedIndex:
                         if g not in local._by_guard and g not in self._by_guard:
                             break
                         for item in chain(local._by_guard.get(g, ()), self._by_guard.get(g, ())):
-                            tick(1 + len(item.row.a))
+                            budget.tick(1 + len(item.row.a))
                             cases.append(item)
                     else:
                         groups.append(group)
                         rows.update((item, None) for item in cases)
         except Exhausted:
-            exhausted = True
-        return Selection(tuple(groups), tuple(rows), used, exhausted)
+            pass
+        return Selection(tuple(groups), tuple(rows), budget.work, budget.exhausted)

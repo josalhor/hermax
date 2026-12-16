@@ -248,6 +248,41 @@ def test_guarded_affine_progression_compacts_downstream_integer():
     assert model.solve(assumptions=[g]).status == "unsat"
 
 
+def test_rational_affine_partitions_compact_downstream_integer():
+    model = Model()
+    model.set_integer_binary_threshold(None)
+    x, y, z = (model.int(name, 0, 30) for name in ("x", "y", "z"))
+    w, p = (model.int(name, 0, 10) for name in ("w", "p"))
+    b, c, g = (model.bool(name) for name in ("b", "c", "g"))
+
+    model &= (2*x == 3*y).only_if(~b)
+    model &= (2*x == 3*y+6).only_if(b)
+    model &= (z == 3*w).only_if(~c)
+    model &= (z == 3*w+3).only_if(c)
+    model &= (x == z).only_if(~g)
+    model &= (x == z+1).only_if(g)
+    model &= (p == 0).only_if(~g)
+    model &= (p == w).only_if(g)
+    model.compile()
+
+    # Each branch of the rational affine relation proves x == 0 mod 3.
+    # Since z also has that residue, g is false and p has no physical span.
+    facts = model._semantic.session.facts
+    d = facts.domains[model._semantic.owners[("bool", g.id)]]
+    assert d.lo == d.hi == 0
+    assert model._semantic.last["compact_span_removed"] >= 10
+    cnf = model.to_cnf()
+    assert cnf.nv <= 94
+    assert len(cnf.clauses) <= 327
+    result = model.solve()
+    assert result.ok and result[p] == 0
+    assert model.solve(assumptions=[p > 0]).status == "unsat"
+    assert model.solve(assumptions=[g]).status == "unsat"
+    # Both original rational branches still have feasible assignments.
+    assert model.solve(assumptions=[b]).ok
+    assert model.solve(assumptions=[~b]).ok
+
+
 @pytest.mark.parametrize("value", [-1, 5])
 def test_int_out_of_domain_exact_equality_is_a_lazy_contradiction(value):
     model = Model()

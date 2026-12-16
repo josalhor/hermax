@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from collections import defaultdict, Counter
 from math import gcd
 
-from .engine import Row, Domain, Exhausted
-from .guarded import valid_partition
-from .kernels import Budget, align_interval, isolate, linear_congruence, residual_bounds
+from .engine import Row, Domain, Engine, Exhausted
+from .guarded import GuardedRow, valid_partition
+from .kernels import Budget, isolate, linear_congruence, residual_bounds
 
 
 @dataclass(frozen=True)
@@ -22,63 +22,69 @@ class Block:
 
 @dataclass(frozen=True)
 class Result:
-    domains: tuple
-    supports: tuple
+    domains: tuple  # exact certified restrictions, not exact feasible sets
     conflict: bool
     stats: dict
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Segment:
+    """One integer parameter, two affine images, and a shared exact domain."""
     case: int
-    a: int
-    b: int
-    lo: int
-    hi: int
-    step: int = 1
+    x: tuple
+    y: tuple
+    rank: Domain
+
+    def form(self, c, d):
+        return c*self.x[0] + d*self.y[0], c*self.x[1] + d*self.y[1]
 
     def bounds(self, c, d):
-        k = c + d * self.a
-        b = d * self.b
-        lower = k * self.lo + b
-        upper = k * self.hi + b
-        return (lower, upper) if k >= 0 else (upper, lower)
+        k, b = self.form(c, d)
+        return tuple(sorted((k*self.rank.lo+b, k*self.rank.hi+b)))
+
+    def with_rank(self, rank):
+        if rank is None:
+            return None
+        return self if rank == self.rank else Segment(self.case, self.x, self.y, rank)
 
     def restrict(self, c, d, L, U):
-        k = c + d * self.a
-        b = d * self.b
-        if k == 0:
+        k, b = self.form(c, d)
+        if not k:
             return self if (L is None or b >= L) and (U is None or b <= U) else None
-        lower, upper = isolate(k, None if L is None else L - b,
-                               None if U is None else U - b)
-        lower = self.lo if lower is None else max(lower, self.lo)
-        upper = self.hi if upper is None else min(upper, self.hi)
-        lower, upper = align_interval(lower, upper, self.step, self.lo % self.step)
-        return (
-            None
-            if lower > upper
-            else self
-            if lower == self.lo and upper == self.hi
-            else Segment(self.case, self.a, self.b, lower, upper, self.step)
-        )
-
+        return self.with_rank(self.rank.intersect(*isolate(
+            k, None if L is None else L-b, None if U is None else U-b)))
 
     def restrict_progressions(self, x, y):
-        """Intersect affine rank progressions without enumerating their span."""
-        ranks = Domain(self.lo, self.hi, step=self.step)
-        ranks = ranks.intersect(step=x.step, residue=x.residue)
-        if ranks is None:
-            return None
-        solution = linear_congruence(self.a, y.residue - self.b, y.step)
-        if solution is None:
-            return None
-        period, residue = solution
-        ranks = ranks.intersect(step=period, residue=residue)
-        if ranks is None:
-            return None
-        return self if (ranks.lo, ranks.hi, ranks.step) == (self.lo, self.hi, self.step) else Segment(
-            self.case, self.a, self.b, ranks.lo, ranks.hi, ranks.step
-        )
+        rank = self.rank
+        for (k, b), domain in ((self.x, x), (self.y, y)):
+            solution = linear_congruence(k, domain.residue-b, domain.step)
+            if solution is None:
+                return None
+            period, residue = solution
+            rank = rank.intersect(step=period, residue=residue)
+            if rank is None:
+                return None
+        return self.with_rank(rank)
+
+    def contains(self, value, which):
+        a, b = self.y if which else self.x
+        return value == b if not a else (value-b) % a == 0 and self.rank.contains((value-b)//a)
+
+
+def affine_line(c, d, rhs, domain):
+    """Integer solutions of c*x+d*y=rhs, parameterized by x's residue.
+
+    d is nonzero. Return the two affine forms and the parameter's domain.
+    A None result means that the equation has no solution in the x hull.
+    """
+    solution = linear_congruence(c, rhs, abs(d))
+    if solution is None:
+        return None
+    step, residue = solution
+    lo, hi = isolate(step, domain.lo-residue, domain.hi-residue)
+    if lo > hi:
+        return None
+    return ((step, residue), (-c*step//d, (rhs-c*residue)//d), Domain(lo, hi))
 
 
 class PartitionEngine(Budget):
@@ -168,12 +174,16 @@ class PartitionEngine(Budget):
                     else:
                         d = v
                 terms.append((c, d, r.lo, r.hi))
-                if eq is None and r.eq and d and not c % d and not r.lo % d:
-                    eq = (-c // d, r.lo // d)
+                if r.eq and d and (eq is None or
+                                   (eq[0] % eq[1] or eq[2] % eq[1])
+                                   and not c % d and not r.lo % d):
+                    eq = (c, d, r.lo)
             if eq is None:
                 return None
-            a, c = eq
-            s = Segment(k, a, c, dx.lo, dx.hi)
+            line = affine_line(*eq, dx)
+            if line is None:
+                continue
+            s = Segment(k, *line)
             for c, d, L, U in terms:
                 s = s.restrict(c, d, L, U)
                 if s is None:
@@ -198,20 +208,8 @@ class PartitionEngine(Budget):
             self.tick(len(vs) * (len(segments) if segments is not None and self.holes else 1))
 
             def supported(v):
-                if segments is None or not self.holes:
-                    return True
-                for s in segments:
-                    if which == 0:
-                        if s.lo <= v <= s.hi and (v - s.lo) % s.step == 0:
-                            return True
-                    elif s.a == 0:
-                        if s.b == v:
-                            return True
-                    elif (v - s.b) % s.a == 0:
-                        x = (v - s.b) // s.a
-                        if s.lo <= x <= s.hi and (x - s.lo) % s.step == 0:
-                            return True
-                return False
+                return segments is None or not self.holes or any(
+                    s.contains(v, which) for s in segments)
 
             self._restrict_domain(i, vals=(v for v in vs if lo <= v <= hi and supported(v)))
             return
@@ -223,10 +221,10 @@ class PartitionEngine(Budget):
         origin = segments[0].bounds(c, d)[0]
         step = 0
         for s in segments:
-            k = c + d * s.a
-            step = gcd(step, k * s.lo + d * s.b - origin)
-            if s.lo != s.hi:
-                step = gcd(step, k * s.step)
+            k, b = s.form(c, d)
+            step = gcd(step, k*s.rank.lo+b-origin)
+            if s.rank.lo != s.rank.hi:
+                step = gcd(step, k*s.rank.step)
             if step == 1:
                 return
         old = self.d[i]
@@ -248,7 +246,8 @@ class PartitionEngine(Budget):
         for s in ss:
             if s.case not in eligible:
                 continue
-            if s.lo < dx.lo or s.hi > dx.hi:
+            lower, upper = s.bounds(1, 0)
+            if lower < dx.lo or upper > dx.hi:
                 s = s.restrict(1, 0, dx.lo, dx.hi)
             if s is not None:
                 lower, upper = s.bounds(0, 1)
@@ -273,9 +272,9 @@ class PartitionEngine(Budget):
             self.s[j] = out
         else:
             out = ss
-        self.bound(x, min(s.lo for s in out), max(s.hi for s in out), out, 0)
-        bs = [s.bounds(0, 1) for s in out]
-        self.bound(y, min(v[0] for v in bs), max(v[1] for v in bs), out, 1)
+        for i, atom in enumerate((x, y)):
+            bs = [s.bounds(1-i, i) for s in out]
+            self.bound(atom, min(v[0] for v in bs), max(v[1] for v in bs), out, i)
         if self.progressions and not self.conflict:
             self.share_progression(x, out, 1, 0)
             if not self.conflict:
@@ -434,7 +433,206 @@ class PartitionEngine(Budget):
             self.stats["exhausted"] = 1
         return Result(
             tuple(self.d),
-            tuple(None if s is None else tuple(s) for s in self.s),
             self.conflict,
             dict(self.stats, work=self.work),
         )
+
+
+@dataclass(frozen=True)
+class AnalysisPolicy:
+    work: int = 400_000
+    rounds: int = 4
+    partitions: bool = True
+    cover: bool = True
+    lattice: bool = True
+    primes: tuple = ()  # extra cross-row finite-field closure is opt-in
+    domain_cap: int = 256
+    block_cap: int = 2048
+    cooperation_rounds: int = 3  # maximum exchanges between inference strategies
+
+
+def blocks_from_metadata(eos, guarded, *, work=50_000, cap=2048):
+    """eos: trusted hard EO on signed Boolean semantic IDs (id,active value).
+    guarded: GuardedRow objects. Only singleton guards, exact integral affine
+    definition for every case; unrelated guarded rows are retained by caller.
+    No combinatorial subset search. Return a bounded subset of valid blocks.
+    """
+    idx = defaultdict(list)
+    budget = Budget(work)
+    out = []
+    seen = set()
+    exhausted = False
+
+    try:
+        for g in guarded:
+            budget.tick(1 + len(g.guards) + len(g.row.a))
+            if len(g.guards) == 1 and len(g.row.a) <= 2:
+                idx[g.guards[0]].append(g.row)
+        for eo in eos:
+            budget.tick(len(eo) + 1)
+            eo = tuple(eo)
+            if not valid_partition(eo):
+                continue
+            guard_ids = {i for i, _ in eo}
+            pairs = set()
+            lists = [idx.get(g, ()) for g in eo]
+            for rs in lists:
+                for r in rs:
+                    budget.tick()
+                    if r.eq and len(r.a) == 2:
+                        i, j = (i for i, _ in r.a)
+                        if i not in guard_ids and j not in guard_ids:
+                            pairs.update(((i, j), (j, i)))
+            fallback = {}
+            for x, y in sorted(pairs):
+                if len(out) >= cap:
+                    raise Exhausted
+                cases = []
+                integral = True
+                ok = True
+                for rs in lists:
+                    budget.tick(len(rs) + 1)
+                    local = []
+                    defined = False
+                    integer_slope = False
+                    for r in rs:
+                        a = r.a
+                        n = len(a)
+                        if n and a[0][0] != x and a[0][0] != y:
+                            continue
+                        if n == 2 and a[1][0] != x and a[1][0] != y:
+                            continue
+                        local.append(r)
+                        if r.eq:
+                            c = b = 0
+                            for i, v in a:
+                                if i == x:
+                                    c = v
+                                else:
+                                    b = v
+                            if b:
+                                defined = True
+                                integer_slope |= not c % b and not r.lo % b
+                    if not defined:
+                        ok = False
+                        break
+                    integral &= integer_slope
+                    cases.append(tuple(local))
+                if ok:
+                    b = Block((x, y), eo, tuple(cases))
+                    # avoid both orientations of one block
+                    key = (tuple(sorted((x, y))), eo)
+                    if key not in seen:
+                        if integral:
+                            out.append(b)
+                            seen.add(key)
+                        else:
+                            fallback.setdefault(key, b)
+            for key, b in fallback.items():
+                if key not in seen:
+                    if len(out) >= cap:
+                        raise Exhausted
+                    out.append(b)
+                    seen.add(key)
+    except Exhausted:
+        exhausted = True
+    return tuple(out), dict(intake_work=budget.work, intake_exhausted=int(exhausted))
+
+
+def infer(domains, rows, *, eos=(), guarded=(), policy=AnalysisPolicy(), engine=None):
+    """Bounded exchanges with one exact domain representation and row engine.
+
+    Return exact domains; only native lowering may request a coarser view.
+    A supplied engine is private to this analysis; nothing is committed here.
+    """
+    domains = tuple(domains)
+    rows = tuple(rows)
+    stats = Counter()
+    left = policy.work
+    progressions = policy.lattice or any(d.step > 1 for d in domains)
+    cover = policy.cover and any(r.eq and len(r.a) >= 3 for r in rows)
+    blocks = ()
+    if policy.partitions and eos and guarded and left:
+        blocks, st = blocks_from_metadata(eos, guarded, work=left // 8, cap=policy.block_cap)
+        left -= st["intake_work"]
+        stats.update(st)
+
+    def finish(bad=False):
+        return Result(domains, bad, dict(stats, work=policy.work-left))
+
+    last = None
+    for round_index in range(max(1, policy.cooperation_rounds)):
+        before = domains, rows
+        if blocks and before != last:
+            setup = len(domains) + len(rows) + len(blocks)
+            if setup + 2 <= left:
+                left -= setup
+                stats["partition_setup_work"] += setup
+                result = PartitionEngine(domains, rows, blocks, work=left//2,
+                                         rounds=policy.rounds, progressions=progressions,
+                                         domain_cap=policy.domain_cap).run()
+                left -= result.stats["work"]
+                for key, value in result.stats.items():
+                    stats["partition_" + key] += value
+                stats["partition_passes"] += 1
+                domains = result.domains
+                if result.conflict:
+                    return finish(True)
+                last = domains, rows
+
+        # Exact restrictions feed ordinary arithmetic, tables and AllDifferent
+        # without conversion to interval hulls or an extra lattice engine.
+        needs_arithmetic = ((progressions or cover) and round_index == 0
+                            or domains != before[0]
+                            or engine is not None and domains != tuple(engine.d))
+        if needs_arithmetic:
+            cost = len(domains)
+            if engine is None:
+                cost += len(rows) + sum(len(r.a) for r in rows)
+            else:
+                cost += sum(len(d.vals or ()) + len(old.vals or ())
+                            for old, d in zip(engine.d, domains) if old != d)
+            if cost + 2 > left:
+                break
+            left -= cost
+            stats["feedback_setup_work"] += cost
+            if engine is None:
+                engine = Engine(domains, graph=False, progressions=progressions,
+                                primes=policy.primes, cover=cover, domain_cap=policy.domain_cap)
+                for row in rows:
+                    engine.learn(row)
+            else:
+                engine.progressions = progressions
+                engine.primes = policy.primes
+                engine.cover = cover
+                for i, d in enumerate(domains):
+                    if d != engine.d[i]:
+                        engine.set_domain(i, d.lo, d.hi, d.vals, step=d.step,
+                                          residue=d.residue, why="guarded inference")
+                        if engine.conflict:
+                            return finish(True)
+                    elif progressions:
+                        # An existing explicit support can itself prove a congruence.
+                        q = d.progression()
+                        if q != d:
+                            engine.set_domain(i, step=q.step, residue=q.residue,
+                                              why="explicit support")
+            old_limit, old_rounds = engine.limit, engine.rounds
+            engine.limit = left//2 if round_index+1 < policy.cooperation_rounds else left
+            engine.rounds = min(old_rounds, policy.rounds)
+            try:
+                engine.saturate()
+            finally:
+                engine.limit, engine.rounds = old_limit, old_rounds
+            left -= engine.work
+            stats["feedback_work"] += engine.work
+            stats["feedback_passes"] += 1
+            stats["feedback_exhausted"] += int(engine.exhausted)
+            domains, rows = tuple(engine.d), tuple(engine.rows.values())
+            if engine.conflict:
+                return finish(True)
+
+        stats["cooperation_rounds"] += 1
+        if before == (domains, rows) or left < 2:
+            break
+    return finish()
