@@ -10,6 +10,7 @@ from bisect import bisect_left
 from math import gcd
 from functools import reduce
 from .engine import Row, Domain
+from .kernels import Budget
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,40 +20,23 @@ class Predicate:
     value: int
     dim: int  # signed DIMACS literal for the exact predicate
 
-    def value_at(self, x):
-        return int(x >= self.value) if self.kind == "ge" else int(x == self.value)
-
-
-class Representations:
+class Representations(Budget):
     def __init__(self, facts, *, cap=256, work=250_000):
         self.facts = facts
         self.cap = cap
-        self.limit = work
-        self.work = 0
+        super().__init__(work)
         self.functions = {}
         self.partitions = set()
-        self.predicates = {}
         self.stats = Counter()
 
     def charge(self, n):
-        if self.work + n > self.limit:
-            self.stats["metadata_cap"] += 1
-            return False
-        self.work += n
-        return True
+        if super().charge(n):
+            return True
+        self.stats["metadata_cap"] += 1
+        return False
 
     def reset_budget(self):
         self.work = 0
-
-    def predicate(self, p):
-        if p.kind not in ("ge", "eq") or p.dim == 0:
-            raise ValueError("invalid predicate")
-        key = p.dim
-        old = self.predicates.get(key)
-        if old is not None and old != p:
-            return False  # aliases can still be interpreted by caller
-        self.predicates[key] = p
-        return True
 
     def function(self, owner, terms, linear=0):
         """Sum of exact unary predicates on one owner, plus linear*x.
@@ -171,7 +155,6 @@ def compact_function(values, terms, linear=0):
 def forbidden_runs(declared, allowed):
     """Bounded explicit support, coalesced forbidden gaps."""
     if allowed.vals is None:
-        vals = None
         if declared.lo < allowed.lo:
             yield declared.lo, allowed.lo - 1
         if allowed.hi < declared.hi:
@@ -186,28 +169,3 @@ def forbidden_runs(declared, allowed):
         start = v + 1
     if start <= declared.hi:
         yield start, declared.hi
-
-
-def binary_forbid_interval(bits, lb, lo, hi):
-    """Forbid a contiguous interval of offset-binary assignments using disjoint
-    aligned power-of-two blocks. O(bit width) clauses, no auxiliary allocations.
-    Existing primary representation already forbids unused padded values.
-    """
-    a, b = lo - lb, hi - lb
-    if a < 0 or b >= 1 << len(bits) or a > b:
-        raise ValueError("invalid interval")
-    while a <= b:
-        remaining = b - a + 1
-        k = min((a & -a).bit_length() - 1 if a else len(bits), remaining.bit_length() - 1)
-        yield tuple(-bits[j] if a & (1 << j) else bits[j] for j in range(k, len(bits)))
-        a += 1 << k
-
-
-def order_forbid_interval(ladder, lo, hi):
-    """Negate [x>=lo] AND [x<hi+1] over existing order cuts."""
-    c = []
-    if lo > ladder.lb:
-        c.append(-ladder.threshold(lo))
-    if hi < ladder.ub:
-        c.append(ladder.threshold(hi + 1))
-    return tuple(c)

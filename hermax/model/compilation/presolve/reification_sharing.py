@@ -4,24 +4,13 @@ Only equality/disequality pairs are recognized. An implication on its own
 is never a witness. Every public indicator remains a distinct SAT literal.
 """
 
-from collections import defaultdict
-from math import gcd
+from .engine import Row
 
 
 def equality_key(terms, rhs):
     """Canonical integer equation; return None for constants or off-lattice rows."""
-    merged = defaultdict(int)
-    for i, a in terms:
-        merged[i] += a
-    items = tuple(sorted((i, a) for i, a in merged.items() if a))
-    if not 2 <= len(items) <= 4:
-        return None
-    divisor = gcd(*(a for _, a in items))
-    if rhs % divisor:
-        return None
-    if items[0][1] < 0:
-        divisor = -divisor
-    return tuple((i, a // divisor) for i, a in items), rhs // divisor
+    row = Row.make(terms, rhs, rhs)
+    return (row.a, row.lo) if row.eq and 2 <= len(row.a) <= 4 else None
 
 
 def plan_reification_sharing(descriptors, *, work=50_000):

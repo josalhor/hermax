@@ -63,8 +63,28 @@ class SharedArithmeticTests(unittest.TestCase):
         self.assertFalse(plan.conflict)
         self.assertEqual([plan.narrowed[i].lo for i in range(4)], [0, 1, 0, 1])
         self.assertEqual([plan.narrowed[i].hi for i in range(4)], [0, 1, 0, 1])
-        self.assertEqual(facts.distinct, [(1, 2)])
+        self.assertEqual(facts.relations, [((1, 2), None)])
         self.assertEqual(facts.domains, [Domain(0, 1)]*4)
+
+    def test_mixed_relation_records_keep_pending_scope_and_order(self):
+        facts = Facts()
+        for _ in range(5):
+            facts.atom(Domain(0, 3))
+        facts.record_distinct((0, 1))
+        facts.record_table(1, 2, ((0, 0), (1, 2)))
+        facts.record_distinct((2, 3))
+        before = tuple(facts.relations)
+        tables, distinct, work = facts._select_relations({1}, 100, ((3, 4),))
+        self.assertEqual(tables, [(1, 2, ((0, 0), (1, 2)))])
+        self.assertEqual(distinct, [(0, 1), (2, 3), (3, 4)])
+        self.assertEqual(tuple(facts.relations), before)
+        for limit in range(25):
+            atoms = {1}
+            ts, ds, work = facts._select_relations(atoms, limit, ((3, 4),))
+            self.assertLessEqual(work, limit)
+            self.assertTrue(all(set(t[:2]) <= atoms for t in ts))
+            self.assertTrue(all(set(d) <= atoms for d in ds))
+        self.assertEqual(tuple(facts.relations), before)
 
     def test_relation_selection_independent_of_unrelated_history(self):
         facts = Facts()
