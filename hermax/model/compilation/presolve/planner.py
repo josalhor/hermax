@@ -270,8 +270,8 @@ class Facts:
         self.rows = []
         self._row_keys = set()
         self.incidence = defaultdict(list)
-        self.tables = []
-        self.distinct = []
+        # A finite relation is (members, pairs); None denotes AllDifferent.
+        self.relations = []
         self._relation_incidence = defaultdict(list)
         self.internal = set()
         self.epoch = 0
@@ -314,31 +314,30 @@ class Facts:
         self._record(Entry(row, order))
         self.epoch += 1
 
-    def record_bound(self, i, lo=None, hi=None):
-        """Record an independently enforced unconditional bound, never a guess."""
-        d = self.domains[i]
-        nd = d.intersect(lo, hi)
+    def record_domain(self, i, nd):
+        """Publish an independently enforced restriction of the current domain."""
         if nd is None:
             self.inconsistent = True
             self.epoch += 1
-        elif nd is not d:
+        elif nd != self.domains[i]:
             self.domains[i] = nd
             self.epoch += 1
 
-    def record_table(self, x, y, pairs):
-        k = len(self.tables)
-        self.tables.append((x, y, tuple(pairs)))
-        for i in dict.fromkeys((x, y)):
-            self._relation_incidence[i].append((0, k))
+    def record_bound(self, i, lo=None, hi=None):
+        self.record_domain(i, self.domains[i].intersect(lo, hi))
+
+    def _record_relation(self, members, pairs):
+        k = len(self.relations)
+        self.relations.append((members, pairs))
+        for i in dict.fromkeys(members):
+            self._relation_incidence[i].append(k)
         self.epoch += 1
 
+    def record_table(self, x, y, pairs):
+        self._record_relation((x, y), tuple(pairs))
+
     def record_distinct(self, variables):
-        v = tuple(variables)
-        k = len(self.distinct)
-        self.distinct.append(v)
-        for i in dict.fromkeys(v):
-            self._relation_incidence[i].append((1, k))
-        self.epoch += 1
+        self._record_relation(tuple(variables), None)
 
     def _select_relations(self, atoms, limit, pending_distinct=()):
         """Bounded incident-only selection of trusted relations.
@@ -353,13 +352,13 @@ class Facts:
         # Pending relations participate in the same bounded incidence walk.
         # They are not installed into the committed database during planning.
         pending_index = defaultdict(list)
-        base = len(self.distinct)
+        base = len(self.relations)
         for k, members in enumerate(pending_distinct, base):
             if work + len(members) + 1 > limit // 2:
                 break
             work += len(members) + 1
             for i in dict.fromkeys(members):
-                pending_index[i].append((1, k))
+                pending_index[i].append(k)
         for _ in range(3):
             next_atoms = set()
             for i in frontier:
@@ -370,21 +369,16 @@ class Facts:
                     if key in seen:
                         continue
                     seen.add(key)
-                    kind, k = key
-                    if kind == 0:
-                        x, y, pairs = self.tables[k]
-                        members = (x, y)
-                        cost = len(pairs) + 2
-                    else:
-                        members = self.distinct[k] if k < base else pending_distinct[k-base]
-                        cost = len(members)
+                    members, pairs = (self.relations[key] if key < base
+                                      else (pending_distinct[key-base], None))
+                    cost = len(members) + (0 if pairs is None else len(pairs))
                     if work + cost > limit:
                         return tables, distinct, work
                     work += cost
-                    if kind == 0:
-                        tables.append(self.tables[k])
-                    else:
+                    if pairs is None:
                         distinct.append(members)
+                    else:
+                        tables.append((*members, pairs))
                     for j in members:
                         if j not in atoms:
                             next_atoms.add(j)

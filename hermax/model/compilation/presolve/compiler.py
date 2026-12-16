@@ -87,7 +87,6 @@ class SemanticCompiler(NativeEmitter):
                     continue
                 i = self._integer(x, ThresholdLiterals)
                 p = Predicate(i, kind, k, sd)
-                self.representations.predicate(p)
                 return p, 1 if dim == sd else -1
         return None
 
@@ -130,7 +129,6 @@ class SemanticCompiler(NativeEmitter):
         groups = defaultdict(list)
         a = []
         linear = defaultdict(int)
-        owner_count = 0
         for w, x in it:
             linear[self._integer(x, ThresholdLiterals)] += w
         for w, dim in bt:
@@ -143,7 +141,6 @@ class SemanticCompiler(NativeEmitter):
                 a.append((i, w))
                 continue
             p, s = pinfo
-            owner_count += 1
             if s < 0:
                 c += w
                 w = -w
@@ -186,9 +183,9 @@ class SemanticCompiler(NativeEmitter):
         a.extend((i, w) for i, w in linear.items() if w)
         lo = -c + int(op == ">") if op in (">=", ">", "==") else None
         hi = -c - int(op == "<") if op in ("<=", "<", "==") else None
-        return Row.make(a, lo, hi), owner_count
+        return Row.make(a, lo, hi)
 
-    def _guarded_entry(self, m, c, bindings):
+    def _guarded_entry(self, m, c, bindings, terms=None):
         """Capture a positive hard implication without learning its consequent."""
         from ...expressions import Clause
         PBConstraint, _, IntVar, ThresholdLiterals, _ = bindings
@@ -197,13 +194,14 @@ class SemanticCompiler(NativeEmitter):
             return type(x) is IntVar and not x._is_view and x._model is m
 
         if isinstance(c, PBConstraint) and len(c._conditions) == 1 and c._op == "==":
-            terms = self._terms(m, c, IntVar, allow_conditions=True)
+            if terms is None:
+                terms = self._terms(m, c, IntVar, allow_conditions=True)
             if terms is None:
                 return None
             bt, it, constant = terms
             if bt or not 1 <= len(it) <= 2:
                 return None
-            row, _ = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
+            row = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
             dim = m._lit_to_dimacs(c._conditions[0])
         elif type(c) is Clause and len(c.dimacs) == 2:
             # A signed binary clause is itself an implication. Trust only
@@ -220,7 +218,6 @@ class SemanticCompiler(NativeEmitter):
                 if not plain(x):
                     continue
                 i = self._integer(x, ThresholdLiterals)
-                self.representations.predicate(Predicate(i, "eq", value, target))
                 row = Row.make([(i, 1)], value, value)
                 dim = -other
                 break
@@ -259,16 +256,17 @@ class SemanticCompiler(NativeEmitter):
             conditions=tuple(literal(g) for g in c._conditions),
         )
 
-    def _scoped_entry(self, m, c, bindings):
+    def _scoped_entry(self, m, c, bindings, terms=None):
         """Schedule a supported scoped affine descriptor, but never learn it as hard."""
         PBConstraint, _, IntVar, _, _ = bindings
         if not isinstance(c, PBConstraint) or not (c._conditions or c._op == "!="):
             return None
-        terms = self._terms(m, c, IntVar, allow_conditions=True, allow_disequality=True)
+        if terms is None:
+            terms = self._terms(m, c, IntVar, allow_conditions=True, allow_disequality=True)
         if terms is None or not terms[1]:
             return None
         if self.session.policy.guarded_partitions:
-            entry = self._guarded_entry(m, c, bindings)
+            entry = self._guarded_entry(m, c, bindings, terms)
             if entry is not None:
                 return entry
         return Entry(Row.make(()), hard=False, label="scoped_affine")
@@ -340,10 +338,13 @@ class SemanticCompiler(NativeEmitter):
             payload = _snapshot_formula(c)
         else:
             return False
-        self.session.eager = bool(m._auto_commit_pb)
-        self.session.post(Entry(Row.make(()), hard=False, label="native_opaque"), payload)
+        self._post(m, Entry(Row.make(()), hard=False, label="native_opaque"), payload)
         self.coverage["opaque_postings"] += 1
         return True
+
+    def _post(self, m, entry, payload):
+        self.session.eager = bool(m._auto_commit_pb)
+        self.session.post(entry, payload)
 
     def capture(self, m, c, bindings=None):
         self.check()
@@ -379,8 +380,7 @@ class SemanticCompiler(NativeEmitter):
                                       label="lazy_scalar")
                     else:
                         entry = Entry(Row.make(()), hard=False, label="lazy_scalar")
-                    self.session.eager = bool(m._auto_commit_pb)
-                    self.session.post(entry, Clause._from_dimacs_trusted(m, (dim,)))
+                    self._post(m, entry, Clause._from_dimacs_trusted(m, (dim,)))
                     self.coverage["lazy_scalar_postings"] += 1
                     return True
             return self._capture_opaque(m, c)
@@ -399,9 +399,8 @@ class SemanticCompiler(NativeEmitter):
                 if entry is None:
                     return self._capture_opaque(m, c)
                 pending.append((entry, part))
-            self.session.eager = bool(m._auto_commit_pb)
             for entry, part in pending:
-                self.session.post(entry, part)
+                self._post(m, entry, part)
             self.coverage["reified_postings"] += 1
             return True
 
@@ -412,7 +411,6 @@ class SemanticCompiler(NativeEmitter):
                 and c._negative is not None
                 and (type(c) is not SemanticDistinct or c._arithmetic_valid())
             ):
-                self.session.eager = bool(m._auto_commit_pb)
                 if type(c) is SemanticAffineGlobal:
                     # These rows are enforced by the retained global payload.
                     # They participate in the same bound propagation as
@@ -422,18 +420,17 @@ class SemanticCompiler(NativeEmitter):
                         if terms is None:
                             continue
                         bt, it, constant = terms
-                        row, _ = self._row(m, bt, it, constant, comparison._op,
+                        row = self._row(m, bt, it, constant, comparison._op,
                                            IntVar, ThresholdLiterals)
-                        self.session.post(Entry(row, label="native_global_affine"), None)
-                self.session.post(Entry(Row.make(()), hard=False, label="native_global"),
+                        self._post(m, Entry(row, label="native_global_affine"), None)
+                self._post(m, Entry(Row.make(()), hard=False, label="native_global"),
                                   _snapshot_formula(c))
                 self.coverage["deferred_globals"] += 1
                 return True
             if self.session.policy.guarded_partitions:
                 entry = self._guarded_entry(m, c, b)
                 if entry is not None:
-                    self.session.eager = bool(m._auto_commit_pb)
-                    self.session.post(entry, _snapshot_formula(c))
+                    self._post(m, entry, _snapshot_formula(c))
                     self.coverage["guarded_postings"] += 1
                     return True
             return self._capture_opaque(m, c)
@@ -448,8 +445,7 @@ class SemanticCompiler(NativeEmitter):
                 source, limit = bound
                 if not source._is_view:
                     i = self._integer(source, ThresholdLiterals)
-                    self.session.eager = bool(m._auto_commit_pb)
-                    self.session.post(Entry(Row.make([(i, 1)], -limit, limit),
+                    self._post(m, Entry(Row.make([(i, 1)], -limit, limit),
                                             label="absolute_upper"), c)
                     m._structure_facts.record_abs_upper(source, limit)
                     return True
@@ -460,11 +456,10 @@ class SemanticCompiler(NativeEmitter):
             if t is None or not t[1]:
                 return self._capture_opaque(m, c)
             c = self._snapshot_pb(c)
-            entry = self._scoped_entry(m, c, b)
+            entry = self._scoped_entry(m, c, b, t)
             if entry is None:
                 return False
-            self.session.eager = bool(m._auto_commit_pb)
-            self.session.post(entry, c)
+            self._post(m, entry, c)
             self.coverage["scoped_postings"] += 1
             if entry.guard is not None:
                 self.coverage["guarded_postings"] += 1
@@ -479,7 +474,7 @@ class SemanticCompiler(NativeEmitter):
         ):
             return self._capture_opaque(m, c)
         c = self._snapshot_pb(c)
-        r, _ = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
+        r = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
         h = hard_order(c)
         order = h is not None and edge(r) is not None and all(i in self.ladders for i, _ in r.a)
         if order:
@@ -487,31 +482,9 @@ class SemanticCompiler(NativeEmitter):
             left, right, offset = h
             if self.objects[v] is not left or self.objects[u] is not right or w != -offset:
                 return False
-        self.session.eager = bool(m._auto_commit_pb)
-        self.session.post(Entry(r, order=order), c)
+        self._post(m, Entry(r, order=order), c)
         self.coverage["semantic_postings"] += 1
         return True
-
-    def _record_domain(self, i, new):
-        f = self.session.facts
-        d = f.domains[i]
-        if new is None:
-            f.inconsistent = True
-            f.epoch += 1
-            return
-        vals = d.small(self.representations.cap)
-        if vals is not None:
-            vs = tuple(v for v in vals if new.contains(v))
-            if not vs:
-                f.inconsistent = True
-                f.epoch += 1
-                return
-            nd = Domain.finite(vs)
-            if nd != d:
-                f.domains[i] = nd
-                f.epoch += 1
-        else:
-            f.record_bound(i, new.lo, new.hi)
 
     def observe_unit(self, m, c, bindings=None, literal_type=None):
         if self.active:
@@ -540,7 +513,7 @@ class SemanticCompiler(NativeEmitter):
             vals = dom.small(self.representations.cap)
             if vals is not None:
                 keep = [x for x in vals if x != p.value]
-                self._record_domain(p.owner, Domain.finite(keep) if keep else None)
+                f.record_domain(p.owner, Domain.finite(keep) if keep else None)
 
     def _distinct_atoms(self, m, c, bindings, distinct_type=None):
         if distinct_type is None:
@@ -580,7 +553,7 @@ class SemanticCompiler(NativeEmitter):
                 or any(type(w) is not int for w in ws)
             ):
                 continue
-            r, _ = self._row(
+            r = self._row(
                 m,
                 [(w, m._lit_to_dimacs(literal)) for literal, w in zip(ls, ws)],
                 [],

@@ -1,7 +1,7 @@
 """Stable-ID direct order emission. Cost calculation does not expand ranges."""
 
 from dataclasses import dataclass
-from .planner import edge, Cost
+from .planner import edge
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,10 +25,6 @@ class Ladder:
         if d.hi < self.ub:
             yield (-self.threshold(d.hi + 1),)
 
-    def chain(self):
-        for k in range(self.lb + 1, self.ub):
-            yield (-self.threshold(k + 1), self.threshold(k))
-
 
 def order_rows(row, ladders, effective=None):
     """Existing direct-order formula, optionally under explicit effective bounds.
@@ -51,26 +47,3 @@ def order_rows(row, ladders, effective=None):
         yield (-x.threshold(k), y.threshold(k - w))
     if b > d + w:
         yield (-x.threshold(d + w + 1),)
-
-
-def cost_of(rows):
-    c = l = w = 0
-    for r in rows:
-        c += 1
-        l += len(r)
-        w = max(w, len(r))
-    return Cost(c, l, w)
-
-
-def plan_rows(plan, ladders):
-    if plan.conflict:
-        yield ()
-        return
-    for i, d in sorted(plan.clipped.items()):
-        yield from ladders[i].bounds(d)
-    for take, e in zip(plan.keep, plan.entries):
-        if not take:
-            continue
-        if not e.order or not e.hard:
-            raise ValueError("reference order emitter cannot emit non-order/conditional entries")
-        yield from order_rows(e.row, ladders, plan.clipped)
