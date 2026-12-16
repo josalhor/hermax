@@ -4,7 +4,7 @@ from itertools import product
 from types import SimpleNamespace
 
 from test_arithmetic import Domain, eq
-from _presolve_test_target.analysis import AnalysisPolicy, infer
+from _presolve_test_target.partition import AnalysisPolicy, infer
 from _presolve_test_target.guarded import GuardedIndex
 
 

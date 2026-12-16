@@ -5,7 +5,7 @@ import unittest
 
 from test_arithmetic import Domain, eq, worlds, assert_sound
 from _presolve_test_target.partition import Block, PartitionEngine
-from _presolve_test_target.analysis import AnalysisPolicy, infer
+from _presolve_test_target.partition import AnalysisPolicy, infer
 from _presolve_test_target.guarded import GuardedRow
 
 

@@ -239,7 +239,7 @@ def project_equalities(
 
 def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
     """Only matching ranges and exact equality span of retained rows."""
-    from .engine import Row
+    from .engine import Row, range_bounds, record_row
 
     mask = list(keep)
     ranges = {}
@@ -252,22 +252,19 @@ def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
             return None
         return learn_equality(Row, r, basis, support, bits, meter.tick)
 
-    def learn(r):
-        ranges[r.a] = intersect_bounds(*ranges.get(r.a, (None, None)), r.lo, r.hi)
-
     try:
         for e in history:
             meter.tick(1 + len(e.row.a))
             if e.hard:
                 reduce(e.row)
-                learn(e.row)
+                record_row(ranges, e.row)
 
         # Labeled/native and direct-order rows are protected by this pass.
         for k, e in enumerate(entries):
             meter.tick(1 + len(e.row.a))
             if mask[k] and e.hard and (e.order or e.label):
                 reduce(e.row)
-                learn(e.row)
+                record_row(ranges, e.row)
 
         # Only previously retained witnesses can justify removing a row.
         for k, e in enumerate(entries):
@@ -275,7 +272,7 @@ def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
             if not mask[k] or not e.hard or e.order or e.label:
                 continue
             r = e.row
-            if covers_bounds(*ranges.get(r.a, (None, None)), r.lo, r.hi):
+            if covers_bounds(*range_bounds(ranges, r.a), r.lo, r.hi):
                 mask[k] = False
                 skips += 1
                 continue
@@ -284,7 +281,7 @@ def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
                 mask[k] = False
                 skips += 1
                 continue
-            learn(r)
+            record_row(ranges, r)
     except Exhausted:
         pass
     return tuple(mask), dict(

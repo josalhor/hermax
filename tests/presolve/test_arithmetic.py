@@ -20,7 +20,7 @@ package = module_from_spec(spec)
 sys.modules[spec.name] = package
 spec.loader.exec_module(package)
 
-from _presolve_test_target.analysis import AnalysisPolicy, GuardedRow, infer
+from _presolve_test_target.partition import AnalysisPolicy, GuardedRow, infer
 from _presolve_test_target.engine import Domain, Engine, Exhausted, Row, ceildiv
 from _presolve_test_target.queries import project_equalities
 from _presolve_test_target.partition import Block, PartitionEngine

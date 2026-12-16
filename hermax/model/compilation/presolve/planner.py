@@ -533,7 +533,7 @@ class Facts:
             return Plan(self.epoch, es, keep, {}, {}, True, dict(stats))
         narrowed = {i: d for i, d in zip(ids, en.d) if d != self.domains[i]}
         if has_guarded and work:
-            from .analysis import AnalysisPolicy, infer as infer_advanced
+            from .partition import AnalysisPolicy, infer as infer_advanced
 
             # All selected guard and row IDs are in the compact batch support.
             # Do not copy every integer in the model for a small eager posting.
@@ -566,7 +566,8 @@ class Facts:
             # Guarded contradictions remain advisory until native provenance
             # is independently validated. Hard-row conflicts above are authoritative.
             if not analysis.conflict:
-                for i, d in zip(ids, analysis.domains):
+                for i, exact in zip(ids, analysis.domains):
+                    d = exact.small_domain(en.domain_cap)
                     if d != self.domains[i]:
                         narrowed[i] = d
         stats["values_removed"] = sum(self.domains[i].size - d.size for i, d in narrowed.items())

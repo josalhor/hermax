@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 
 from test_arithmetic import Domain, Row, eq, assert_sound
-from _presolve_test_target.analysis import AnalysisPolicy, infer
+from _presolve_test_target.partition import AnalysisPolicy, infer
 from _presolve_test_target.guarded import GuardedIndex, valid_partition
 from _presolve_test_target.partition import Block, PartitionEngine
 from _presolve_test_target.queries import WitnessBounds, classify, interval_bounds

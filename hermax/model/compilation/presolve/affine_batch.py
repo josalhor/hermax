@@ -8,7 +8,7 @@ their own cost and eligibility policy; none allocates SAT variables.
 from collections import ChainMap, Counter, defaultdict
 from math import gcd
 
-from .engine import Row, Exhausted
+from .engine import Row, Exhausted, range_bounds, record_row
 from .kernels import Budget, activity, ceildiv, covers_bounds, intersect_bounds
 
 
@@ -32,17 +32,9 @@ def flag_signature(terms):
 
 def flag_upper(known, signature):
     form, positive, scale = signature
-    lo, hi = known.get(form, (None, None))
+    lo, hi = range_bounds(known, form)
     bound = hi if positive else None if lo is None else -lo
     return None if bound is None else scale * bound
-
-
-def record_bound(known, row):
-    lo, hi = known.get(row.a, (None, None))
-    if covers_bounds(lo, hi, row.lo, row.hi):
-        return False
-    known[row.a] = intersect_bounds(lo, hi, row.lo, row.hi)
-    return True
 
 
 class AffineBatch:
@@ -62,7 +54,7 @@ class AffineBatch:
             return
         self.hard.append(row)
         self.hard_set.add(row)
-        record_bound(self.ranges, row)
+        record_row(self.ranges, row)
 
 
 def prepare_batch(entries, integers, booleans, work, *, pending=None):
@@ -189,7 +181,7 @@ def project_demands(entries, domains, integers, booleans, *, work=30000, cap=16,
             return
         if any(abs(a) > (256 if i == gate else 16) for i, a in row.a):
             return  # Do not add a new expensive weighted encoding.
-        if not covers_bounds(*activity(row.a, domains), row.lo, row.hi) and record_bound(known, row):
+        if not covers_bounds(*activity(row.a, domains), row.lo, row.hi) and record_row(known, row):
             out.append((row, kind))
 
     # Project connected groups of demand rows onto their capacity flags.
@@ -397,7 +389,7 @@ def _inverse(index, *, work, cap, cutoff=None):
     """Evaluate the same structural product constraints under one range view."""
     known = ChainMap({}, index.batch.ranges)
     if cutoff is not None:
-        record_bound(known, cutoff)
+        record_row(known, cutoff)
     domains = index.domains
     budget = Budget(work)
     out = []
@@ -439,7 +431,7 @@ def _inverse(index, *, work, cap, cutoff=None):
                 if lo == sum(a for _, _, a in sig):
                     continue
                 candidate = Row.make(terms, hi=lo - constant)
-                if not record_bound(known, candidate):
+                if not record_row(known, candidate):
                     continue
                 out.append((candidate, "gated_product_upper"))
                 if len(out) >= cap:
@@ -471,7 +463,7 @@ def product_bounds(entries, domains, integers, booleans, *, work=30000, cap=8, _
         if used + len(form) + 1 > work:
             break
         used += len(form) + 1
-        lo, hi = known.get(form, (None, None))
+        lo, hi = range_bounds(known, form)
         if lo is not None and hi is not None and lo >= hi:
             continue
         mn, mx = activity(form, domains)
@@ -504,7 +496,7 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
     accepted = []
 
     def accept(row, kind):
-        lo, hi = batch.ranges.get(row.a, (None, None))
+        lo, hi = range_bounds(batch.ranges, row.a)
         prior = committed.get(row.a)
         if prior is not None:
             lo, hi = intersect_bounds(lo, hi, prior.lo, prior.hi)

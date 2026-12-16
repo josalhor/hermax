@@ -26,9 +26,13 @@ class Row:
 
     @staticmethod
     def make(a, lo=None, hi=None):
-        a = coeff(a)
+        return Row._ordered(coeff(a), lo, hi)
+
+    @staticmethod
+    def _ordered(a, lo, hi, g=None):
         if a:
-            g = gcd(*(v for _, v in a))
+            if g is None:
+                g = gcd(*(v for _, v in a))
             if g != 1:
                 a = tuple(((i, v // g) for i, v in a))
                 lo = None if lo is None else ceildiv(lo, g)
@@ -57,6 +61,20 @@ def merge_row(old, row):
     if (lo, hi) == (row.lo, row.hi):
         return row
     return Row(row.a, lo, hi)
+
+
+def range_bounds(ranges, form):
+    row = ranges.get(form)
+    return (None, None) if row is None else (row.lo, row.hi)
+
+
+def record_row(ranges, row):
+    old = ranges.get(row.a)
+    new = merge_row(old, row)
+    if new is old or (new.lo is None and new.hi is None):
+        return False
+    ranges[row.a] = new
+    return True
 
 
 class Engine(Budget):
@@ -276,18 +294,9 @@ class Engine(Budget):
         hi = None if r.hi is None else r.hi - fixed
         if not ordered:
             return Row.make(a, lo, hi)
-        if not a:
-            return Row((), lo, hi)
-        if g != 1:
-            a = [(i, v // g) for i, v in a]
-            lo = None if lo is None else ceildiv(lo, g)
-            hi = None if hi is None else hi // g
-        if a[0][1] < 0:
-            a = [(i, -v) for i, v in a]
-            lo, hi = (None if hi is None else -hi, None if lo is None else -lo)
-        elif g == 1 and len(a) == len(r.a):
+        if a and g == 1 and len(a) == len(r.a) and a[0][1] > 0:
             return r
-        return Row(tuple(a), lo, hi)
+        return Row._ordered(tuple(a), lo, hi, g)
 
     def activity(self, a):
         return activity(a, self.d)
