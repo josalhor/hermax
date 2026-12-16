@@ -5,7 +5,7 @@ from random import Random
 
 from test_arithmetic import Domain, Engine, Row, eq, assert_sound
 from _presolve_test_target.partition import AnalysisPolicy, infer
-from _presolve_test_target.partition import Segment, affine_line
+from _presolve_test_target.partition import Segment, affine_line, Block, PartitionEngine
 from _presolve_test_target.guarded import GuardedRow
 from _presolve_test_target.planner import Entry, Facts, Policy
 
@@ -18,6 +18,29 @@ def gate(x, y, b):
 
 
 class CooperativeTests(unittest.TestCase):
+    def test_resume_reuses_only_monotone_private_state(self):
+        ds = [Domain(-4, 4), Domain(-4, 4), Domain(0, 1)]
+        block = Block((0, 1), ((2, 0), (2, 1)),
+                      ((eq({0: 1, 1: -1}, 0),), (eq({0: 1, 1: 1}, 0),)))
+        rows = (eq({0: 1, 1: 1}, 0),)
+        for initial in (0, 6, 20, 10000):
+            engine = PartitionEngine(ds, rows, (block,), work=initial)
+            first = engine.run()
+            narrowed = list(first.domains)
+            narrowed[0] = narrowed[0].intersect(1, 4)
+            self.assertIsNotNone(narrowed[0])
+            refined = tuple(narrowed)
+            expected = [(x, y, b) for x, y, b in product(range(1, 5), range(-4, 5), (0, 1))
+                        if x+y == 0 and (x == y if b == 0 else x == -y)]
+            warm = engine.resume(refined, rows, 10000)
+            cold = PartitionEngine(refined, rows, (block,), work=10000).run()
+            assert_sound(self, warm.domains, warm.conflict, expected)
+            self.assertEqual(warm.domains, cold.domains)
+            self.assertEqual(warm.domains[2], Domain(1, 1))
+            self.assertLessEqual(warm.stats["work"], cold.stats["work"])
+        self.assertLess(warm.stats["work"], cold.stats["work"])
+        self.assertEqual(ds, [Domain(-4, 4), Domain(-4, 4), Domain(0, 1)])
+
     def test_partition_to_table_to_another_partition(self):
         # y = b*x, y=2 forces b. The exact table sets c=b; c selects
         # the second copy. No arithmetic-only or partition-only pass knows both.

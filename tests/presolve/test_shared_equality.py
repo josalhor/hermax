@@ -4,10 +4,10 @@ from random import Random
 import unittest
 
 from test_arithmetic import Domain, Row, eq
-from _presolve_test_target.kernels import align_interval, linear_congruence, reduce_equality, order_mask
+from _presolve_test_target.kernels import align_interval, linear_congruence, reduce_equality, order_mask, eliminate
 from _presolve_test_target.engine import Engine
 from _presolve_test_target.planner import Entry
-from _presolve_test_target.queries import project_equalities
+from _presolve_test_target.queries import project_equalities, substitute_rows
 from _presolve_test_target.queries import prune_affine as prune
 
 
@@ -79,6 +79,55 @@ class SharedEqualityTests(unittest.TestCase):
             snapshot = {i: dict(row) for i, row in original.items()}
             self.assertEqual(order_mask(original, trial), tuple(expected))
             self.assertEqual(original, snapshot)
+
+    def test_elimination_preserves_signed_inequalities(self):
+        rng = Random(829)
+        worlds = tuple(product(range(-3, 4), repeat=3))
+        for _ in range(180):
+            a = {i: rng.choice((-5, -2, -1, 1, 2, 5)) for i in range(3)}
+            b = {i: rng.choice((-4, -3, -1, 1, 3, 4)) for i in range(3)}
+            witness = rng.choice(worlds)
+            q = eq(b, sum(b[i]*witness[i] for i in b))
+            rhs = rng.randrange(-8, 9)
+            r = Row.make(a, *rng.choice(((rhs, None), (None, rhs), (rhs, rhs))))
+            pivot = rng.randrange(3)
+            t = eliminate(Row, r, q, dict(r.a)[pivot], dict(q.a)[pivot])
+            self.assertNotIn(pivot, dict(t.a))
+            for w in worlds:
+                if q.holds(w):
+                    self.assertEqual(t.holds(w), r.holds(w))
+
+    def test_substitution_uses_only_retained_premises(self):
+        q = eq({0: 1, 1: 1, 2: 1}, 15)
+        r = eq({0: 5, 1: 2, 2: 1}, 51)
+        widths = {i: 15 for i in range(3)}
+        no_history = lambda i: ()
+        result = dict(substitute_rows((q, r), no_history, widths))
+        self.assertEqual(result, {1: eq({0: 3, 2: -1}, 21)})
+        self.assertFalse(dict(substitute_rows((None, r), no_history, widths)))
+        self.assertEqual(dict(substitute_rows((r,), lambda i: (q,), widths)),
+                         {0: result[1]})
+        for budget in (0, 1, 10, 100, 30000):
+            changes = dict(substitute_rows((q, r), no_history, widths, work=budget))
+            for w in product(range(16), repeat=3):
+                self.assertEqual(q.holds(w) and r.holds(w),
+                                 all(changes.get(i, row).holds(w)
+                                     for i, row in enumerate((q, r))))
+
+    def test_substitution_preserves_entire_ordered_conjunction(self):
+        rng = Random(820)
+        worlds = tuple(product(range(-2, 3), repeat=4))
+        for _ in range(100):
+            witness = rng.choice(worlds)
+            rows = []
+            for j in range(5):
+                a = {i: rng.choice((-4, -2, -1, 1, 2, 4)) for i in range(4)}
+                rhs = sum(a[i]*witness[i] for i in a)
+                rows.append(Row.make(a, rhs, rhs if j < 3 else None))
+            changes = dict(substitute_rows(rows, lambda i: (), {i: 4 for i in range(4)}))
+            for w in worlds:
+                self.assertEqual(all(r.holds(w) for r in rows),
+                    all(changes.get(i, r).holds(w) for i, r in enumerate(rows)))
 
     def test_projection_budget_never_overshoots(self):
         rows = [eq({0: 1, 1: 1}, 3), eq({1: 1, 2: 1}, 4)]

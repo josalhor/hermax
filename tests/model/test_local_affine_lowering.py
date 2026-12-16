@@ -59,3 +59,32 @@ def test_no_self_justifying_guard_removal():
         assert not m.solve(assumptions=[x == 4, g]).ok
     finally:
         m.close_incremental()
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_affine_substitution_preserves_public_assignments(incremental, threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x, y, z = (m.int(n, 0, 15) for n in ("x", "y", "z"))
+    m &= x+y+z == 15
+    if incremental:
+        m.compile()
+    m &= 5*x+2*y+z == 51
+    m.compile()
+    assert m._semantic.coverage["affine_substitutions"] > 0
+    expected = {(a, b, 15-a-b) for a in range(16) for b in range(16-a)
+                if 4*a+b == 36}
+    try:
+        for a in range(16):
+            r = m.solve(assumptions=[x == a])
+            assert r.ok == any(w[0] == a for w in expected)
+            if r.ok:
+                assert (r[x], r[y], r[z]) in expected
+        for a, b, c in expected:
+            assert m.solve(assumptions=[x == a, y == b, z == c]).ok
+        m &= x <= 8
+        r = m.solve()
+        assert r.ok and (r[x], r[y], r[z]) in expected and r[x] <= 8
+    finally:
+        m.close_incremental()

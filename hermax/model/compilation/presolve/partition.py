@@ -9,8 +9,9 @@ from collections import defaultdict, Counter
 from math import gcd
 
 from .engine import Row, Domain, Engine, Exhausted
+from .domains import Propagation
 from .guarded import GuardedRow, valid_partition
-from .kernels import Budget, isolate, linear_congruence, box_parts, residuals
+from .kernels import Budget, isolate, linear_congruence, box_parts
 
 
 @dataclass(frozen=True)
@@ -83,36 +84,21 @@ def affine_line(c, d, rhs, domain):
     return ((step, residue), (-c*step//d, (rhs-c*residue)//d), Domain(lo, hi))
 
 
-class PartitionEngine(Budget):
+class PartitionEngine(Propagation):
     def __init__(
         self, domains, rows, blocks, *, work=2_000_000, rounds=6, domain_cap=256, pair_cap=4096, holes=False, progressions=False
     ):
-        self.d = list(domains)
+        super().__init__(domains, work, progressions)
         self.rows = tuple(rows)
         self.blocks = tuple(blocks)
-        super().__init__(work)
         self.rounds = rounds
         self.cap = domain_cap
         self.pair_cap = pair_cap
         self.s = [None] * len(blocks)
-        self.stats = Counter()
-        self.conflict = False
-        self.changed = False
         self.holes = holes
-        self.progressions = progressions
         self.neighbors = None
-
-    def _restrict_domain(self, i, lo=None, hi=None, vals=None, *, step=1, residue=0):
-        old = self.d[i]
-        new = old.intersect(lo, hi, vals, step=step, residue=residue)
-        if new is not None and new is not old and self.progressions:
-            new = new.progression()
-        if new is None:
-            self.conflict = True
-        elif new.size != old.size:
-            self.d[i] = new
-            self.changed = True
-            self.stats["values_removed"] += old.size - new.size
+        self.prepared = False
+        self._candidates = None
 
     def _guard_support(self, b):
         required = None
@@ -133,7 +119,7 @@ class PartitionEngine(Budget):
             if k in ks and only is None:
                 continue
             v = a if k == only else 1 - a
-            self._restrict_domain(i, v, v)
+            self.set_domain(i, v, v)
 
     def _validate_block(self, b):
         x, y = b.variables
@@ -207,9 +193,9 @@ class PartitionEngine(Budget):
                 return segments is None or not self.holes or any(
                     s.contains(v, which) for s in segments)
 
-            self._restrict_domain(i, vals=(v for v in vs if lo <= v <= hi and supported(v)))
+            self.set_domain(i, vals=(v for v in vs if lo <= v <= hi and supported(v)))
             return
-        self._restrict_domain(i, lo, hi)
+        self.set_domain(i, lo, hi)
 
     def share_progression(self, i, segments, c, d):
         """Smallest progression containing the union of affine images."""
@@ -225,7 +211,7 @@ class PartitionEngine(Budget):
                 return
         old = self.d[i]
         self.tick(1 + len(old.vals or ()))
-        self._restrict_domain(i, step=step or 1, residue=origin)
+        self.set_domain(i, step=step or 1, residue=origin)
         if self.d[i].step != old.step:
             self.stats["progressions_shared"] += 1
 
@@ -259,15 +245,8 @@ class PartitionEngine(Budget):
                     s = restricted
             if s is not None:
                 out.append(s)
-        if not out:
-            self.conflict = True
+        if not self._update_segments(j, out):
             return
-        if out != ss:
-            self.changed = True
-            self.stats["segments_tightened"] += 1
-            self.s[j] = out
-        else:
-            out = ss
         for i, atom in enumerate((x, y)):
             bs = [s.bounds(1-i, i) for s in out]
             self.bound(atom, min(v[0] for v in bs), max(v[1] for v in bs), out, i)
@@ -316,13 +295,7 @@ class PartitionEngine(Budget):
         self.stats["row_pairs"] = len(pairs)
         return out
 
-    def _matching_block(self, x, co, used, index):
-        if self.neighbors is None:
-            self.neighbors = defaultdict(dict)
-            for u, ids in index.items():
-                for j in ids:
-                    a, b = self.blocks[j].variables
-                    self.neighbors[u].setdefault(b if a == u else a, j)
+    def _matching_block(self, x, co, used):
         nb = self.neighbors.get(x, {})
         scan = nb.keys() if len(nb) < len(co) else co.keys()
         for y in scan:
@@ -341,27 +314,32 @@ class PartitionEngine(Budget):
         ss = self.s[j]
         self.tick(len(ss))
         out = [v for s in ss if (v := s.restrict(*vals, L, U)) is not None]
+        self._update_segments(j, out)
+
+    def _update_segments(self, j, out):
         if not out:
             self.conflict = True
-        elif out != ss:
+            return False
+        if out != self.s[j]:
             self.s[j] = out
-            self.changed = True
+            self.version += 1
             self.stats["segments_tightened"] += 1
+        return True
 
-    def _restrict_singleton(self, i, a, L, U):
+    def restrict_singleton(self, i, a, L, U, why):
         d = self.d[i]
         low, high = isolate(a, L, U)
         self.bound(i, d.lo if low is None else low, d.hi if high is None else high)
 
-    def activity(self, r, index):
+    def activity(self, r):
         """Disjoint-block activity and residual propagation."""
         co = dict(r.a)
         used = set()
-        parts = []
+        parts, projections = [], {}
         for x, a in r.a:
             if x in used:
                 continue
-            j = self._matching_block(x, co, used, index)
+            j = self._matching_block(x, co, used)
             if j is None:
                 continue
             u, v = self.blocks[j].variables
@@ -369,42 +347,39 @@ class PartitionEngine(Budget):
                 self.conflict = True
                 return
             vals, lo, hi = self._project_block(j, co[u], co[v])
-            parts.append(((j, vals), lo, hi))
+            projections[j] = vals
+            parts.append((j, lo, hi))
             used.update((u, v))
-        parts.extend(((None, key), lo, hi) for key, lo, hi in
-                     box_parts(((i, a) for i, a in r.a if i not in used), self.d))
+        parts.extend(box_parts(((i, a) for i, a in r.a if i not in used), self.d))
         self.tick(len(parts))
-        proposals = residuals(r, parts)
-        if proposals is None:
-            self.conflict = True
-            return
-        for (j, vals), L, U in proposals:
-            if j is None:
-                self._restrict_singleton(*vals, L, U)
-            else:
-                self._restrict_block(j, vals, L, U)
-            if self.conflict:
-                return
+        self.propagate_parts(r, parts, "partition activity",
+                             lambda j, lo, hi: self._restrict_block(j, projections[j], lo, hi))
 
     def run(self):
         try:
-            for j, b in enumerate(self.blocks):
-                self.tick()
-                self.s[j] = self.enum(b)
-                if self.s[j] is not None:
-                    self.stats["blocks"] += 1
-                    self.local(j)
-                if self.conflict:
-                    break
-            if not self.conflict:
-                rows = self.candidates()
-                idx = defaultdict(list)
+            if not self.prepared:
                 for j, b in enumerate(self.blocks):
+                    self.tick()
+                    self.s[j] = self.enum(b)
                     if self.s[j] is not None:
-                        for i in b.variables:
-                            idx[i].append(j)
+                        self.stats["blocks"] += 1
+                        self.local(j)
+                    if self.conflict:
+                        break
+                self.prepared = not self.conflict
+            if not self.conflict:
+                if self._candidates is None:
+                    self._candidates = self.candidates()
+                rows = self._candidates
+                if self.neighbors is None:
+                    self.neighbors = defaultdict(dict)
+                    for j, b in enumerate(self.blocks):
+                        if self.s[j] is not None:
+                            x, y = b.variables
+                            self.neighbors[x].setdefault(y, j)
+                            self.neighbors[y].setdefault(x, j)
                 for _ in range(self.rounds):
-                    self.changed = False
+                    old = self.version
                     for j in range(len(self.blocks)):
                         self.local(j)
                         if self.conflict:
@@ -413,18 +388,28 @@ class PartitionEngine(Budget):
                         break
                     for r in rows:
                         self.tick(len(r.a) + 1)
-                        self.activity(r, idx)
+                        self.activity(r)
                         if self.conflict:
                             break
-                    if self.conflict or not self.changed:
+                    if self.conflict or old == self.version:
                         break
         except Exhausted:
             self.stats["exhausted"] = 1
-        return Result(
-            tuple(self.d),
-            self.conflict,
-            dict(self.stats, work=self.work),
-        )
+        return Result(tuple(self.d), self.conflict, dict(self.stats, work=self.work))
+
+    def resume(self, domains, rows, work):
+        """Continue under a stronger hard context in the same private analysis.
+
+        The caller supplies only refinements of the preceding domains and
+        rows. Partial initialization is retried rather than cached.
+        """
+        self.d[:] = domains
+        if rows != self.rows:
+            self.rows = rows
+            self._candidates = None
+        self.limit, self.work, self.exhausted = work, 0, False
+        self.stats.clear()
+        return self.run()
 
 
 @dataclass(frozen=True)
@@ -549,7 +534,7 @@ def infer(domains, rows, *, eos=(), guarded=(), policy=AnalysisPolicy(), engine=
     def finish(bad=False):
         return Result(domains, bad, dict(stats, work=policy.work-left))
 
-    last = None
+    last = partition = None
     for round_index in range(max(1, policy.cooperation_rounds)):
         before = domains, rows
         if blocks and before != last:
@@ -557,9 +542,13 @@ def infer(domains, rows, *, eos=(), guarded=(), policy=AnalysisPolicy(), engine=
             if setup + 2 <= left:
                 left -= setup
                 stats["partition_setup_work"] += setup
-                result = PartitionEngine(domains, rows, blocks, work=left//2,
-                                         rounds=policy.rounds, progressions=progressions,
-                                         domain_cap=policy.domain_cap).run()
+                if partition is None:
+                    partition = PartitionEngine(domains, rows, blocks, work=left//2,
+                                                rounds=policy.rounds, progressions=progressions,
+                                                domain_cap=policy.domain_cap)
+                    result = partition.run()
+                else:
+                    result = partition.resume(domains, rows, left//2)
                 left -= result.stats["work"]
                 for key, value in result.stats.items():
                     stats["partition_" + key] += value

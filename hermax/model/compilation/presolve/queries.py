@@ -3,11 +3,12 @@
 No facts are learned here. The caller owns domain provenance and determines
 which witnesses are admissible, especially when deleting constraints.
 """
-from collections import defaultdict
+from collections import defaultdict, deque
 from math import lcm
+from itertools import chain
 from fractions import Fraction
 
-from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality, comparison_bounds
+from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality, comparison_bounds, eliminate
 
 
 def interval_bounds(terms, domains, known=None):
@@ -43,6 +44,62 @@ def simplify_affine(terms, domains, op, rhs):
                          if domains[i].size > 1 else a)) for i, a in terms)
     base = activity(((i, sign*a) for i, a in reduced), domains)[0]
     return reduced, ">=" if sign == 1 else "<=", sign*(base+demand)
+
+
+def substitute_rows(rows, history, widths, *, work=30000):
+    """Cost-filtered equality substitution on an ordered retained conjunction.
+
+    History yields committed equalities incident to an atom. The prefix index
+    contains only rows that remain enforced (possibly in equivalent form).
+    None marks an excluded row. Widths are an encoding-cost heuristic, not
+    a premise. Never introduce a column absent from the original row.
+    """
+    from .engine import Row
+    meter = Budget(work)
+    prior = defaultdict(lambda: deque(maxlen=8))
+
+    def cost(r):
+        return (sum(widths[i]*abs(a) for i, a in r.a),
+                sum(widths[i] for i, a in r.a),
+                max((abs(a) for _, a in r.a), default=0))
+
+    for k, original in enumerate(rows):
+        if not meter.charge(1):
+            return
+        if original is None:
+            continue
+        r = original
+        try:
+            if len(r.a) >= 3:
+                best = cost(r)
+                seen = set()
+                support = dict(original.a)
+                for i, a in original.a:
+                    for q in chain(prior[i], history(i)):
+                        meter.tick(1)
+                        if (q, i) in seen:
+                            continue
+                        seen.add((q, i))
+                        if not q.eq or not 1 <= len(q.a) <= 16 or not all(j in support for j, _ in q.a):
+                            continue
+                        meter.tick(len(q.a)+len(original.a))
+                        b = dict(q.a).get(i)
+                        if not b:
+                            continue
+                        candidate = eliminate(Row, original, q, a, b)
+                        if (candidate.lo is not None and candidate.hi is not None
+                                and not candidate.eq):
+                            continue
+                        c = cost(candidate)
+                        if c[0] < best[0] and c[1] <= best[1] and c[2] <= best[2]:
+                            r, best = candidate, c
+                if r != original:
+                    yield k, r
+            if original.eq and 1 <= len(original.a) <= 16:
+                for i, _ in original.a:
+                    prior[i].append(original)
+        except Exhausted:
+            return
 
 
 def sides(row):

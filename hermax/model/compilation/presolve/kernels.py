@@ -39,20 +39,22 @@ def remember(cache, key, value, cap):
 
 
 def eliminate(row_type, r, q, a, b):
-    # Divide multipliers by their common factor before cancellation. The
-    # resulting normalized row (including integral rounding) is unchanged.
+    # Positive scaling preserves inequalities as well as equalities.
     g = gcd(a, b)
-    a //= g
-    b //= g
-    terms = {i: v * b for i, v in r.a}
+    a, b = a // g, b // g
+    if b < 0:
+        a, b = -a, -b
+    terms = {i: v*b for i, v in r.a}
     for i, v in q.a:
-        terms[i] = terms.get(i, 0) - v * a
-    rhs = b * r.lo - a * q.lo
-    # Row.make does not normalize a constant row; preserve its original
-    # RHS and bit-cap behavior exactly.
+        terms[i] = terms.get(i, 0) - v*a
+    shift = a*q.lo
+    lo = None if r.lo is None else b*r.lo-shift
+    hi = None if r.hi is None else b*r.hi-shift
+    # Preserve the existing constant-row normalization convention.
     if not any(terms.values()):
-        rhs *= g
-    return row_type.make(terms, rhs, rhs)
+        lo = None if lo is None else lo*g
+        hi = None if hi is None else hi*g
+    return row_type.make(terms, lo, hi)
 
 
 def reduce_query(a, basis, support, bits, tick):

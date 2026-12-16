@@ -1,8 +1,9 @@
 """Exact bounded integer sets: interval, progression, or explicit support."""
 from dataclasses import dataclass
 from math import gcd
+from collections import Counter
 
-from .kernels import align_interval, linear_congruence, isolate, covers_bounds
+from .kernels import Budget, align_interval, linear_congruence, isolate, covers_bounds, residuals
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,3 +100,57 @@ class Domain:
         if self.vals is not None:
             return Domain(self.lo, self.hi, self.vals)
         return Domain.finite(self.small(cap)) if self.size <= cap else Domain(self.lo, self.hi)
+
+
+class Propagation(Budget):
+    """Private, monotone domain state shared by bounded reasoning passes.
+
+    A version tracks both domain and relation refinements. A pass may
+    override the update hook to invalidate caches or record provenance.
+    """
+
+    def __init__(self, domains, work, progressions):
+        super().__init__(work)
+        self.d = list(domains)
+        self.progressions = progressions
+        self.stats = Counter()
+        self.version = 0
+        self.conflict = False
+
+    def fail(self, why):
+        self.conflict = True
+
+    def set_domain(self, i, lo=None, hi=None, vals=None, why='', *, step=1, residue=0):
+        old = self.d[i]
+        new = old.intersect(lo, hi, vals, step=step, residue=residue)
+        if new is not None and new is not old and self.progressions:
+            new = new.progression()
+        if new is None:
+            self.fail(("domain restriction", i, why))
+            return False
+        if new is old:
+            return False
+        self.d[i] = new
+        self.version += 1
+        self.stats["values_removed"] += old.size-new.size
+        self.domain_updated(i, new, why)
+        return True
+
+    def domain_updated(self, i, domain, why):
+        pass
+
+    def restrict_singleton(self, i, a, lo, hi, why):
+        self.set_domain(i, *isolate(a, lo, hi), why=why)
+
+    def propagate_parts(self, row, parts, why, restrict=None):
+        proposals = residuals(row, parts)
+        if proposals is None:
+            self.fail((why, row))
+            return
+        for key, lo, hi in proposals:
+            if isinstance(key, tuple):
+                self.restrict_singleton(*key, lo, hi, (why, row))
+            elif key is not None:
+                restrict(key, lo, hi)
+            if self.conflict:
+                return
