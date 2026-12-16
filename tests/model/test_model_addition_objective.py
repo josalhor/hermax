@@ -1,4 +1,3 @@
-
 import pytest
 
 from hermax.model import ClauseGroup, Model
@@ -20,9 +19,9 @@ def test_model_iand_accepts_literal_clause_and_clausegroup_end_to_end():
     b = m.bool("b")
     c = m.bool("c")
 
-    m &= a                   # unit hard
-    m &= (~a | b)            # clause hard, forces b
-    m &= a.implies(c)        # ClauseGroup hard, with a=true forces c
+    m &= a  # unit hard
+    m &= ~a | b  # clause hard, forces b
+    m &= a.implies(c)  # ClauseGroup hard, with a=true forces c
 
     r = _solve_ok(m)
     assert r.status == "sat"
@@ -86,8 +85,8 @@ def test_objective_repeated_weight_bucket_accumulates_multiple_soft_clauses():
     m &= ~a
     m &= b
 
-    m.obj.add(~a, weight=3)     # violated because a=false => +3
-    m.obj.add(b, weight=3)    # violated because b=true  => +3
+    m.obj.add(~a, weight=3)  # violated because a=false => +3
+    m.obj.add(b, weight=3)  # violated because b=true  => +3
 
     r = _solve_ok(m)
     assert r.status == "optimum"
@@ -145,7 +144,7 @@ def test_objective_true_is_noop_and_false_adds_unavoidable_cost():
 
     m &= a
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
-        m.obj.add_soft(True, 4)   # no-op
+        m.obj.add_soft(True, 4)  # no-op
     with pytest.warns(FutureWarning, match=r"add_soft\(\) is deprecated"):
         m.obj.add_soft(False, 9)  # always violated => unavoidable cost
 
@@ -173,7 +172,7 @@ def test_empty_clausegroup_addition_is_noop_for_hard_and_soft():
     assert r.cost is None
 
 
-def test_internal_hard_soft_storage_invariants_preserve_clause_shapes_and_weights():
+def test_internal_hard_soft_storage_invariants_preserve_types_and_weights():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
@@ -181,7 +180,7 @@ def test_internal_hard_soft_storage_invariants_preserve_clause_shapes_and_weight
 
     # Hard additions through all accepted public entry shapes.
     m &= a
-    m &= (~a | b)
+    m &= ~a | b
     cg = (a | b).implies(c | b)  # public ClauseGroup producer
     m &= cg
 
@@ -195,10 +194,11 @@ def test_internal_hard_soft_storage_invariants_preserve_clause_shapes_and_weight
 
     # Hard storage invariants.
     assert all(isinstance(cl, tuple) for cl in m._hard)
-    # unit a + one clause + all clauses from the ClauseGroup
+    # The raw implication is cofactored by the already enforced unit a.
+    # ClauseGroup enforcement and soft storage retain their own contracts.
     assert len(m._hard) == 2 + len(cg._clauses)
     assert list(m._hard[0]) == [a.id]
-    assert list(m._hard[1]) == [-a.id, b.id]
+    assert list(m._hard[1]) == [b.id]
 
     # Soft storage invariants.
     assert isinstance(m._soft, list)
@@ -214,9 +214,10 @@ def test_internal_hard_soft_storage_invariants_preserve_clause_shapes_and_weight
     assert ([-c.id], 5) in soft_dimacs
     assert ([a.id, -b.id], 7) in soft_dimacs
 
-    # End-to-end sanity: storage state solves and returns a consistent optimum.
+    # End-to-end sanity: the simplified hard prefix still forces a and b.
     r = _solve_ok(m)
     assert r.status == "optimum"
+    assert r[a] is True and r[b] is True
 
 
 def test_soft_pbconstraint_requires_targeted_relaxation_single_penalty():
@@ -225,7 +226,7 @@ def test_soft_pbconstraint_requires_targeted_relaxation_single_penalty():
     b = m.bool("b")
     c = m.bool("c")
 
-    pb = (a + b + c <= 1)
+    pb = a + b + c <= 1
     compiled = pb.clauses()
     assert len(compiled._clauses) >= 1
 
@@ -244,6 +245,8 @@ def test_objective_accepts_intvar_and_lowers_to_weighted_threshold_softs():
     x = m.int("x", lb=0, ub=5)  # values 0..4, threshold width = 5
 
     m.obj += 3 * x
+    assert x._encoding_pending and not m._soft
+    m.compile()
 
     # x = sum(threshold_bits) for lb=0, so we expect one soft (~t) per threshold bit.
     assert len(m._soft) == len(x._threshold_lits)
@@ -281,13 +284,15 @@ def test_objective_intvar_negative_lower_bound_is_minimized():
 def test_objective_intvar_and_manual_threshold_soft_encoding_agree_on_argmin_and_cost():
     m1 = Model()
     x1 = m1.int("x", lb=1, ub=6)
-    m1 &= (x1 >= 3)
+    m1 &= x1 >= 3
     m1.obj += 4 * x1
     r1 = _solve_ok(m1)
 
     m2 = Model()
     x2 = m2.int("x", lb=1, ub=6)
-    m2 &= (x2 >= 3)
+    # This alternative deliberately uses the full declared physical ladder.
+    m2.compile()
+    m2 &= x2 >= 3
     # Manual equivalent: constant offset + weighted threshold penalties.
     for t in x2._threshold_lits:
         m2.obj.add(t, weight=4)

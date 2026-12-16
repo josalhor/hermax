@@ -1,4 +1,5 @@
-from hermax.model._integer_affine import analyze_affine_side
+from hermax.model.integer.affine import analyze_affine_side
+
 """Weighted equality fast path: routing, semantics, gating and fallback."""
 
 import itertools
@@ -15,7 +16,7 @@ from hermax.encoder.pbamo import PBAMOEnc
 from hermax.encoder import _weighted_sum
 from hermax.encoder._weighted_sum.grouped import GroupedPlan
 from hermax.encoder._weighted_sum.graph import GraphPlan
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model.expressions import PBExpr
 
 
@@ -35,12 +36,14 @@ def assignment():
 
 def test_assignment_uses_fast_path_without_native_encoding():
     model, x, weights, total, expr = assignment()
+    model.compile()
     with (
         patch.object(PBEnc, "equals", side_effect=AssertionError("PB equality encoded")),
         patch.object(PBEnc, "leq", side_effect=AssertionError("PB inequality encoded")),
         patch.object(PackedPBEnc, "encode_prepared", side_effect=AssertionError("PB encoded")),
     ):
         model &= total == expr
+        model.compile()
     cnf = model.to_cnf()
     assert len(cnf.clauses) < 5000
     assert cnf.nv < 2000
@@ -72,35 +75,42 @@ def test_both_orientations_and_conditional_equality():
             patch.object(PackedPBEnc, "encode_prepared", side_effect=AssertionError("PB encoded")),
         ):
             model &= constraint.only_if(condition) if conditional else constraint
+            model.compile()
         inputs = [x[i, j].id if i == j else -x[i, j].id for i in range(4) for j in range(4)]
         expected = sum(weights[5 * i] for i in range(4))
-        thresholds = [
-            lit.id if value <= expected else -lit.id
-            for value, lit in enumerate(total._threshold_lits, 1)
-        ]
+        # Reserve public predicates before exporting. Hard equality may
+        # have compressed the underlying integer domain.
+        correct = model._lit_to_dimacs(total == expected)
+        wrong = model._lit_to_dimacs(total == 0)
         with Solver(name="g4", bootstrap_with=model.to_cnf().clauses) as solver:
-            assert solver.solve(assumptions=inputs + thresholds + [condition.id])
-            wrong = [-lit.id for lit in total._threshold_lits]
-            assert not solver.solve(assumptions=inputs + wrong + [condition.id])
+            assert solver.solve(assumptions=inputs + [correct, condition.id])
+            assert not solver.solve(assumptions=inputs + [wrong, condition.id])
             if conditional:
-                assert solver.solve(assumptions=inputs + wrong + [-condition.id])
+                assert solver.solve(assumptions=inputs + [wrong, -condition.id])
 
 
 def test_unsupported_restricted_domain_is_read_only_and_uses_budgeted_fallback():
-    import hermax.model.encoders as encoders
+    import hermax.model.compilation.encoders as encoders
 
     model = Model()
     bits = [model.bool() for _ in range(3)]
     total = model.int("t", 0, 60)
     expr = sum(w * b for w, b in zip([13, 21, 34], bits))
+    model.compile()
     before = model._top_id(), tuple(model._hard)
-    result = _EncoderDispatch._try_weighted_sum_eq_fastpath(model, analyze_affine_side(model, total._as_pbexpr()), "==", analyze_affine_side(model, expr))
+    result = _EncoderDispatch._try_weighted_sum_eq_fastpath(
+        model,
+        analyze_affine_side(model, total._as_pbexpr()),
+        "==",
+        analyze_affine_side(model, expr),
+    )
     assert result is None
     assert (model._top_id(), tuple(model._hard)) == before
     with patch.object(
         encoders, "compile_weighted_sum", wraps=encoders.compile_weighted_sum
     ) as fallback:
         model &= total == expr
+        model.compile()
     fallback.assert_called_once()
 
 
@@ -120,8 +130,10 @@ def test_public_value_exclusions_propagate_through_the_graph():
     bits = [model.bool() for _ in range(3)]
     total = model.int("t", 0, 68)
     weights = [13, 21, 34]
+    model.compile()
     with patch.object(PBEnc, "equals", side_effect=AssertionError("PB encoded")):
         model &= total == sum(w * b for w, b in zip(weights, bits))
+        model.compile()
     values = {v: model._lit_to_dimacs(total == v) for v in range(69)}
     assert len(total._eq_lits) == 69
     rng = random.Random(42)
@@ -175,6 +187,7 @@ def test_both_candidates_are_built_but_only_the_winner_is_committed():
     total = model.int("t", 0, sum(weights))
     expression = sum(w * b for w, b in zip(weights, bits))
     # Create shared public definitions before observing private allocations.
+    model.compile()
     for value in range(total.ub + 1):
         model._lit_to_dimacs(total == value)
     start_top, start_hard = model._top_id(), tuple(model._hard)
@@ -190,7 +203,10 @@ def test_both_candidates_are_built_but_only_the_winner_is_committed():
 
     with patch.object(_weighted_sum, "encode_candidate", side_effect=observe):
         result = _EncoderDispatch._try_weighted_sum_eq_fastpath(
-            model, analyze_affine_side(model, total._as_pbexpr()), "==", analyze_affine_side(model, expression)
+            model,
+            analyze_affine_side(model, total._as_pbexpr()),
+            "==",
+            analyze_affine_side(model, expression),
         )
     assert {type(plan) for plan, _ in built} == {GraphPlan, GroupedPlan}
     winner = min((cnf for _, cnf in built), key=lambda cnf: (len(cnf.clauses), cnf.nv))

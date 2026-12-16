@@ -89,8 +89,8 @@ SumTree build_tree(const GroupedLeqConstraint& sum,
         auto parent = std::make_unique<Node>();
         parent->left = left;
         parent->right = right;
-            if (detail::visit_fixed_sum(left->vals, right->vals, sum.bound,
-                                        [](Weight, Weight) { return true; }))
+        if (detail::visit_fixed_sum(left->vals, right->vals, sum.bound,
+                                    [](Weight, Weight) { return true; }))
             parent->vals = detail::ReachableDomain::from_points({sum.bound}, sum.bound, false);
         Node* result = parent.get();
         tree.nodes.push_back(std::move(parent));
@@ -99,16 +99,16 @@ SumTree build_tree(const GroupedLeqConstraint& sum,
     // Alias inputs retain their original tree. All independent unit-weight
     // groups have the same {0,1} planning domain, regardless of group size.
     if (sum.bound > 0 && sum.bound < leaves.size() &&
-        std::all_of(sum.terms.begin(), sum.terms.end(), [&](const auto& t) {
-            return t.weight == 1 && !weights.count(-t.lit);
-        })) {
+        std::all_of(
+            sum.terms.begin(), sum.terms.end(),
+            [&](const auto& t) { return t.weight == 1 && !weights.count(-t.lit); })) {
         const auto plan = detail::plan_unit_equality(leaves.size(), sum.bound);
         const auto build = [&](auto&& self, std::size_t first, std::size_t n, bool root) -> Node* {
             if (n == 1)
                 return leaves[first];
             const auto a = plan.splits[n];
             auto left = self(self, first, a, false);
-            auto right = self(self, first+a, n-a, false);
+            auto right = self(self, first + a, n - a, false);
             return root ? final_merge(left, right) : merge(left, right);
         };
         tree.root = build(build, 0, leaves.size(), true);
@@ -117,7 +117,8 @@ SumTree build_tree(const GroupedLeqConstraint& sum,
             std::move(leaves),
             [&](const Node* left, const Node* right) {
                 return detail::domain_sum_size(left->vals, right->vals, sum.bound, false);
-            }, merge, final_merge,
+            },
+            merge, final_merge,
             [&](const Node* node) { return node->vals.size() - 1 == sum.bound; });
     }
 

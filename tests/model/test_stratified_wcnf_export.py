@@ -156,7 +156,8 @@ def test_flat_export_keeps_original_weight_units():
     m.obj.add(x, weight=10)
     m.obj.add(y, weight=20)
     assert sorted(m.to_wcnf().wght) == [10, 20]
-    formula, divisor = m._to_wcnf_for_solver()
+    with m.physical_inspection():
+        formula, divisor = m._to_wcnf_for_solver()
     assert sorted(formula.wght) == [1, 2]
     assert divisor == 10
 

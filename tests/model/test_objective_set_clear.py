@@ -26,7 +26,12 @@ class _FakeIP(IPAMIRSolver):
     def add_soft_unit(self, lit: int, weight: int) -> None:
         self.set_soft(lit, weight)
 
-    def solve(self, assumptions: Optional[list[int]] = None, raise_on_abnormal: bool = False, time_limit=None) -> bool:
+    def solve(
+        self,
+        assumptions: Optional[list[int]] = None,
+        raise_on_abnormal: bool = False,
+        time_limit=None,
+    ) -> bool:
         return True
 
     def get_status(self) -> SolveStatus:
@@ -85,6 +90,8 @@ def test_obj_clear_resets_objective_constant():
     m = Model()
     x = m.int("x", 3, 7)
     m.obj = x
+    assert x._encoding_pending
+    m.compile()
     # Positive constants are lowered natively through a soft unit on __false.
     assert m._objective_constant == 0
     assert "__false" in m._registry
@@ -192,6 +199,8 @@ def test_obj_set_intvar_supported():
     m = Model()
     x = m.int("x", 0, 5)
     m.obj = x
+    assert x._encoding_pending and not m._soft
+    m.compile()
     assert sum(1 for w, _ in m._soft if w > 0) == len(x._threshold_lits)
 
 
@@ -199,6 +208,8 @@ def test_obj_set_lazy_expr_supported():
     m = Model()
     x = m.int("x", 0, 9)
     m.obj = x // 3
+    assert x._encoding_pending
+    m.compile()
     assert sum(1 for w, _ in m._soft if w > 0) > 0
 
 
@@ -207,7 +218,7 @@ def test_obj_set_rejects_pbconstraint_for_now():
     a = m.bool("a")
     b = m.bool("b")
     with pytest.raises(TypeError):
-        m.obj = (a + b <= 1)
+        m.obj = a + b <= 1
 
 
 def test_obj_property_setter_does_not_break_iadd_rebinding_path():
@@ -305,6 +316,7 @@ def test_obj_replace_from_int_to_literal_removes_old_terms():
     x = m.int("x", 0, 4)
     a = m.bool("a")
     m.obj = x
+    m.compile()
     before_active = sum(1 for w, _ in m._soft if w > 0)
     assert before_active == len(x._threshold_lits)
     m.obj = a
@@ -324,3 +336,15 @@ def test_obj_set_tracks_constant_delta_on_replace():
     assert c1 == c2 == 0
     assert w1 != w2
     assert w2 == 2
+
+
+def test_objective_precision_stays_locked_after_zeroing_a_term():
+    model = Model()
+    term = model.obj.add(model.bool(), weight=3)
+    model.obj.update(term, weight=0)
+
+    with pytest.raises(ValueError, match="precision"):
+        model.set_objective_precision(decimals=2)
+
+    model.obj.clear()
+    model.set_objective_precision(decimals=2)

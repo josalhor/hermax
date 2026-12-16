@@ -6,7 +6,7 @@ import random
 import pytest
 
 import hermax.model as hm
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 from hermax.model import Model
 
 
@@ -64,9 +64,9 @@ def _point_sat(build_constraint, domains, point, *, disable_fastpath: str | None
     for name, value in point.items():
         if name.startswith("b_"):
             lit = bools_by_name[name]
-            m &= (lit if value else ~lit)
+            m &= lit if value else ~lit
         else:
-            m &= (vars_by_name[name] == value)
+            m &= vars_by_name[name] == value
     return _status(m) != "unsat"
 
 
@@ -92,12 +92,8 @@ def _assert_diff_equivalent(
             idx += 1
 
         expected = bool(truth_fn(point))
-        sat_fast = _point_sat(
-            build_constraint, domains, point, disable_fastpath=None
-        )
-        sat_slow = _point_sat(
-            build_constraint, domains, point, disable_fastpath=disable_fastpath
-        )
+        sat_fast = _point_sat(build_constraint, domains, point, disable_fastpath=None)
+        sat_slow = _point_sat(build_constraint, domains, point, disable_fastpath=disable_fastpath)
         assert sat_fast == expected, (disable_fastpath, "fast", point, expected)
         assert sat_slow == expected, (disable_fastpath, "slow", point, expected)
         assert sat_fast == sat_slow, (disable_fastpath, "diff", point)
@@ -107,7 +103,7 @@ def test_diff_univariate_fastpath_soundness():
     a, c, op = 3, 7, "<="
 
     def build(v, _b):
-        return (a * v["x"] <= c)
+        return a * v["x"] <= c
 
     def truth(p):
         x = p["x"]
@@ -125,7 +121,7 @@ def test_diff_univariate_bool_fastpath_soundness():
     a, w, c = 2, 3, 6
 
     def build(v, b):
-        return (a * v["x"] + w * b["b_flag"] <= c)
+        return a * v["x"] + w * b["b_flag"] <= c
 
     def truth(p):
         return a * p["x"] + w * (1 if p["b_flag"] else 0) <= c
@@ -143,7 +139,7 @@ def test_diff_bivariate_fastpath_soundness():
     a, b, c, op = 2, -3, -1, ">="
 
     def build(v, _b):
-        return (a * v["x"] + b * v["y"] >= c)
+        return a * v["x"] + b * v["y"] >= c
 
     def truth(p):
         return a * p["x"] + b * p["y"] >= c
@@ -158,7 +154,7 @@ def test_diff_bivariate_fastpath_soundness():
 
 def test_diff_trivariate_fastpath_soundness():
     def build(v, _b):
-        return (v["x"] + v["y"] <= v["z"])
+        return v["x"] + v["y"] <= v["z"]
 
     def truth(p):
         return p["x"] + p["y"] <= p["z"]
@@ -173,7 +169,7 @@ def test_diff_trivariate_fastpath_soundness():
 
 def test_diff_trivariate_fastpath_soundness_with_shift():
     def build(v, _b):
-        return (v["x"] + v["y"] - 2 <= v["z"])
+        return v["x"] + v["y"] - 2 <= v["z"]
 
     def truth(p):
         return p["x"] + p["y"] - 2 <= p["z"]
@@ -188,7 +184,7 @@ def test_diff_trivariate_fastpath_soundness_with_shift():
 
 def test_diff_unary_adder_eq_fastpath_soundness():
     def build(v, _b):
-        return (v["x"] + v["y"] == v["z"])
+        return v["x"] + v["y"] == v["z"]
 
     def truth(p):
         return p["x"] + p["y"] == p["z"]
@@ -203,16 +199,12 @@ def test_diff_unary_adder_eq_fastpath_soundness():
 
 def test_diff_boolsum_bigm_upper_soundness():
     def build(_v, b):
-        return (b["b_x0"] + b["b_x1"] + b["b_x2"] + b["b_x3"] <= (2 + 2 * b["b_gate"]))
+        return b["b_x0"] + b["b_x1"] + b["b_x2"] + b["b_x3"] <= (2 + 2 * b["b_gate"])
 
     def truth(p):
-        return (
-            (1 if p["b_x0"] else 0)
-            + (1 if p["b_x1"] else 0)
-            + (1 if p["b_x2"] else 0)
-            + (1 if p["b_x3"] else 0)
-            <= 2 + 2 * (1 if p["b_gate"] else 0)
-        )
+        return (1 if p["b_x0"] else 0) + (1 if p["b_x1"] else 0) + (1 if p["b_x2"] else 0) + (
+            1 if p["b_x3"] else 0
+        ) <= 2 + 2 * (1 if p["b_gate"] else 0)
 
     _assert_diff_equivalent(
         build_constraint=build,
@@ -225,15 +217,12 @@ def test_diff_boolsum_bigm_upper_soundness():
 
 def test_diff_boolsum_bigm_lower_soundness():
     def build(_v, b):
-        return (b["b_x0"] + b["b_x1"] + b["b_x2"] >= (1 + 2 * b["b_gate"]))
+        return b["b_x0"] + b["b_x1"] + b["b_x2"] >= (1 + 2 * b["b_gate"])
 
     def truth(p):
-        return (
-            (1 if p["b_x0"] else 0)
-            + (1 if p["b_x1"] else 0)
-            + (1 if p["b_x2"] else 0)
-            >= 1 + 2 * (1 if p["b_gate"] else 0)
-        )
+        return (1 if p["b_x0"] else 0) + (1 if p["b_x1"] else 0) + (
+            1 if p["b_x2"] else 0
+        ) >= 1 + 2 * (1 if p["b_gate"] else 0)
 
     _assert_diff_equivalent(
         build_constraint=build,
@@ -246,14 +235,11 @@ def test_diff_boolsum_bigm_lower_soundness():
 
 def test_diff_int_equals_unit_bool_sum_fastpath_soundness_with_shift():
     def build(v, b):
-        return (v["x"] + 1 == (b["b_0"] + b["b_1"] + b["b_2"] - 1))
+        return v["x"] + 1 == (b["b_0"] + b["b_1"] + b["b_2"] - 1)
 
     def truth(p):
         return p["x"] + 1 == (
-            (1 if p["b_0"] else 0)
-            + (1 if p["b_1"] else 0)
-            + (1 if p["b_2"] else 0)
-            - 1
+            (1 if p["b_0"] else 0) + (1 if p["b_1"] else 0) + (1 if p["b_2"] else 0) - 1
         )
 
     _assert_diff_equivalent(
@@ -270,8 +256,8 @@ def test_boolsum_intvar_strict_rhs_regression():
     m = Model()
     x = m.int("x", 0, 10)
     b = [m.bool(f"b_{idx}") for idx in range(3)]
-    m &= (b[0] + b[1] + b[2] < x)
-    m &= (x == 0)
+    m &= b[0] + b[1] + b[2] < x
+    m &= x == 0
     assert m.solve().status == "unsat"
 
 
@@ -285,6 +271,7 @@ def test_diff_int_boolsum_fastpath_all_orientations_ops_and_offsets(
     bool_offset: int,
 ):
     """Exhaustively check every point for the supported bool-sum/IntVar shape."""
+
     def build(v, b):
         bool_sum = b["b_0"] + b["b_1"] + b["b_2"] + bool_offset
         int_expr = v["x"] + int_offset
@@ -332,11 +319,12 @@ def test_diff_int_boolsum_fastpath_randomized_pointwise_orientations(int_on_lhs:
 
         point = {"x": x_value, **dict(zip(bool_names, bool_values))}
         bool_sum_value = bool_offset + sum(
-            int(not value) if negated else int(value)
-            for value, negated in zip(bool_values, signs)
+            int(not value) if negated else int(value) for value, negated in zip(bool_values, signs)
         )
         int_value = x_value + int_offset
-        lhs_value, rhs_value = (int_value, bool_sum_value) if int_on_lhs else (bool_sum_value, int_value)
+        lhs_value, rhs_value = (
+            (int_value, bool_sum_value) if int_on_lhs else (bool_sum_value, int_value)
+        )
         expected = _eval_compare(lhs_value, op, rhs_value)
 
         sat_fast = _point_sat(build, {"x": (lb, ub)}, point)
@@ -345,13 +333,11 @@ def test_diff_int_boolsum_fastpath_randomized_pointwise_orientations(int_on_lhs:
 
 def test_diff_mixed_int_boolsum_fastpath_soundness():
     def build(v, b):
-        return (2 * v["x"] + b["b_0"] + b["b_1"] + b["b_2"] <= (4 + 3 * b["b_gate"]))
+        return 2 * v["x"] + b["b_0"] + b["b_1"] + b["b_2"] <= (4 + 3 * b["b_gate"])
 
     def truth(p):
         return 2 * p["x"] + (
-            (1 if p["b_0"] else 0)
-            + (1 if p["b_1"] else 0)
-            + (1 if p["b_2"] else 0)
+            (1 if p["b_0"] else 0) + (1 if p["b_1"] else 0) + (1 if p["b_2"] else 0)
         ) <= 4 + 3 * (1 if p["b_gate"] else 0)
 
     _assert_diff_equivalent(
@@ -365,13 +351,11 @@ def test_diff_mixed_int_boolsum_fastpath_soundness():
 
 def test_diff_mixed_int_boolsum_fastpath_soundness_ge():
     def build(v, b):
-        return (2 * v["x"] + b["b_0"] + b["b_1"] + b["b_2"] >= (4 + 3 * b["b_gate"]))
+        return 2 * v["x"] + b["b_0"] + b["b_1"] + b["b_2"] >= (4 + 3 * b["b_gate"])
 
     def truth(p):
         return 2 * p["x"] + (
-            (1 if p["b_0"] else 0)
-            + (1 if p["b_1"] else 0)
-            + (1 if p["b_2"] else 0)
+            (1 if p["b_0"] else 0) + (1 if p["b_1"] else 0) + (1 if p["b_2"] else 0)
         ) >= 4 + 3 * (1 if p["b_gate"] else 0)
 
     _assert_diff_equivalent(
@@ -407,10 +391,11 @@ def test_dispatch_precedence_unary_adder_over_trivariate():
         x = m.int("x", 0, 6)
         y = m.int("y", 0, 6)
         z = m.int("z", 0, 11)
-        m &= (x + y == z)
-        m &= (x == 2)
-        m &= (y == 3)
-        m &= (z == 5)
+        m &= x + y == z
+        m.compile()
+        m &= x == 2
+        m &= y == 3
+        m &= z == 5
         r = m.solve()
         assert r.ok
     finally:
@@ -444,8 +429,9 @@ def test_dispatch_precedence_boolsum_over_univariate():
         m = Model()
         x = m.int("x", 0, 4)
         b = [m.bool(f"b{i}") for i in range(3)]
-        m &= (x == (b[0] + b[1] + b[2]))
-        m &= (x == 2)
+        m &= x == (b[0] + b[1] + b[2])
+        m.compile()
+        m &= x == 2
         m &= b[0]
         m &= b[1]
         m &= ~b[2]

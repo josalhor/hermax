@@ -150,11 +150,11 @@ class CoreTrailSolver {
     void normalize_active_objective_assumptions();
     bool remove_contradictory_objective_assumptions();
     bool is_active_objective_lit(int l) const;
-    std::pair<TotTree*, std::string> create_sum();
+    std::pair<TotTree*, ItotDag::KeyId> create_sum();
     std::pair<TotTree*, int> update_sum(int assump);
-    void set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight = std::nullopt,
-                   const std::string& totalizer_id = "");
-    bool exhaust_core(TotTree* tobj, const std::string& totalizer_id);
+    void set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight,
+                   ItotDag::KeyId totalizer_id);
+    bool exhaust_core(TotTree* tobj, ItotDag::KeyId totalizer_id);
     bool trim_core();
     bool minimize_core();
 
@@ -183,7 +183,7 @@ class CoreTrailSolver {
     std::deque<std::vector<std::vector<int>>> core_history_{};
     std::vector<int> model_{};
     std::unordered_set<int> model_set_{};
-    std::unordered_map<std::string, int> am1_sel_cache_{};
+    std::unordered_map<std::vector<int>, int, rc2::LiteralVectorHash> am1_sel_cache_{};
     int levl_{0};
     std::vector<Weight> blop_{};
     bool full_stratified_{true};
@@ -217,7 +217,7 @@ class CoreTrailSolver {
     std::unordered_map<int, Weight> swgt_{};
     std::shared_ptr<Consequence> consequence_{nullptr};
     std::vector<int> impossible_lits_{};
-    std::unordered_map<int, std::string> lit_to_totalizerid_{};
+    std::unordered_map<int, ItotDag::KeyId> lit_to_totalizerid_{};
     ConsequenceMap lit_to_consequence_{};
     ItotDag itot_dag_{};
     Weight cost_{0};

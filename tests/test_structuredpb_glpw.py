@@ -20,8 +20,12 @@ def _models(lits, weights, groups, bound):
 
 def _encode(pbamo_module, lits, weights, groups, bound, emit_amo=True):
     return pbamo_module.PBAMOEnc.leq(
-        lits=lits, weights=weights, groups=groups, bound=bound,
-        encoding=pbamo_module.EncType.glpw, emit_amo=emit_amo,
+        lits=lits,
+        weights=weights,
+        groups=groups,
+        bound=bound,
+        encoding=pbamo_module.EncType.glpw,
+        emit_amo=emit_amo,
     )
 
 
@@ -39,6 +43,7 @@ def _check_truth_table(pbamo_module, lits, weights, groups, bound, emit_amo=True
 
 def test_glpw_is_registered(pbamo_module):
     from hermax.internal import _pbamo
+
     assert pbamo_module.EncType.glpw == "glpw"
     assert _pbamo.ENC_GLPW == "glpw"
     assert "glpw" in _pbamo.available_encoders()
@@ -47,7 +52,9 @@ def test_glpw_is_registered(pbamo_module):
 @pytest.mark.parametrize("emit_amo", [True, False])
 def test_glpw_paper_example_and_signed_literals(pbamo_module, emit_amo):
     _check_truth_table(pbamo_module, [1, 2, 3, 4], [2, 3, 4, 7], [[1, 2], [3, 4]], 8, emit_amo)
-    _check_truth_table(pbamo_module, [-1, 2, -3, 4], [7, 3, 4, 2], [[-1, 2], [-3], [4]], 6, emit_amo)
+    _check_truth_table(
+        pbamo_module, [-1, 2, -3, 4], [7, 3, 4, 2], [[-1, 2], [-3], [4]], 6, emit_amo
+    )
 
 
 def test_glpw_random_small_truth_tables(pbamo_module):
@@ -113,18 +120,22 @@ def test_glpw_unit_propagation_is_gac_on_small_constraints(pbamo_module):
                     assert var in implied, (lits, weights, groups, bound, assumptions, var)
 
 
-@pytest.mark.parametrize("bound,weights", [
-    (0, [1, 2]),
-    ((1 << 64) - 1, [(1 << 64) - 1, 1]),
-    ((1 << 64) - 2, [(1 << 63) + 1, (1 << 63) - 1]),
-    ((1 << 63) + 7, [(1 << 63), 8]),
-])
+@pytest.mark.parametrize(
+    "bound,weights",
+    [
+        (0, [1, 2]),
+        ((1 << 64) - 1, [(1 << 64) - 1, 1]),
+        ((1 << 64) - 2, [(1 << 63) + 1, (1 << 63) - 1]),
+        ((1 << 63) + 7, [(1 << 63), 8]),
+    ],
+)
 def test_glpw_large_boundaries(pbamo_module, bound, weights):
     _check_truth_table(pbamo_module, [1, 2], weights, [[1], [2]], bound)
 
 
 def test_glpw_propagates_a_literal_that_ggpw_does_not(pbamo_module):
     from hermax.internal import _pbamo
+
     weights = [13, 8, 2, 1, 2, 15]
     groups = [[1, 2], [3, 4], [5, 6]]
     clauses = {}
@@ -139,6 +150,7 @@ def test_glpw_propagates_a_literal_that_ggpw_does_not(pbamo_module):
 
 def test_glpw_shares_watchdogs_across_local_constraints(pbamo_module):
     from hermax.internal import _pbamo
+
     rng = random.Random(83)
     groups = [list(range(3 * i + 1, 3 * i + 4)) for i in range(8)]
     weights = {lit: rng.randint(30, 127) for group in groups for lit in group}
@@ -146,7 +158,7 @@ def test_glpw_shares_watchdogs_across_local_constraints(pbamo_module):
     shared, top = _pbamo.encode_leq(list(weights.items()), groups, bound, 0, "glpw", False)
     independent_clauses = independent_aux = 0
     for i, group in enumerate(groups):
-        remaining_groups = groups[:i] + groups[i + 1:]
+        remaining_groups = groups[:i] + groups[i + 1 :]
         terms = [(lit, weights[lit]) for other in remaining_groups for lit in other]
         for lit in group:
             clauses, nv = _pbamo.encode_leq(
@@ -160,14 +172,17 @@ def test_glpw_shares_watchdogs_across_local_constraints(pbamo_module):
 
 def test_glpw_complementary_literals_match_original_boolean_variables(pbamo_module):
     from hermax.internal import _pbamo
+
     lits = [1, -1, 2, -2, 3]
     weights = [7, 3, 5, 8, 2]
     groups = [[1, 2], [-1, -2], [3]]
     clauses, _ = _pbamo.encode_leq(list(zip(lits, weights)), groups, 10, 0, "glpw", True)
     with Solver(bootstrap_with=clauses) as solver:
         for values in itertools.product((False, True), repeat=3):
+
             def value(lit):
                 return values[abs(lit) - 1] == (lit > 0)
+
             expected = sum(w for lit, w in zip(lits, weights) if value(lit)) <= 10
             expected &= all(sum(value(lit) for lit in group) <= 1 for group in groups)
             assumptions = [i if val else -i for i, val in enumerate(values, 1)]
@@ -185,9 +200,10 @@ def test_glpw_random_large_unsigned_coefficients(pbamo_module):
 
 def test_glpw_prunes_unused_watchdog_outputs(pbamo_module):
     from hermax.internal import _pbamo
+
     lits = [9, 3, -13, -8, 11, 7, 6, 15, 12, 2, 10, 1, 5, 4, 16, 14]
     weights = [3, 1, 2, 1, 3, 1, 5, 2, 3, 5, 1, 3, 3, 1, 4, 5]
-    groups = [lits[i:i + 2] for i in range(0, len(lits), 2)]
+    groups = [lits[i : i + 2] for i in range(0, len(lits), 2)]
     clauses, top = _pbamo.encode_leq(list(zip(lits, weights)), groups, 24, 16, "glpw", False)
     # The eager construction used 409 auxiliaries and 1,067 clauses here.
     assert top - 16 <= 212
@@ -202,10 +218,10 @@ def test_glpw_paper_validation_family_unit_propagation(pbamo_module):
         lits = [i * rng.choice([-1, 1]) for i in range(1, 7)]
         weights = [rng.randint(1, 20) for _ in lits]
         width = [1, 2, 3, 6][seed % 4]
-        groups = [lits[i:i + width] for i in range(0, 6, width)]
+        groups = [lits[i : i + width] for i in range(0, 6, width)]
         by_lit = dict(zip(lits, weights))
         capacity = sum(max(by_lit[lit] for lit in group) for group in groups)
-        bound = int(capacity * [.15, .35, .65, .85][seed // 4])
+        bound = int(capacity * [0.15, 0.35, 0.65, 0.85][seed // 4])
         models = list(_models(lits, weights, groups, bound))
         cnf = _encode(pbamo_module, lits, weights, groups, bound)
         for states in itertools.product((-1, 0, 1), repeat=6):
@@ -225,6 +241,7 @@ def test_glpw_paper_validation_family_unit_propagation(pbamo_module):
 
 def test_glpw_random_complementary_literals_are_sound(pbamo_module):
     from hermax.internal import _pbamo
+
     rng = random.Random(8321)
     for _ in range(120):
         lits = [1, -1, 2, -2, 3]
@@ -235,8 +252,10 @@ def test_glpw_random_complementary_literals_are_sound(pbamo_module):
         clauses, _ = _pbamo.encode_leq(list(zip(lits, weights)), groups, bound, 0, "glpw", True)
         with Solver(bootstrap_with=clauses) as solver:
             for values in itertools.product((False, True), repeat=3):
+
                 def value(lit):
                     return values[abs(lit) - 1] == (lit > 0)
+
                 expected = sum(w for lit, w in zip(lits, weights) if value(lit)) <= bound
                 expected &= all(sum(value(lit) for lit in group) <= 1 for group in groups)
                 assumptions = [i if val else -i for i, val in enumerate(values, 1)]

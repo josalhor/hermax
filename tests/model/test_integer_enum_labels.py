@@ -59,9 +59,7 @@ def test_nullable_integer_enum_table_and_membership(mode):
             assert solver.solve(assumptions=fixed) is expected
 
 
-@pytest.mark.parametrize(
-    "choices", [[1, "1"], [True, False], [None, 1], [1, 1], [1.5, 2.5]]
-)
+@pytest.mark.parametrize("choices", [[1, "1"], [True, False], [None, 1], [1, 1], [1.5, 2.5]])
 def test_enum_rejects_mixed_boolean_and_invalid_labels_before_reserving_name(choices):
     m = Model()
     before = m._next_id, len(m._hard)
@@ -86,9 +84,7 @@ def test_integer_enum_label_types_are_not_coerced():
 
 
 def test_sudoku_example_uses_and_decodes_integer_labels():
-    example = (
-        Path(__file__).resolve().parents[2] / "examples/model/09_sudoku9_single_clue.py"
-    )
+    example = Path(__file__).resolve().parents[2] / "examples/model/09_sudoku9_single_clue.py"
     namespace = runpy.run_path(str(example))
     result, grid = namespace["r"], namespace["grid"]
     assert result.ok
@@ -100,9 +96,7 @@ def test_sudoku_example_uses_and_decodes_integer_labels():
     for col in range(9):
         assert {values[row][col] for row in range(9)} == expected
     for br, bc in itertools.product((0, 3, 6), repeat=2):
-        assert {
-            values[r][c] for r in range(br, br + 3) for c in range(bc, bc + 3)
-        } == expected
+        assert {values[r][c] for r in range(br, br + 3) for c in range(bc, bc + 3)} == expected
     for r, row in enumerate(namespace["puzzle"]):
         for c, digit in enumerate(row):
             if digit != 0:

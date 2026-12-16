@@ -4,23 +4,77 @@ import random
 
 import pytest
 
-from tests.pbamo_test_utils import assert_encoding_matches_oracle_and_baseline, case_id, partition_lits
+from tests.pbamo_test_utils import (
+    assert_encoding_matches_oracle_and_baseline,
+    case_id,
+    partition_lits,
+)
 
 
 MDD_CASES = [
-    {"name": "zero-bound-balanced", "lits": [1, 2, 3, 4], "weights": [2, 3, 4, 5], "groups": [[1, 2], [3, 4]], "bound": 0},
-    {"name": "many-singletons-tight", "lits": [1, 2, 3, 4, 5], "weights": [1, 2, 2, 3, 4], "groups": [[1], [2], [3], [4], [5]], "bound": 4},
-    {"name": "few-large-groups-loose", "lits": [1, 2, 3, 4, 5, 6], "weights": [4, 7, 5, 6, 2, 9], "groups": [[1, 2, 3], [4, 5, 6]], "bound": 13},
-    {"name": "equal-weights-many-groups", "lits": [1, 2, 3, 4, 5, 6], "weights": [5, 5, 5, 5, 5, 5], "groups": [[1], [2, 3], [4], [5, 6]], "bound": 10},
-    {"name": "two-weight-balanced", "lits": [1, 2, 3, 4, 5, 6], "weights": [3, 8, 3, 8, 3, 8], "groups": [[1, 2], [3, 4], [5, 6]], "bound": 11},
-    {"name": "hugew-small-structured", "lits": [1, 2, 3, 4], "weights": [500, 1200, 900, 1500], "groups": [[1, 2], [3, 4]], "bound": 1700},
-    {"name": "near-total-bound", "lits": [1, 2, 3, 4, 5], "weights": [2, 6, 7, 4, 5], "groups": [[1, 2], [3], [4, 5]], "bound": 18},
-    {"name": "asymmetric-group-sizes", "lits": [1, 2, 3, 4, 5, 6, 7], "weights": [1, 9, 3, 8, 4, 7, 5], "groups": [[1, 2, 3, 4], [5], [6, 7]], "bound": 14},
+    {
+        "name": "zero-bound-balanced",
+        "lits": [1, 2, 3, 4],
+        "weights": [2, 3, 4, 5],
+        "groups": [[1, 2], [3, 4]],
+        "bound": 0,
+    },
+    {
+        "name": "many-singletons-tight",
+        "lits": [1, 2, 3, 4, 5],
+        "weights": [1, 2, 2, 3, 4],
+        "groups": [[1], [2], [3], [4], [5]],
+        "bound": 4,
+    },
+    {
+        "name": "few-large-groups-loose",
+        "lits": [1, 2, 3, 4, 5, 6],
+        "weights": [4, 7, 5, 6, 2, 9],
+        "groups": [[1, 2, 3], [4, 5, 6]],
+        "bound": 13,
+    },
+    {
+        "name": "equal-weights-many-groups",
+        "lits": [1, 2, 3, 4, 5, 6],
+        "weights": [5, 5, 5, 5, 5, 5],
+        "groups": [[1], [2, 3], [4], [5, 6]],
+        "bound": 10,
+    },
+    {
+        "name": "two-weight-balanced",
+        "lits": [1, 2, 3, 4, 5, 6],
+        "weights": [3, 8, 3, 8, 3, 8],
+        "groups": [[1, 2], [3, 4], [5, 6]],
+        "bound": 11,
+    },
+    {
+        "name": "hugew-small-structured",
+        "lits": [1, 2, 3, 4],
+        "weights": [500, 1200, 900, 1500],
+        "groups": [[1, 2], [3, 4]],
+        "bound": 1700,
+    },
+    {
+        "name": "near-total-bound",
+        "lits": [1, 2, 3, 4, 5],
+        "weights": [2, 6, 7, 4, 5],
+        "groups": [[1, 2], [3], [4, 5]],
+        "bound": 18,
+    },
+    {
+        "name": "asymmetric-group-sizes",
+        "lits": [1, 2, 3, 4, 5, 6, 7],
+        "weights": [1, 9, 3, 8, 4, 7, 5],
+        "groups": [[1, 2, 3, 4], [5], [6, 7]],
+        "bound": 14,
+    },
 ]
 
 
 @pytest.mark.parametrize("case", MDD_CASES, ids=case_id)
-def test_mdd_edge_cases(pbamo_module, pb_baseline, card_baseline, sat_solver_name: str, case: dict[str, object]) -> None:
+def test_mdd_edge_cases(
+    pbamo_module, pb_baseline, card_baseline, sat_solver_name: str, case: dict[str, object]
+) -> None:
     assert_encoding_matches_oracle_and_baseline(
         pbamo_module=pbamo_module,
         pb_baseline=pb_baseline,
@@ -34,7 +88,9 @@ def test_mdd_edge_cases(pbamo_module, pb_baseline, card_baseline, sat_solver_nam
     )
 
 
-def test_mdd_small_random_smoke(pbamo_module, pb_baseline, card_baseline, sat_solver_name: str) -> None:
+def test_mdd_small_random_smoke(
+    pbamo_module, pb_baseline, card_baseline, sat_solver_name: str
+) -> None:
     rng = random.Random(0x4D44)
     for _ in range(6):
         n = rng.randint(3, 7)
@@ -55,7 +111,9 @@ def test_mdd_small_random_smoke(pbamo_module, pb_baseline, card_baseline, sat_so
         )
 
 
-def test_mdd_respects_top_id(pbamo_module, pb_baseline, card_baseline, sat_solver_name: str) -> None:
+def test_mdd_respects_top_id(
+    pbamo_module, pb_baseline, card_baseline, sat_solver_name: str
+) -> None:
     assert_encoding_matches_oracle_and_baseline(
         pbamo_module=pbamo_module,
         pb_baseline=pb_baseline,

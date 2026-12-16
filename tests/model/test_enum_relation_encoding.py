@@ -36,14 +36,21 @@ def test_enum_relation_truth_tables(compare, nullable_left, nullable_right, mode
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b, enabled, guarded in itertools.product(
             [1, 2, 3] + ([None] if nullable_left else []),
-            [1, 2, 3] + ([None] if nullable_right else []), [False, True], [False, True]
+            [1, 2, 3] + ([None] if nullable_right else []),
+            [False, True],
+            [False, True],
         ):
             if mode == "choice_indicator" and enabled != (a == 1):
                 continue
-            fixed = [m._lit_to_dimacs(lit if choice == value else ~lit)
-                     for obj, value in [(left, a), (right, b)]
-                     for choice, lit in obj._choice_lits.items()]
-            fixed += [m._lit_to_dimacs(flag if enabled else ~flag), gate.id if guarded else -gate.id]
+            fixed = [
+                m._lit_to_dimacs(lit if choice == value else ~lit)
+                for obj, value in [(left, a), (right, b)]
+                for choice, lit in obj._choice_lits.items()
+            ]
+            fixed += [
+                m._lit_to_dimacs(flag if enabled else ~flag),
+                gate.id if guarded else -gate.id,
+            ]
             expected = compare(a, b)
             if mode == "gated_iff":
                 expected = not guarded or expected
@@ -53,7 +60,9 @@ def test_enum_relation_truth_tables(compare, nullable_left, nullable_right, mode
 
 
 @pytest.mark.parametrize("nullable_left,nullable_right", itertools.product([False, True], repeat=2))
-def test_enum_equality_propagates_at_least_as_strongly_as_generic_reification(nullable_left, nullable_right):
+def test_enum_equality_propagates_at_least_as_strongly_as_generic_reification(
+    nullable_left, nullable_right
+):
     solvers = []
     try:
         for generic in [True, False]:
@@ -88,9 +97,14 @@ def test_enum_relation_equivalences_can_be_reified_again(compare):
     inner, outer = m.bool("inner"), m.bool("outer")
     m &= compare(left, right).iff(inner).iff(outer)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for a, b, i, o in itertools.product([1, 2, None], [1, 2, None], [False, True], [False, True]):
-            fixed = [m._lit_to_dimacs(lit if label == value else ~lit)
-                     for obj, value in [(left, a), (right, b)] for label, lit in obj._choice_lits.items()]
+        for a, b, i, o in itertools.product(
+            [1, 2, None], [1, 2, None], [False, True], [False, True]
+        ):
+            fixed = [
+                m._lit_to_dimacs(lit if label == value else ~lit)
+                for obj, value in [(left, a), (right, b)]
+                for label, lit in obj._choice_lits.items()
+            ]
             fixed += [inner.id if i else -inner.id, outer.id if o else -outer.id]
             assert solver.solve(assumptions=fixed) is (o == (i == compare(a, b)))
 
@@ -116,8 +130,12 @@ def test_enum_relations_preserve_explicit_reification_and_clause_group_operators
     relation = compare(a, b)
     before = m._top_id(), len(m._hard)
     assert isinstance(relation, ClauseGroup)
-    for operation in [lambda: relation | flag, lambda: flag | relation,
-                      lambda: flag == relation, lambda: relation.implies(flag)]:
+    for operation in [
+        lambda: relation | flag,
+        lambda: flag | relation,
+        lambda: flag == relation,
+        lambda: relation.implies(flag),
+    ]:
         with pytest.raises(TypeError):
             operation()
     assert (m._top_id(), len(m._hard)) == before
@@ -140,7 +158,10 @@ def test_extended_enum_relations_reify_the_modified_clauses(compare, extend_firs
     m &= reified
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for av, bv, fv, ev in itertools.product([1, 2], [1, 2], [False, True], [False, True]):
-            fixed = [m._lit_to_dimacs(lit if label == value else ~lit)
-                     for obj, value in [(a, av), (b, bv)] for label, lit in obj._choice_lits.items()]
+            fixed = [
+                m._lit_to_dimacs(lit if label == value else ~lit)
+                for obj, value in [(a, av), (b, bv)]
+                for label, lit in obj._choice_lits.items()
+            ]
             fixed += [flag.id if fv else -flag.id, extra.id if ev else -extra.id]
             assert solver.solve(assumptions=fixed) is (fv == (compare(av, bv) and ev))

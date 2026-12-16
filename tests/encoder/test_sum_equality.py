@@ -1,4 +1,5 @@
 """Arithmetic construction bounds and exhaustive support-graph semantics."""
+
 import itertools
 import random
 
@@ -8,7 +9,7 @@ from pysat.solvers import Solver
 from hermax.encoder._weighted_sum.graph import plan_graph, encode_graph
 
 
-@pytest.mark.parametrize('seed', range(40))
+@pytest.mark.parametrize("seed", range(40))
 def test_construction_stays_inside_its_size_bounds(seed):
     rng = random.Random(seed)
     size = rng.randint(2, 7)
@@ -27,11 +28,17 @@ def test_construction_stays_inside_its_size_bounds(seed):
     assert cnf == encode_graph(plan, thresholds, thresholds[-1])
 
 
-@pytest.mark.parametrize('weights,groups', [
-    ([2, 3, 5], ()), ([2, 2, 2], ()), ([1, 4, 9], ()),
-    ([3, 5, 4, 6], ((1, 2),)), ([4, 4, 2, 7], ((1, 2),)),
-    ([3, 5, 4, 6], ((1, 2), (3, 4))),
-])
+@pytest.mark.parametrize(
+    "weights,groups",
+    [
+        ([2, 3, 5], ()),
+        ([2, 2, 2], ()),
+        ([1, 4, 9], ()),
+        ([3, 5, 4, 6], ((1, 2),)),
+        ([4, 4, 2, 7], ((1, 2),)),
+        ([3, 5, 4, 6], ((1, 2), (3, 4))),
+    ],
+)
 def test_all_input_assignments_and_all_integer_values(weights, groups):
     size, upper = len(weights), sum(weights)
     lits = tuple(range(1, size + 1))
@@ -39,22 +46,22 @@ def test_all_input_assignments_and_all_integer_values(weights, groups):
     plan = plan_graph(lits, weights, upper, groups)
     cnf = encode_graph(plan, thresholds, thresholds[-1])
     clauses = list(cnf.clauses)
-    clauses.extend([[-b, a] for a,b in zip(thresholds, thresholds[1:])])
+    clauses.extend([[-b, a] for a, b in zip(thresholds, thresholds[1:])])
     for group in groups:
         clauses.append(list(group))
-        clauses.extend([[-a, -b] for a,b in itertools.combinations(group, 2)])
-    with Solver(name='g4', bootstrap_with=clauses) as solver:
+        clauses.extend([[-a, -b] for a, b in itertools.combinations(group, 2)])
+    with Solver(name="g4", bootstrap_with=clauses) as solver:
         for bits in itertools.product((False, True), repeat=size):
-            valid = all(sum(bits[i-1] for i in group) == 1 for group in groups)
-            expected = sum(w*b for w,b in zip(weights,bits))
-            inputs = [lit if b else -lit for lit,b in zip(lits,bits)]
+            valid = all(sum(bits[i - 1] for i in group) == 1 for group in groups)
+            expected = sum(w * b for w, b in zip(weights, bits))
+            inputs = [lit if b else -lit for lit, b in zip(lits, bits)]
             for total in range(upper + 1):
-                output = [lit if i <= total else -lit for i,lit in enumerate(thresholds,1)]
-                assert solver.solve(assumptions=inputs+output) == (valid and total == expected)
+                output = [lit if i <= total else -lit for i, lit in enumerate(thresholds, 1)]
+                assert solver.solve(assumptions=inputs + output) == (valid and total == expected)
 
 
 def test_no_restricted_domain_assumptions_or_size_based_rejection():
     assert plan_graph([1, 2], [13, 21], 33) is None
-    assert plan_graph(list(range(1, 33)), [1 << i for i in range(32)], (1 << 32)-1) is not None
+    assert plan_graph(list(range(1, 33)), [1 << i for i in range(32)], (1 << 32) - 1) is not None
     assert plan_graph([1, 1], [13, 21], 34) is None
     assert plan_graph([1, 2], [13, 21], 34, [(1, 1)]) is None

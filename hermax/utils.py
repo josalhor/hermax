@@ -207,7 +207,9 @@ def _network_width(network: Sequence[Comparator], explicit_n: int | None = None)
     return max(max(i, j) for i, j in network) + 1
 
 
-def apply_sorting_network(values: Sequence[T], network: Sequence[Comparator], *, key: Callable[[T], object] | None = None) -> list[T]:
+def apply_sorting_network(
+    values: Sequence[T], network: Sequence[Comparator], *, key: Callable[[T], object] | None = None
+) -> list[T]:
     """Apply a compare-swap network to a sequence and return a sorted copy."""
     out = list(values)
     n = _network_width(network)

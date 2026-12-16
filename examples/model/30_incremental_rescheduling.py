@@ -7,6 +7,7 @@ machines = ["M1", "M2"]
 
 assign = m.enum_dict("assign", tasks, choices=machines, nullable=False)
 
+
 def objective(t3_m1_weight: int):
     return (
         1 * (assign["T1"] == "M1")

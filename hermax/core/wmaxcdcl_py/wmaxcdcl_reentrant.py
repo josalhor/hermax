@@ -11,4 +11,3 @@ class WMaxCDCLReentrant(WMaxCDCLSolver):
 
     def signature(self) -> str:
         return "WMaxCDCL (reentrant rebuild wrapper)"
-

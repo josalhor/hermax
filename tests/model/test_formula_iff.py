@@ -17,10 +17,12 @@ def test_boolean_iff_truth_table(kind, negated_indicator):
     for av, bv, fv in itertools.product((False, True), repeat=3):
         m = Model()
         a, b, flag = (m.bool(name) for name in ("a", "b", "flag"))
-        formula = {"literal": ~a, "clause": a | ~b,
-                   "empty": Clause(m, []), "tautology": a | ~a}[kind]
-        expected = {"literal": not av, "clause": av or not bv,
-                    "empty": False, "tautology": True}[kind]
+        formula = {"literal": ~a, "clause": a | ~b, "empty": Clause(m, []), "tautology": a | ~a}[
+            kind
+        ]
+        expected = {"literal": not av, "clause": av or not bv, "empty": False, "tautology": True}[
+            kind
+        ]
         top = m._next_id
         m &= formula.iff(~flag if negated_indicator else flag)
         assert m._next_id == top
@@ -99,12 +101,18 @@ def test_iff_indicator_may_also_appear_in_formula(kind):
     for av, bv in itertools.product((False, True), repeat=2):
         m = Model()
         a, b = m.bool("a"), m.bool("b")
-        formulas = {"literal": ~a, "clause": a | b,
-                    "pb": 2 * a + b <= 1,
-                    "gated_pb": (2 * a + b <= 1).only_if(a)}
-        expected = {"literal": not av, "clause": av or bv,
-                    "pb": 2 * int(av) + int(bv) <= 1,
-                    "gated_pb": not av or 2 * int(av) + int(bv) <= 1}
+        formulas = {
+            "literal": ~a,
+            "clause": a | b,
+            "pb": 2 * a + b <= 1,
+            "gated_pb": (2 * a + b <= 1).only_if(a),
+        }
+        expected = {
+            "literal": not av,
+            "clause": av or bv,
+            "pb": 2 * int(av) + int(bv) <= 1,
+            "gated_pb": not av or 2 * int(av) + int(bv) <= 1,
+        }
         m &= formulas[kind].iff(a)
         m &= a if av else ~a
         m &= b if bv else ~b

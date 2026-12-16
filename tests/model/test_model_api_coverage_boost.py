@@ -270,17 +270,17 @@ def test_vector_element_all_comparators_with_intvar_rhs():
     vals = m.int_vector("v", length=3, lb=0, ub=10)
     idx = m.int("idx", 0, 2)
     rhs = m.int("rhs", 0, 10)
-    m &= (vals[0] == 2)
-    m &= (vals[1] == 5)
-    m &= (vals[2] == 8)
-    m &= (idx == 1)
-    m &= (rhs == 5)
-    m &= (vals[idx] <= rhs)
-    m &= (vals[idx] < rhs)
-    m &= (vals[idx] >= rhs)
-    m &= (vals[idx] > rhs)
-    m &= (vals[idx] == rhs)
-    m &= (vals[idx] != rhs)
+    m &= vals[0] == 2
+    m &= vals[1] == 5
+    m &= vals[2] == 8
+    m &= idx == 1
+    m &= rhs == 5
+    m &= vals[idx] <= rhs
+    m &= vals[idx] < rhs
+    m &= vals[idx] >= rhs
+    m &= vals[idx] > rhs
+    m &= vals[idx] == rhs
+    m &= vals[idx] != rhs
     r = m.solve()
     assert r.status == "unsat"
 
@@ -290,7 +290,7 @@ def test_vector_element_rejects_bad_rhs_type():
     vals = m.int_vector("v", length=2, lb=0, ub=5)
     idx = m.int("idx", 0, 1)
     with pytest.raises(TypeError, match="does not support RHS"):
-        _ = (vals[idx] <= "x")
+        _ = vals[idx] <= "x"
 
 
 def test_set_objective_precision_rejects_bad_decimals_and_zero_rounding():

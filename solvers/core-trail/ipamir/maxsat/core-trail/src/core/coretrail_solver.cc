@@ -33,18 +33,6 @@ static inline void dedup_lits_inplace(std::vector<int>* lits) {
     lits->resize(write);
 }
 
-static inline std::string lits_key(const std::vector<int>& lits) {
-    std::vector<int> sorted = lits;
-    std::sort(sorted.begin(), sorted.end());
-    std::ostringstream oss;
-    for (size_t i = 0; i < sorted.size(); ++i) {
-        if (i)
-            oss << ',';
-        oss << sorted[i];
-    }
-    return oss.str();
-}
-
 static inline std::vector<int> without_index(const std::vector<int>& v, size_t idx) {
     std::vector<int> out;
     out.reserve(v.size() - 1);
@@ -1057,13 +1045,14 @@ void CoreTrailSolver::finish_level() {
 }
 
 int CoreTrailSolver::am1_get_or_create_selector(const std::vector<int>& clique) {
-    std::string key = lits_key(clique);
+    std::vector<int> key = clique;
+    std::sort(key.begin(), key.end());
     auto it = am1_sel_cache_.find(key);
     if (it != am1_sel_cache_.end())
         return it->second;
 
     int sel = ++pool_top_;
-    am1_sel_cache_[key] = sel;
+    am1_sel_cache_.emplace(std::move(key), sel);
 
     std::vector<int> cl;
     cl.reserve(clique.size() + 1);
@@ -1460,7 +1449,7 @@ std::pair<TotTree*, int> CoreTrailSolver::update_sum(int assump) {
 }
 
 void CoreTrailSolver::set_bound(TotTree* tobj, int rhs, std::optional<Weight> weight,
-                                const std::string& totalizer_id) {
+                                ItotDag::KeyId totalizer_id) {
     Weight w = weight.has_value() ? *weight : minw_;
 
     int lit = -tobj->vars[static_cast<size_t>(rhs)];
@@ -1545,7 +1534,7 @@ void CoreTrailSolver::process_sums() {
     }
 }
 
-std::pair<TotTree*, std::string> CoreTrailSolver::create_sum() {
+std::pair<TotTree*, ItotDag::KeyId> CoreTrailSolver::create_sum() {
     const int bound = 1;
     ClauseSet delta;
     auto result = itot_dag_.build_counter(rels_, static_cast<unsigned>(bound),
@@ -1556,7 +1545,7 @@ std::pair<TotTree*, std::string> CoreTrailSolver::create_sum() {
         throw std::runtime_error("create_sum: empty totalizer");
     }
 
-    std::string totalizer_id = std::move(result.key);
+    ItotDag::KeyId totalizer_id = result.key;
 
     // Every core sum contributes its negation to this counter. Keep the
     // metadata check without constructing unused flattened provenance.
@@ -1573,7 +1562,7 @@ std::pair<TotTree*, std::string> CoreTrailSolver::create_sum() {
     return {t, totalizer_id};
 }
 
-bool CoreTrailSolver::exhaust_core(TotTree* tobj, const std::string& totalizer_id) {
+bool CoreTrailSolver::exhaust_core(TotTree* tobj, ItotDag::KeyId totalizer_id) {
     // process_sums() appends to rels_ while the counter's inputs stay fixed.
     const size_t input_count = rels_.size();
     set_bound(tobj, 1, std::nullopt, totalizer_id);
@@ -2356,9 +2345,9 @@ void CoreTrailSolver::close() noexcept {
     tobj_.clear();
     swgt_.clear();
     consequence_ = nullptr;
+    lit_to_totalizerid_.clear();
     itot_dag_.clear();
     impossible_lits_.clear();
-    lit_to_totalizerid_.clear();
     lit_to_consequence_ = ConsequenceMap();
     cost_ = 0;
     assumptions_.clear();

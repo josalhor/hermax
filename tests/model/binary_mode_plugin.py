@@ -6,8 +6,11 @@ propagation, routing, and private-storage assertions are expected to fail.
 
 
 def pytest_addoption(parser):
-    parser.addoption("--binary-prewarm", action="store_true",
-                     help="Materialize scalar predicates for small-domain external-SAT tests before export.")
+    parser.addoption(
+        "--binary-prewarm",
+        action="store_true",
+        help="Materialize scalar predicates for small-domain external-SAT tests before export.",
+    )
 
 
 def pytest_configure(config):
@@ -26,10 +29,10 @@ def pytest_configure(config):
 
         def initialize_integer(self, *args, **kwargs):
             original_integer(self, *args, **kwargs)
-            if self.encoding == "binary" and self.ub-self.lb+1 <= 64:
-                for value in range(self.lb+1,self.ub+1):
+            if self.encoding == "binary" and self.ub - self.lb + 1 <= 64:
+                for value in range(self.lb + 1, self.ub + 1):
                     self._model._ensure_literal_def_realized(self >= value)
-                for value in range(self.lb,self.ub+1):
+                for value in range(self.lb, self.ub + 1):
                     self._model._ensure_literal_def_realized(self == value)
 
         IntVar.__init__ = initialize_integer

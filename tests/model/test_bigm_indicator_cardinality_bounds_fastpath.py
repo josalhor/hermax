@@ -62,30 +62,36 @@ def _assert_gated_bound_points(n: int, k: int, mcoef: int, op: str, *, lower: bo
         assert _solve(m).ok == expected, (n, k, mcoef, op, lower, gate, bits, expected)
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (3, 1, 2),
-    (3, 2, 1),
-    (4, 1, 3),
-    (4, 2, 2),
-    (4, 3, 1),
-    (5, 2, 3),
-    (5, 3, 2),
-    (5, 4, 1),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (3, 1, 2),
+        (3, 2, 1),
+        (4, 1, 3),
+        (4, 2, 2),
+        (4, 3, 1),
+        (5, 2, 3),
+        (5, 3, 2),
+        (5, 4, 1),
+    ],
+)
 def test_upper_gated_bound_matches_bruteforce(n: int, k: int, mcoef: int):
     _assert_gated_bound_points(n, k, mcoef, "<=", lower=False)
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (3, 1, 2),
-    (3, 2, 1),
-    (4, 1, 3),
-    (4, 2, 2),
-    (4, 3, 1),
-    (5, 2, 3),
-    (5, 3, 2),
-    (5, 4, 1),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (3, 1, 2),
+        (3, 2, 1),
+        (4, 1, 3),
+        (4, 2, 2),
+        (4, 3, 1),
+        (5, 2, 3),
+        (5, 3, 2),
+        (5, 4, 1),
+    ],
+)
 def test_lower_gated_bound_matches_bruteforce(n: int, k: int, mcoef: int):
     _assert_gated_bound_points(n, k, mcoef, ">=", lower=True)
 
@@ -99,11 +105,13 @@ def test_upper_gated_bound_no_pb_no_card(monkeypatch, n: int):
         raise AssertionError("CardEnc should not be called for gated upper-card fast path")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -112,7 +120,7 @@ def test_upper_gated_bound_no_pb_no_card(monkeypatch, n: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= (_boolsum(xs) <= (n * y))
+    m &= _boolsum(xs) <= (n * y)
     r = _solve(m)
     assert r.ok
 
@@ -120,9 +128,12 @@ def test_upper_gated_bound_no_pb_no_card(monkeypatch, n: int):
 @pytest.mark.parametrize("n", [4, 5, 6])
 def test_upper_gated_bound_k_eq_1_no_pb(monkeypatch, n: int):
     def fail_pb(*args, **kwargs):
-        raise AssertionError("PBEnc should not be called for canonical gated upper-card k=1 fast path")
+        raise AssertionError(
+            "PBEnc should not be called for canonical gated upper-card k=1 fast path"
+        )
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
@@ -131,20 +142,23 @@ def test_upper_gated_bound_k_eq_1_no_pb(monkeypatch, n: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= (_boolsum(xs) <= (1 + ((n - 1) * y)))
+    m &= _boolsum(xs) <= (1 + ((n - 1) * y))
     r = _solve(m)
     assert r.ok
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (4, 2, 2),
-    (5, 3, 2),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (4, 2, 2),
+        (5, 3, 2),
+    ],
+)
 def test_upper_bound_when_y_false_is_tighter(n: int, k: int, mcoef: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= (_boolsum(xs) <= (k + mcoef * y))
+    m &= _boolsum(xs) <= (k + mcoef * y)
     m &= ~y
     for i in range(k + 1):
         m &= xs[i]
@@ -152,15 +166,18 @@ def test_upper_bound_when_y_false_is_tighter(n: int, k: int, mcoef: int):
     assert r.status == "unsat"
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (4, 2, 2),
-    (5, 3, 2),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (4, 2, 2),
+        (5, 3, 2),
+    ],
+)
 def test_lower_bound_when_y_true_is_tighter(n: int, k: int, mcoef: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= (_boolsum(xs) >= ((k - mcoef) + mcoef * y))
+    m &= _boolsum(xs) >= ((k - mcoef) + mcoef * y)
     m &= y
     for i in range(max(0, k - 1)):
         m &= xs[i]
@@ -171,20 +188,26 @@ def test_lower_bound_when_y_true_is_tighter(n: int, k: int, mcoef: int):
     assert r.status == "unsat"
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (4, 2, 2),
-    (5, 2, 3),
-    (5, 3, 2),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (4, 2, 2),
+        (5, 2, 3),
+        (5, 3, 2),
+    ],
+)
 def test_strict_upper_gated_bound_semantics(n: int, k: int, mcoef: int):
     _assert_gated_bound_points(n, k, mcoef, "<", lower=False)
 
 
-@pytest.mark.parametrize("n,k,mcoef", [
-    (4, 2, 2),
-    (5, 2, 3),
-    (5, 3, 2),
-])
+@pytest.mark.parametrize(
+    "n,k,mcoef",
+    [
+        (4, 2, 2),
+        (5, 2, 3),
+        (5, 3, 2),
+    ],
+)
 def test_strict_lower_gated_bound_semantics(n: int, k: int, mcoef: int):
     _assert_gated_bound_points(n, k, mcoef, ">", lower=True)
 
@@ -198,11 +221,13 @@ def test_swapped_orientation_upper_supported_no_pb_no_card(monkeypatch, n: int):
         raise AssertionError("CardEnc should not be called for swapped upper gated-card fast path")
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "equals", staticmethod(fail_pb))
     from hermax.encoder._packed import CardEnc as PackedCardEnc
+
     monkeypatch.setattr(PackedCardEnc, "encode_prepared", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atmost", staticmethod(fail_card))
     monkeypatch.setattr(CardEnc, "atleast", staticmethod(fail_card))
@@ -211,7 +236,7 @@ def test_swapped_orientation_upper_supported_no_pb_no_card(monkeypatch, n: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= ((n * y) >= _boolsum(xs))
+    m &= (n * y) >= _boolsum(xs)
     r = _solve(m)
     assert r.ok
 
@@ -220,7 +245,7 @@ def test_lower_gated_bound_supported_with_fallback():
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(5)]
     y = m.bool("y")
-    m &= (_boolsum(xs) >= (1 + (4 * y)))
+    m &= _boolsum(xs) >= (1 + (4 * y))
     r = _solve(m)
     assert r.ok
 
@@ -228,9 +253,12 @@ def test_lower_gated_bound_supported_with_fallback():
 @pytest.mark.parametrize("n", [4, 5, 6])
 def test_swapped_orientation_upper_k_eq_1_supported_no_pb(monkeypatch, n: int):
     def fail_pb(*args, **kwargs):
-        raise AssertionError("PBEnc should not be called for swapped canonical upper gated-card k=1 fast path")
+        raise AssertionError(
+            "PBEnc should not be called for swapped canonical upper gated-card k=1 fast path"
+        )
 
     from hermax.encoder._packed import PBEnc as PackedPBEnc
+
     monkeypatch.setattr(PackedPBEnc, "encode_prepared", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "leq", staticmethod(fail_pb))
     monkeypatch.setattr(PBEnc, "geq", staticmethod(fail_pb))
@@ -239,21 +267,24 @@ def test_swapped_orientation_upper_k_eq_1_supported_no_pb(monkeypatch, n: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= ((1 + ((n - 1) * y)) >= _boolsum(xs))
+    m &= (1 + ((n - 1) * y)) >= _boolsum(xs)
     r = _solve(m)
     assert r.ok
 
 
-@pytest.mark.parametrize("n,mcoef", [
-    (4, 3),
-    (5, 2),
-    (6, 4),
-])
+@pytest.mark.parametrize(
+    "n,mcoef",
+    [
+        (4, 3),
+        (5, 2),
+        (6, 4),
+    ],
+)
 def test_upper_gated_bound_all_but_one_true_boundary(n: int, mcoef: int):
     m = Model()
     xs = [m.bool(f"x{i}") for i in range(n)]
     y = m.bool("y")
-    m &= (_boolsum(xs) <= ((n - 1) + mcoef * y))
+    m &= _boolsum(xs) <= ((n - 1) + mcoef * y)
     m &= ~y
     for bit in xs:
         m &= bit
@@ -278,19 +309,19 @@ def test_boolsum_bigm_randomized_point_checks(seed: int):
         lhs = _boolsum(xs)
         rhs = k + mcoef * y
         if op == "<=":
-            m &= (lhs <= rhs)
+            m &= lhs <= rhs
             expected = sum(bits) <= k + mcoef * gate
         elif op == "<":
-            m &= (lhs < rhs)
+            m &= lhs < rhs
             expected = sum(bits) < k + mcoef * gate
         elif op == ">=":
-            m &= (lhs >= rhs)
+            m &= lhs >= rhs
             expected = sum(bits) >= k + mcoef * gate
         else:
-            m &= (lhs > rhs)
+            m &= lhs > rhs
             expected = sum(bits) > k + mcoef * gate
-        m &= (y if gate else ~y)
+        m &= y if gate else ~y
         for lit, bit in zip(xs, bits):
-            m &= (lit if bit else ~lit)
+            m &= lit if bit else ~lit
         r = _solve(m)
-        assert (r.ok if expected else r.status == "unsat"), (seed, n, k, mcoef, op, bits, gate)
+        assert r.ok if expected else r.status == "unsat", (seed, n, k, mcoef, op, bits, gate)

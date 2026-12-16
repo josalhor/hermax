@@ -3,6 +3,7 @@ import os
 
 from hermax.core.openwbo import OLL, PartMSU3
 
+
 def run_test(solver, solver_name):
     print(f"------ Testing {solver_name} ------", flush=True)
     # Create 3 variables
@@ -14,15 +15,15 @@ def run_test(solver, solver_name):
 
     # Add hard clauses
     print("Adding hard clause...", flush=True)
-    solver.addClause([-a, -b])        # !a or !b
+    solver.addClause([-a, -b])  # !a or !b
     print("Hard clause added.", flush=True)
 
     # Add soft clauses
     print("Adding soft clauses...", flush=True)
-    solver.addClause([a, b], 1)       # a or b
-    solver.addClause([c], 1)          # c
-    solver.addClause([a, -c], 1)      # a or !c
-    solver.addClause([b, -c], 1)      # b or !c
+    solver.addClause([a, b], 1)  # a or b
+    solver.addClause([c], 1)  # c
+    solver.addClause([a, -c], 1)  # a or !c
+    solver.addClause([b, -c], 1)  # b or !c
     print("Soft clauses added.", flush=True)
 
     print("Solving...", flush=True)
@@ -48,11 +49,14 @@ def run_test(solver, solver_name):
     print(f"c = {val_c}", flush=True)
     print("-------------------------------------\n", flush=True)
 
+
 def test_oll():
     run_test(OLL(), "OLL Solver")
 
+
 def test_partmsu3():
     run_test(PartMSU3(), "PartMSU3 Solver")
+
 
 if __name__ == "__main__":
     test_oll()

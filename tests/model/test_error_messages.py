@@ -23,7 +23,7 @@ def test_detection_circuit_ban_messages_for_only_if_and_implies_conditions():
     m = Model()
     a = m.bool("a")
     b = m.bool("b")
-    pb = (a + b <= 1)  # ClauseGroup
+    pb = a + b <= 1  # ClauseGroup
 
     with pytest.raises(TypeError, match="must be a Literal"):
         _ = pb.only_if(pb)
@@ -33,6 +33,7 @@ def test_detection_circuit_ban_messages_for_only_if_and_implies_conditions():
 
     with pytest.raises(TypeError, match="must be a Literal"):
         _ = Clause(m, [a, b]).only_if(pb)
+
 
 def test_invalid_domain_error_messages_are_specific():
     m = Model()
@@ -96,10 +97,12 @@ def test_vector_operation_error_messages_are_explicit():
     b = m.bool_vector("b", length=2)
 
     with pytest.raises(TypeError, match="Vector equality is ambiguous"):
-        _ = (v1 == v2)
+        _ = v1 == v2
 
-    with pytest.raises(TypeError, match="Vector ordering is ambiguous; use lexicographic_less_than"):
-        _ = (v1 <= v2)
+    with pytest.raises(
+        TypeError, match="Vector ordering is ambiguous; use lexicographic_less_than"
+    ):
+        _ = v1 <= v2
 
     with pytest.raises(ValueError, match="Vector lengths differ"):
         _ = v1.lexicographic_less_than(v3)
@@ -122,7 +125,9 @@ def test_model_vector_and_matrix_indexing_messages_are_clear():
     mat = m.int_matrix("m", rows=2, cols=2, lb=0, ub=3)
     # Single-index row access is supported for chained indexing (mat[i][j]).
     assert len(mat[0]) == 2
-    with pytest.raises(TypeError, match="Use matrix\\[row, col\\] or matrix\\[row\\]\\[col\\] indexing"):
+    with pytest.raises(
+        TypeError, match="Use matrix\\[row, col\\] or matrix\\[row\\]\\[col\\] indexing"
+    ):
         _ = mat["bad"]
 
     with pytest.raises(TypeError, match="ints or slices"):

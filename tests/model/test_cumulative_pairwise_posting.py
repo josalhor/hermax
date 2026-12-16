@@ -1,7 +1,7 @@
 import pytest
 
 from hermax.model import Model
-from hermax.model._cumulative import _CumulativeEncoding
+from hermax.model.globals.cumulative import _CumulativeEncoding
 
 
 @pytest.mark.parametrize("demands,capacity", [([1] * 4, 1), ([2, 3, 2, 3], 3)])
@@ -32,7 +32,10 @@ def test_pairwise_posting_removes_redundant_circuit():
         m = Model()
         starts = m.int_vector("s", 10, 0, 100)
         condition = m.cumulative(starts, [5] * 10, [1] * 10, 1)
-        m &= condition._realize() if full else condition
+        if full:
+            with m.physical_inspection():
+                condition = condition._realize()
+        m &= condition
         return m.to_cnf()
 
     compact, full = build(False), build(True)

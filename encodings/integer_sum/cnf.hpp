@@ -10,4 +10,4 @@ struct Cnf {
     explicit Cnf(hermax::clauses::Memory memory = {}) : clauses(memory) {}
     void add(const std::vector<int>& clause) { clauses.push_back(clause); }
 };
-}
+} // namespace integer_sum

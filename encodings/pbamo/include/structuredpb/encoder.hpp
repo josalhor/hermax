@@ -44,7 +44,7 @@ struct EncodeResult {
 };
 
 class Encoder {
-public:
+  public:
     virtual ~Encoder() = default;
     virtual std::string_view name() const = 0;
     virtual EncodeResult encode(const GroupedLeqConstraint& constraint,
@@ -54,6 +54,6 @@ public:
 std::unique_ptr<Encoder> make_encoder(std::string_view name);
 std::vector<std::string> available_encoders();
 
-}  // namespace structuredpb
+} // namespace structuredpb
 
 #endif

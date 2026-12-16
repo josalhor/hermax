@@ -12,9 +12,9 @@
 #include "pb2cnf.h"
 #include "native/clause_api.hpp"
 using integer_sum::Chains;
-static PyObject *BudgetError = nullptr;
+static PyObject* BudgetError = nullptr;
 
-static int64_t integer(PyObject *o, const char *label) {
+static int64_t integer(PyObject* o, const char* label) {
     if (!PyLong_Check(o) || PyBool_Check(o)) {
         PyErr_Format(PyExc_TypeError, "%s must be an integer", label);
         throw 0;
@@ -24,7 +24,7 @@ static int64_t integer(PyObject *o, const char *label) {
         throw 0;
     return v;
 }
-static int small_integer(PyObject *o, const char *label) {
+static int small_integer(PyObject* o, const char* label) {
     int64_t v = integer(o, label);
     if (v < INT_MIN || v > INT_MAX) {
         PyErr_Format(PyExc_OverflowError, "%s", label);
@@ -32,7 +32,7 @@ static int small_integer(PyObject *o, const char *label) {
     }
     return static_cast<int>(v);
 }
-static int literal(PyObject *o) {
+static int literal(PyObject* o) {
     int v = small_integer(o, "literal");
     if (!v || v == INT_MIN) {
         PyErr_SetString(PyExc_ValueError, "invalid literal");
@@ -40,8 +40,8 @@ static int literal(PyObject *o) {
     }
     return v;
 }
-static std::vector<int64_t> int_vector(PyObject *iterable, const char *msg, const char *label) {
-    PyObject *seq = PySequence_Fast(iterable, msg);
+static std::vector<int64_t> int_vector(PyObject* iterable, const char* msg, const char* label) {
+    PyObject* seq = PySequence_Fast(iterable, msg);
     if (!seq)
         throw 0;
     std::vector<int64_t> out;
@@ -62,42 +62,42 @@ static void translate() {
     try {
         throw;
     } catch (int) {
-    } catch (const integer_sum::BudgetExceeded &e) {
+    } catch (const integer_sum::BudgetExceeded& e) {
         if (BudgetError)
             PyErr_SetString(BudgetError, e.what());
         else
             PyErr_SetString(PyExc_RuntimeError, e.what());
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static PyObject *output_clauses(integer_sum::Cnf &cnf, const hermax::clauses::API *api) {
+static PyObject* output_clauses(integer_sum::Cnf& cnf, const hermax::clauses::API* api) {
     if (api) {
-        PyObject *r = api->adopt(&cnf.clauses);
+        PyObject* r = api->adopt(&cnf.clauses);
         if (!r)
             throw 0;
         return r;
     }
-    PyObject *list = PyList_New(cnf.clauses.size());
+    PyObject* list = PyList_New(cnf.clauses.size());
     if (!list)
         throw 0;
     for (size_t i = 0; i < cnf.clauses.size(); ++i) {
         auto row = cnf.clauses[i];
-        PyObject *cl = PyList_New(row.size());
+        PyObject* cl = PyList_New(row.size());
         if (!cl) {
             Py_DECREF(list);
             throw 0;
         }
         for (size_t j = 0; j < row.size(); ++j) {
-            PyObject *x = PyLong_FromLong(row[j]);
+            PyObject* x = PyLong_FromLong(row[j]);
             if (!x) {
                 Py_DECREF(cl);
                 Py_DECREF(list);
@@ -110,11 +110,11 @@ static PyObject *output_clauses(integer_sum::Cnf &cnf, const hermax::clauses::AP
     return list;
 }
 template <bool Packed>
-static PyObject *encode_order_sum(PyObject *, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"chains", "bound", "top_id", "mode", "modulus", nullptr};
+static PyObject* encode_order_sum(PyObject*, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"chains", "bound", "top_id", "mode", "modulus", nullptr};
     PyObject *groups, *bv, *tv, *mv = nullptr, *modv = nullptr;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOO|OO:encode_order_sum",
-                                     const_cast<char **>(names), &groups, &bv, &tv, &mv, &modv))
+                                     const_cast<char**>(names), &groups, &bv, &tv, &mv, &modv))
         return nullptr;
     try {
         int top = small_integer(tv, "top_id"), bound = small_integer(bv, "bound"),
@@ -127,19 +127,19 @@ static PyObject *encode_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         Chains chains;
         std::unordered_set<int> seen;
         int64_t total = 0;
-        PyObject *outer = PyObject_GetIter(groups);
+        PyObject* outer = PyObject_GetIter(groups);
         if (!outer)
             throw 0;
-        PyObject *group;
+        PyObject* group;
         while ((group = PyIter_Next(outer))) {
-            PyObject *inner = PyObject_GetIter(group);
+            PyObject* inner = PyObject_GetIter(group);
             Py_DECREF(group);
             if (!inner) {
                 Py_DECREF(outer);
                 throw 0;
             }
             std::vector<int> row;
-            PyObject *item;
+            PyObject* item;
             while ((item = PyIter_Next(inner))) {
                 int lit;
                 try {
@@ -177,7 +177,7 @@ static PyObject *encode_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         Py_DECREF(outer);
         if (PyErr_Occurred())
             throw 0;
-        const auto *api = Packed ? hermax::clauses::import_api() : nullptr;
+        const auto* api = Packed ? hermax::clauses::import_api() : nullptr;
         if (Packed && !api)
             throw 0;
         integer_sum::Cnf cnf(Packed ? hermax::clauses::Memory{PyMem_Malloc, PyMem_Free}
@@ -185,7 +185,7 @@ static PyObject *encode_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         integer_sum::encode(chains, bound, mode, mod, top, cnf);
         if (PyErr_CheckSignals() < 0)
             throw 0;
-        PyObject *clauses = output_clauses(cnf, api);
+        PyObject* clauses = output_clauses(cnf, api);
         if (!clauses)
             throw 0;
         return Py_BuildValue("(Ni)", clauses, top);
@@ -195,20 +195,20 @@ static PyObject *encode_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         return nullptr;
     }
 }
-static PyObject *assess_order_sum(PyObject *, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"values", "bound", nullptr};
+static PyObject* assess_order_sum(PyObject*, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"values", "bound", nullptr};
     PyObject *values, *bv;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO:assess_order_sum",
-                                     const_cast<char **>(names), &values, &bv))
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OO:assess_order_sum", const_cast<char**>(names),
+                                     &values, &bv))
         return nullptr;
     try {
         int bound = small_integer(bv, "bound");
-        PyObject *iter = PyObject_GetIter(values);
+        PyObject* iter = PyObject_GetIter(values);
         if (!iter)
             throw 0;
         std::vector<size_t> widths;
         int64_t total = 0;
-        PyObject *x;
+        PyObject* x;
         while ((x = PyIter_Next(iter))) {
             int w;
             try {
@@ -236,15 +236,15 @@ static PyObject *assess_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         if (PyErr_Occurred())
             throw 0;
         auto p = integer_sum::assess(widths, bound);
-        PyObject *d = PyDict_New();
+        PyObject* d = PyDict_New();
         if (!d)
             throw 0;
-        const char *keys[] = {"leaf_variables", "leaf_clauses", "whole_variables", "whole_clauses",
+        const char* keys[] = {"leaf_variables", "leaf_clauses", "whole_variables", "whole_clauses",
                               "modulus"};
         uint64_t vals[] = {p.leaf.variables, p.leaf.clauses, p.whole.variables, p.whole.clauses,
                            p.modulus};
         for (int i = 0; i < 5; ++i) {
-            PyObject *v = PyLong_FromUnsignedLongLong(vals[i]);
+            PyObject* v = PyLong_FromUnsignedLongLong(vals[i]);
             if (!v || PyDict_SetItemString(d, keys[i], v) < 0) {
                 Py_XDECREF(v);
                 Py_DECREF(d);
@@ -259,15 +259,15 @@ static PyObject *assess_order_sum(PyObject *, PyObject *args, PyObject *kwargs) 
         return nullptr;
     }
 }
-template <bool Packed> static PyObject *encode_pb(PyObject *, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"wlits",       "comparator",   "bound",
+template <bool Packed> static PyObject* encode_pb(PyObject*, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"wlits",       "comparator",   "bound",
                                   "top_id",      "pb_encoder",   "conditionals",
                                   "state_limit", "clause_limit", nullptr};
     PyObject *pairs, *comp_o, *bound_o, *top_o, *enc_o, *conds, *state_o = nullptr,
                                                                 *clause_o = nullptr;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOOOOO|OO:encode_pb",
-                                     const_cast<char **>(names), &pairs, &comp_o, &bound_o, &top_o,
-                                     &enc_o, &conds, &state_o, &clause_o))
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOOOOO|OO:encode_pb", const_cast<char**>(names),
+                                     &pairs, &comp_o, &bound_o, &top_o, &enc_o, &conds, &state_o,
+                                     &clause_o))
         return nullptr;
     try {
         int comparator = small_integer(comp_o, "comparator"), top = small_integer(top_o, "top_id"),
@@ -290,12 +290,12 @@ template <bool Packed> static PyObject *encode_pb(PyObject *, PyObject *args, Py
         std::vector<PBLib::WeightedLit> terms;
         std::vector<int64_t> weights;
         std::unordered_set<int> seen;
-        PyObject *iter = PyObject_GetIter(pairs);
+        PyObject* iter = PyObject_GetIter(pairs);
         if (!iter)
             throw 0;
-        PyObject *pair;
+        PyObject* pair;
         while ((pair = PyIter_Next(iter))) {
-            PyObject *entry = PySequence_Fast(pair, "expected a literal and weight");
+            PyObject* entry = PySequence_Fast(pair, "expected a literal and weight");
             Py_DECREF(pair);
             if (!entry) {
                 Py_DECREF(iter);
@@ -359,7 +359,7 @@ template <bool Packed> static PyObject *encode_pb(PyObject *, PyObject *args, Py
             config->use_watch_dog_encoding_in_binary_merger = true;
             config->use_gac_binary_merge = true;
         }
-        const auto *api = Packed ? hermax::clauses::import_api() : nullptr;
+        const auto* api = Packed ? hermax::clauses::import_api() : nullptr;
         if (Packed && !api)
             throw 0;
         integer_sum::ClauseSink sink(config, clause_limit,
@@ -370,15 +370,15 @@ template <bool Packed> static PyObject *encode_pb(PyObject *, PyObject *args, Py
         compiler.encode(constraint, sink, variables);
         if (PyErr_CheckSignals() < 0)
             throw 0;
-        PyObject *clauses = output_clauses(sink, api);
+        PyObject* clauses = output_clauses(sink, api);
         if (!clauses)
             throw 0;
-        PyObject *last = PyLong_FromLong(std::max(top, variables.getBiggestReturnedAuxVar()));
+        PyObject* last = PyLong_FromLong(std::max(top, variables.getBiggestReturnedAuxVar()));
         if (!last) {
             Py_DECREF(clauses);
             throw 0;
         }
-        PyObject *result = PyTuple_Pack(2, clauses, last);
+        PyObject* result = PyTuple_Pack(2, clauses, last);
         Py_DECREF(clauses);
         Py_DECREF(last);
         return result;
@@ -388,10 +388,10 @@ template <bool Packed> static PyObject *encode_pb(PyObject *, PyObject *args, Py
         return nullptr;
     }
 }
-static PyObject *count_states(PyObject *, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {"weights", "bound", "comparator", "limit", nullptr};
+static PyObject* count_states(PyObject*, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {"weights", "bound", "comparator", "limit", nullptr};
     PyObject *w, *b, *c, *l = nullptr;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOO|O:count_states", const_cast<char **>(names),
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOO|O:count_states", const_cast<char**>(names),
                                      &w, &b, &c, &l))
         return nullptr;
     try {
@@ -429,7 +429,7 @@ static PyMethodDef methods[] = {
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "_integer_sum_native",
                              "Native integer-sum and pseudo-Boolean encoders", -1, methods};
 PyMODINIT_FUNC PyInit__integer_sum_native() {
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     BudgetError = PyErr_NewException("_integer_sum_native.EncodingBudgetExceeded",
@@ -441,7 +441,7 @@ PyMODINIT_FUNC PyInit__integer_sum_native() {
     }
     Py_INCREF(BudgetError);
     struct {
-        const char *name;
+        const char* name;
         int value;
     } constants[] = {
         {"LEQ", PBLib::LEQ},    {"GEQ", PBLib::GEQ}, {"BOTH", PBLib::BOTH},     {"PB_BEST", 0},

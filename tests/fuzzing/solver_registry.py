@@ -18,7 +18,9 @@ SOLVER_SPECS: list[SolverSpec] = [
     SolverSpec("OpenWBO-OLL", "hermax.core.openwbo_py", "OLLSolver"),
     SolverSpec("OpenWBO-PartMSU3", "hermax.core.openwbo_py", "PartMSU3Solver"),
     SolverSpec("OpenWBO-Auto", "hermax.core.openwbo_py", "AutoOpenWBOSolver"),
-    SolverSpec("OpenWBOInc", "hermax.core.openwbo_inc_py", "OpenWBOIncSolver", default_enabled=False),
+    SolverSpec(
+        "OpenWBOInc", "hermax.core.openwbo_inc_py", "OpenWBOIncSolver", default_enabled=False
+    ),
 ]
 
 

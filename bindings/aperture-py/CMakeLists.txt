@@ -74,6 +74,8 @@ target_link_libraries(_aperture_native PRIVATE
   Threads::Threads)
 if(UNIX AND NOT APPLE)
   # Keep manylinux wheels independent of the container's libstdc++ version.
-  target_link_options(_aperture_native PRIVATE -static-libstdc++ -static-libgcc)
+  # A private C++ runtime must not interpose on other Python extensions.
+  target_link_options(_aperture_native PRIVATE
+    -Wl,--exclude-libs,ALL -static-libstdc++ -static-libgcc)
 endif()
 set_target_properties(_aperture_native PROPERTIES PREFIX "" OUTPUT_NAME "_aperture_native")

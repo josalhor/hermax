@@ -8,7 +8,7 @@ class Solver {
     Solver();
     ~Solver();
     int new_var();
-    void add_clause(const std::vector<int> &, bool, long long);
+    void add_clause(const std::vector<int>&, bool, long long);
     bool solve();
     uint64_t get_cost();
     bool get_value(int);

@@ -63,12 +63,14 @@ def test_native_flush_and_incremental_updates_match_brute_force():
         try:
             for stage in range(6):
                 for _ in range(2):
-                    clause = [rng.choice((-i, i)) for i in rng.sample(range(1, n+1), rng.randint(1, 3))]
+                    clause = [
+                        rng.choice((-i, i)) for i in rng.sample(range(1, n + 1), rng.randint(1, 3))
+                    ]
                     hard.append(clause)
                     direct.add_clause(clause)
                     flushed.add_clause(clause)
                 for _ in range(3):
-                    var = rng.randrange(1, n+1)
+                    var = rng.randrange(1, n + 1)
                     lit = rng.choice((-var, var))
                     weight = rng.randrange(0, 5)
                     weights[lit] = weight
@@ -76,7 +78,11 @@ def test_native_flush_and_incremental_updates_match_brute_force():
                     flushed.set_soft(lit, weight)
                 flushed.flush()
                 flushed.flush()
-                for assumptions in ([], [rng.choice((-1, 1))], [rng.choice((-2, 2)), rng.choice((-3, 3))]):
+                for assumptions in (
+                    [],
+                    [rng.choice((-1, 1))],
+                    [rng.choice((-2, 2)), rng.choice((-3, 3))],
+                ):
                     expected = cost(hard, weights, assumptions)
                     for solver in (direct, flushed):
                         assert solver.solve(assumptions=assumptions) == (expected is not None)

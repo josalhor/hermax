@@ -58,7 +58,7 @@ def test_deferred_pb_commit_keeps_origin_metadata():
     a = m.bool("a")
     b = m.bool("b")
 
-    m &= (a + b <= 1)
+    m &= a + b <= 1
 
     profile = m.get_encoding_profile()
     assert profile is not None
@@ -83,7 +83,7 @@ def test_profile_summaries_aggregate_by_kind_and_label():
 
     with m.profile_scope("outer", label="batch"):
         m &= a
-        m &= (a + b <= 1)
+        m &= a + b <= 1
     m._commit_pb()
 
     profile = m.get_encoding_profile()

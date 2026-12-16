@@ -110,8 +110,12 @@ def summarize_diagnostics(diags: list[ClusterDiagnostic]) -> dict[str, dict[str,
     for family, items in grouped.items():
         out[family] = {
             "count": float(len(items)),
-            "proxy_positive_rate": statistics.mean(1.0 if item.merge_predicted_good else 0.0 for item in items),
-            "actual_positive_rate": statistics.mean(1.0 if item.merge_actually_good else 0.0 for item in items),
+            "proxy_positive_rate": statistics.mean(
+                1.0 if item.merge_predicted_good else 0.0 for item in items
+            ),
+            "actual_positive_rate": statistics.mean(
+                1.0 if item.merge_actually_good else 0.0 for item in items
+            ),
             "clause_ratio": statistics.mean(item.clause_ratio for item in items),
             "literal_ratio": statistics.mean(item.literal_ratio for item in items),
         }

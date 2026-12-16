@@ -66,7 +66,11 @@ class UWrMaxSATCompReentrant(ReplayFormulaSolverBase):
                         model.append(-i)
                     else:
                         model.append(-i)
-                cost = 0 if (not self._soft_unit_by_lit and not self._soft_nonunit) else int(solver.getCost())
+                cost = (
+                    0
+                    if (not self._soft_unit_by_lit and not self._soft_nonunit)
+                    else int(solver.getCost())
+                )
                 return ReplaySolveResult(status=SolveStatus.OPTIMUM, model=model, cost=cost)
 
             if r == int(SolveStatus.UNSAT):

@@ -44,14 +44,14 @@ def test_exact_predicates_and_persistent_branches():
     cases = [
         (a, lambda x, y, z: x + (not y), 2),
         (b, lambda x, y, z: x + (not y) + z, 3),
-        (c, lambda x, y, z: 2*x + (not y), 3),
-        (d, lambda x, y, z: 3*x + 2*(not y) + z, 6),
+        (c, lambda x, y, z: 2 * x + (not y), 3),
+        (d, lambda x, y, z: 3 * x + 2 * (not y) + z, 6),
         (m.count([]), lambda x, y, z: 0, 0),
         (m.count([x, ~x]), lambda x, y, z: 1, 2),
     ]
     predicates = []
     for count, value, n in cases:
-        for k in range(-1, n+2):
+        for k in range(-1, n + 2):
             for predicate, op in [
                 (count >= k, lambda s, k: s >= k),
                 (count <= k, lambda s, k: s <= k),
@@ -65,7 +65,7 @@ def test_exact_predicates_and_persistent_branches():
     assert (a >= 2) is old
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product([False, True], repeat=3):
-            fixed = [v.id if truth else -v.id for v, truth in zip([x,y,z], values)]
+            fixed = [v.id if truth else -v.id for v, truth in zip([x, y, z], values)]
             for predicate, value, k, op in predicates:
                 dim = m._lit_to_dimacs(predicate)
                 truth = op(value(*values), k)
@@ -113,7 +113,7 @@ def test_validation_and_no_reencoding():
     cnf1 = m.to_cnf()
     q = c >= 4
     cnf2 = m.to_cnf()
-    assert cnf2.clauses[:len(cnf1.clauses)] == cnf1.clauses
+    assert cnf2.clauses[: len(cnf1.clauses)] == cnf1.clauses
     assert len(cnf2.clauses) > len(cnf1.clauses)
     assert (c >= 2) is p
     assert (c >= 4) is q
@@ -203,7 +203,7 @@ def test_packed_dependency_order_and_hidden_internal_ids():
 
 
 def test_native_publication_failure_can_retry(monkeypatch):
-    from hermax.model._definitions import LiteralDefinitions
+    from hermax.model.compilation.definitions import LiteralDefinitions
 
     m = Model()
     xs = list(m.bool_vector("x", 8))
@@ -223,3 +223,29 @@ def test_native_publication_failure_can_retry(monkeypatch):
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         assert not solver.solve(assumptions=[p.id] + [-x.id for x in xs])
         assert solver.solve(assumptions=[p.id] + [x.id for x in xs])
+
+
+def test_exact_one_merge_caps_private_ranks_and_keeps_half_count_propagation():
+    from hermax.model import sum_expr
+
+    m = Model()
+    xs = list(m.bool_vector("x", 4))
+    left, right = m.count(xs[:2]), m.count(xs[2:])
+    p, q = left.threshold(1), right.threshold(1)
+    m.to_cnf()
+    m &= sum_expr(xs) == 1
+    total = left.merge(right)
+    assert total._has_exact_one_scope()
+    rank_two = total.threshold(2)
+    assert total.threshold(2) is rank_two
+    cnf = m.to_cnf()
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        ok, propagated = solver.propagate(
+            assumptions=[m._lit_to_dimacs(p), -m._lit_to_dimacs(rank_two)]
+        )
+        assert ok and -m._lit_to_dimacs(q) in propagated
+    extended = total.extend([m.bool()])
+    assert not extended._has_exact_one_scope()
+    assert m.solve(assumptions=[extended >= 2]).ok
+    assert not m.solve(assumptions=[extended >= 3]).ok
+    assert not left.merge(left)._has_exact_one_scope()

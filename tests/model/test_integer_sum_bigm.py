@@ -1,4 +1,4 @@
-from hermax.model._integer_affine import analyze_affine_side
+from hermax.model.integer.affine import analyze_affine_side
 import itertools
 import operator
 
@@ -6,7 +6,7 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model, sum_expr
-from hermax.model.encoders import _EncoderDispatch
+from hermax.model.compilation.encoders import _EncoderDispatch
 
 
 @pytest.mark.parametrize("coefficients", [(1, 1, 1), (2, -3, 1)])
@@ -28,15 +28,35 @@ def test_domain_extremal_bigm_truth_table(coefficients, op, mode, swapped):
     flipped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}
     compare = {"<=": operator.le, "<": operator.lt, ">=": operator.ge, ">": operator.gt}
     condition = compare[flipped[op]](rhs, main) if swapped else compare[op](main, rhs)
-    m &= condition.only_if(gate) if mode == "gated" else condition.iff(result) if mode == "iff" else condition
+    m &= (
+        condition.only_if(gate)
+        if mode == "gated"
+        else condition.iff(result)
+        if mode == "iff"
+        else condition
+    )
+    atoms = {(id(x), value): tuple(m._lit_to_dimacs(atom)
+                                  for atom in x._exact_value_atoms(value))
+             for x in xs for value in range(x.lb, x.ub + 1)}
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
-        for values, fv, gv, rv in itertools.product(itertools.product(range(-1, 2), repeat=3), (False, True), (False, True), (False, True)):
+        for values, fv, gv, rv in itertools.product(
+            itertools.product(range(-1, 2), repeat=3), (False, True), (False, True), (False, True)
+        ):
             lhs = 2 + sum(c * v for c, v in zip(coefficients, values))
             bound = constant + weight * (not fv if swapped else fv)
             truth = {"<=": lhs <= bound, "<": lhs < bound, ">=": lhs >= bound, ">": lhs > bound}[op]
-            expected = (not gv or truth) if mode == "gated" else rv == truth if mode == "iff" else truth
-            assumptions = [m._lit_to_dimacs(atom) for x, value in zip(xs, values) for atom in x._exact_value_atoms(value)]
-            assumptions += [flag.id if fv else -flag.id, gate.id if gv else -gate.id, result.id if rv else -result.id]
+            expected = (
+                (not gv or truth) if mode == "gated" else rv == truth if mode == "iff" else truth
+            )
+            assumptions = [
+                dim for x, value in zip(xs, values)
+                for dim in atoms[id(x), value]
+            ]
+            assumptions += [
+                flag.id if fv else -flag.id,
+                gate.id if gv else -gate.id,
+                result.id if rv else -result.id,
+            ]
             assert solver.solve(assumptions=assumptions) == expected
 
 
@@ -60,14 +80,25 @@ def test_nonextremal_bigm_stays_on_existing_path():
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) <= 1 + 4 * m.bool()
-    assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "<=", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
-    ) is None
+    with m.physical_inspection():
+        lhs = analyze_affine_side(m, condition._lhs._realize_int_terms(m))
+        rhs = analyze_affine_side(m, condition._rhs._realize_int_terms(m))
+    assert (
+        _EncoderDispatch._try_integer_sum_bigm_fastpath(
+            m,
+            lhs,
+            "<=",
+            rhs,
+        )
+        is None
+    )
 
 
 def test_integer_bigm_matches_explicit_split():
     def build(explicit):
         m = Model()
+        # Compare the native encodings rather than distinct presolve plans.
+        m.set_eager_compilation(True)
         xs = [m.int(f"x{i}", 0, 60) for i in range(5)]
         opened = m.bool()
         if explicit:
@@ -87,6 +118,15 @@ def test_equality_does_not_use_integer_bigm_split():
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
     condition = sum_expr(xs) == 4 * m.bool()
-    assert _EncoderDispatch._try_integer_sum_bigm_fastpath(
-        m, analyze_affine_side(m, condition._lhs._realize_int_terms(m)), "==", analyze_affine_side(m, condition._rhs._realize_int_terms(m))
-    ) is None
+    with m.physical_inspection():
+        lhs = analyze_affine_side(m, condition._lhs._realize_int_terms(m))
+        rhs = analyze_affine_side(m, condition._rhs._realize_int_terms(m))
+    assert (
+        _EncoderDispatch._try_integer_sum_bigm_fastpath(
+            m,
+            lhs,
+            "==",
+            rhs,
+        )
+        is None
+    )

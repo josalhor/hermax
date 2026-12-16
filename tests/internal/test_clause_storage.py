@@ -86,8 +86,8 @@ def test_export_reuses_repeated_integer_objects_and_handles_sparse_ids():
     assert rows[0][1] is rows[-1][1]
     rows[0].append(7)
     assert storage[0] == (1000, -1000)
-    sparse = ClauseStorage([(2**31 - 1,), (-2**31 + 1,)])
-    assert sparse.to_lists() == [[2**31 - 1], [-2**31 + 1]]
+    sparse = ClauseStorage([(2**31 - 1,), (-(2**31) + 1,)])
+    assert sparse.to_lists() == [[2**31 - 1], [-(2**31) + 1]]
 
 
 def test_tail_rollback_does_not_change_saved_rows_or_copies():
@@ -168,7 +168,7 @@ def test_extending_from_a_partial_iterator_consumes_only_remaining_clauses():
 def test_randomized_storage_operations_match_python_lists():
     rng = random.Random(731)
     storage, expected, snapshots = ClauseStorage(), [], []
-    values = [-2**100, -2**31, -9, -1, 1, 8, 2**31 - 1, 2**100]
+    values = [-(2**100), -(2**31), -9, -1, 1, 8, 2**31 - 1, 2**100]
     for _ in range(400):
         operation = rng.choice(["append", "extend", "delete", "snapshot", "gate"])
         if operation == "append":
@@ -180,7 +180,9 @@ def test_randomized_storage_operations_match_python_lists():
             storage.extend(ClauseStorage(rows))
             expected.extend(rows)
         elif operation == "delete":
-            selection = slice(rng.randrange(-20, 20), rng.randrange(-20, 20), rng.choice([-3, -1, 1, 2]))
+            selection = slice(
+                rng.randrange(-20, 20), rng.randrange(-20, 20), rng.choice([-3, -1, 1, 2])
+            )
             del storage[selection]
             del expected[selection]
         elif operation == "snapshot":
@@ -247,8 +249,10 @@ def test_native_gating_preserves_exact_truth_tables(gate):
     assert list(gated) == [(*row, gate) for row in rows]
     for values in itertools.product([False, True], repeat=4):
         assignment = dict(zip([1, 2, 3, abs(gate)], values))
+
         def value(lit):
             return assignment[abs(lit)] == (lit > 0)
+
         assert all(any(value(lit) for lit in row) for row in gated) == (
             value(gate) or all(any(value(lit) for lit in row) for row in rows)
         )
@@ -257,10 +261,10 @@ def test_native_gating_preserves_exact_truth_tables(gate):
 def test_selective_with_literal_preserves_rows_and_cow():
     rows = [(1, -2), (3,), (), (2**40,)]
     storage = ClauseStorage(rows)
-    gated = storage.with_literal(-2**41, rows=(1, 3))
-    assert list(gated) == [rows[0], (3, -2**41), (), (2**40, -2**41)]
+    gated = storage.with_literal(-(2**41), rows=(1, 3))
+    assert list(gated) == [rows[0], (3, -(2**41)), (), (2**40, -(2**41))]
     assert list(storage) == rows
     assert list(storage.with_literal(4, rows=())) == rows
-    for invalid in ((4,), (-1,), (2,1), (2,2)):
+    for invalid in ((4,), (-1,), (2, 1), (2, 2)):
         with pytest.raises((ValueError, OverflowError)):
             storage.with_literal(4, rows=invalid)

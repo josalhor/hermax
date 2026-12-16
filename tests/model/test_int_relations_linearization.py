@@ -8,9 +8,9 @@ OPS = ["==", "!=", "<=", "<", ">=", ">"]
 
 def _apply_rel(m: Model, x, y, op: str):
     if op == "==":
-        rel = (x == y)
+        rel = x == y
     elif op == "!=":
-        rel = (x != y)
+        rel = x != y
     elif op == "<=":
         rel = x._relop_intvar(y, "<=")
     elif op == "<":
@@ -43,8 +43,8 @@ def _truth(a: int, b: int, op: str) -> bool:
 
 
 def _pin(m: Model, x, xv: int, y, yv: int):
-    m &= (x == xv)
-    m &= (y == yv)
+    m &= x == xv
+    m &= y == yv
 
 
 def _solve_status(m: Model) -> str:
@@ -66,8 +66,8 @@ def test_intvar_relations_match_truth_table_same_domain_exhaustive_small():
 
 def test_intvar_relations_match_truth_table_different_domains_exhaustive_small():
     # Exhaustive semantic matrix across shifted/unequal domains.
-    x_domain = range(1, 5)   # {1,2,3,4}
-    y_domain = range(3, 7)   # {3,4,5,6}
+    x_domain = range(1, 5)  # {1,2,3,4}
+    y_domain = range(3, 7)  # {3,4,5,6}
     for op in OPS:
         for xv, yv in itertools.product(x_domain, y_domain):
             m = Model()
@@ -121,8 +121,10 @@ def test_intvar_equality_linear_clause_shape_and_count_same_domain():
     y = m.int("y", lb=0, ub=6)
     rel = x == y
     assert isinstance(rel, ClauseGroup)
-    assert len(rel._clauses) == 2 * len(x._threshold_lits)
-    assert all(1 <= len(c) <= 2 for c in rel._clauses)
+    with m.physical_inspection():
+        rows = rel._enforcement_rows()
+    assert len(rows) == 2 * len(x._threshold_lits)
+    assert all(1 <= len(c) <= 2 for c in rel._enforcement_rows())
 
 
 def test_intvar_order_relations_linear_clause_shape_and_count_same_domain():
@@ -134,29 +136,35 @@ def test_intvar_order_relations_linear_clause_shape_and_count_same_domain():
     lt = x._relop_intvar(y, "<")
     gt = x._relop_intvar(y, ">")
 
-    assert len(le._clauses) == len(x._threshold_lits)
-    assert len(ge._clauses) == len(x._threshold_lits)
-    assert all(1 <= len(c) <= 2 for c in le._clauses + ge._clauses)
+    with m.physical_inspection():
+        for relation in (le, ge, lt, gt):
+            relation._enforcement_rows()
+    assert len(le._enforcement_rows()) == len(x._threshold_lits)
+    assert len(ge._enforcement_rows()) == len(x._threshold_lits)
+    assert all(1 <= len(c) <= 2 for c in le._enforcement_rows() + ge._enforcement_rows())
 
     # Strict versions remain linear and compact (often cheaper than
     # non-strict + inequality after offset-aware direct compilation).
-    assert all(1 <= len(c) <= 2 for c in lt._clauses + gt._clauses)
-    assert len(lt._clauses) <= len(le._clauses) + 1
-    assert len(gt._clauses) <= len(ge._clauses) + 1
+    assert all(1 <= len(c) <= 2 for c in lt._enforcement_rows() + gt._enforcement_rows())
+    assert len(lt._enforcement_rows()) <= len(le._enforcement_rows()) + 1
+    assert len(gt._enforcement_rows()) <= len(ge._enforcement_rows()) + 1
 
 
 def test_intvar_inequality_no_new_vars_linear_and_clause_width_bounded():
     m = Model()
     x = m.int("x", lb=0, ub=8)
     y = m.int("y", lb=3, ub=9)
+    m.compile()
     top_before = m._top_id()
     neq = x != y
+    with m.physical_inspection():
+        neq._enforcement_rows()
     top_after = m._top_id()
 
     overlap = min(x.ub, y.ub) - max(x.lb, y.lb) + 1
-    assert len(neq._clauses) == overlap
+    assert len(neq._enforcement_rows()) == overlap
     assert top_after == top_before  # no new vars
-    assert all(len(c) <= 4 for c in neq._clauses)
+    assert all(len(c) <= 4 for c in neq._enforcement_rows())
 
 
 def test_intvar_inequality_singleton_overlap_produces_empty_clause_when_impossible():
@@ -164,7 +172,7 @@ def test_intvar_inequality_singleton_overlap_produces_empty_clause_when_impossib
     x = m.int("x", lb=5, ub=5)  # singleton {5}
     y = m.int("y", lb=5, ub=5)  # singleton {5}
     neq = x != y
-    assert len(neq._clauses) >= 1
+    assert len(list(neq.iter_enforcement_dimacs())) >= 1
     m &= neq
     assert m.solve().status == "unsat"
 
@@ -179,12 +187,12 @@ def test_intvar_relations_compose_correctly_in_vectors_after_linearization():
     m &= v.lexicographic_less_than(w)
 
     # Concrete satisfying assignment should still work after scalar relation rewrite.
-    m &= (v[0] == 0)
-    m &= (v[1] == 1)
-    m &= (v[2] == 2)
-    m &= (w[0] == 0)
-    m &= (w[1] == 1)
-    m &= (w[2] == 3)
+    m &= v[0] == 0
+    m &= v[1] == 1
+    m &= v[2] == 2
+    m &= w[0] == 0
+    m &= w[1] == 1
+    m &= w[2] == 3
 
     r = m.solve()
     assert r.ok is True

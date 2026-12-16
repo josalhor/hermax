@@ -20,7 +20,7 @@ class WMaxCDCLSolver(ReplayFormulaSolverBase):
 
     @classmethod
     def version(cls):
-        return 'MSE 2024'
+        return "MSE 2024"
 
     nonunit_soft_policy = "relax"
 

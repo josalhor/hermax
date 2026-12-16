@@ -74,6 +74,9 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(coretrail_native PRIVATE
     -Wl,--gc-sections
+    # Do not expose archive symbols (including the static C++ runtime) to
+    # other native Python modules. Compile-time visibility alone is not enough.
+    -Wl,--exclude-libs,ALL
     -static-libstdc++
     -static-libgcc)
 endif()

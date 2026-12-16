@@ -8,7 +8,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.encoder._integer_sum import weighted
-from hermax.model import encoders
+from hermax.model.compilation import encoders as encoders
 
 OPS = {
     "<=": operator.le,
@@ -62,6 +62,7 @@ def test_unit_coefficient_aliases_use_bounded_weighted_adapter(kind, monkeypatch
     monkeypatch.setattr(policy, "STATE_LIMIT", 1)
     m = Model()
     xs = [m.int(f"x{i}", 0, 3) for i in range(3)]
+    m.compile()  # Inspect overlap with the actual physical thresholds.
     expression = sum(xs) + (1 if kind == "added" else -1) * (xs[0] >= 2)
     m &= expression <= 4
     cnf = m.to_cnf()
@@ -110,12 +111,13 @@ def _probe_reported_threshold_case_builds_within_memory_and_time_caps(same_owner
 def test_recognizer_decomposition_matches_original_expression_without_model_mutation():
     import random
     from hermax.model import PBExpr, Term
-    from hermax.model._integer_affine import extract_integer_sum
+    from hermax.model.integer.affine import extract_integer_sum
 
     rng = random.Random(173)
     m = Model()
     xs = [m.int("x", -2, 2), m.int("y", 0, 3), m.int("z", 1, 3)]
     b = m.bool("b")
+    m.compile()
     literals = [lit for x in xs for lit in x._threshold_lits] + [b]
     recognized = 0
     for _ in range(100):

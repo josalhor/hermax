@@ -1,0 +1,165 @@
+"""Exact bounded arithmetic queries over caller-selected premises.
+
+No facts are learned here. The caller owns domain provenance and determines
+which witnesses are admissible, especially when deleting constraints.
+"""
+from collections import defaultdict
+from fractions import Fraction
+
+from .kernels import activity, coeff, covers_bounds, intersect_bounds
+
+
+def interval_bounds(terms, domains, known=None):
+    lo, hi = activity(terms, domains)
+    return (lo, hi) if known is None else intersect_bounds(lo, hi, known.lo, known.hi)
+
+
+def classify(row, lo, hi):
+    """Classify a query from certified activity bounds."""
+    if lo > hi:
+        return "INCONSISTENT"
+    if row.lo is not None and row.hi is not None and row.lo > row.hi:
+        return "FALSE"
+    if (row.lo is not None and hi < row.lo) or (row.hi is not None and lo > row.hi):
+        return "FALSE"
+    return "TRUE" if covers_bounds(lo, hi, row.lo, row.hi) else "UNKNOWN"
+
+
+def sides(row):
+    if not 1 <= len(row.a) <= 32:
+        return
+    if any(abs(a).bit_length() > 64 for _, a in row.a):
+        return
+    if row.lo is not None and abs(row.lo).bit_length() <= 64:
+        yield row.a, row.lo
+    if row.hi is not None and abs(row.hi).bit_length() <= 64:
+        yield tuple((i, -a) for i, a in row.a), -row.hi
+
+
+def pack_disjoint(candidates):
+    """Greedily combine independently certified gains on disjoint supports."""
+    used = set()
+    gain = Fraction(0)
+    witnesses = []
+    for value, ids, token in sorted(candidates, key=lambda x: (-x[0], x[2])):
+        if used.isdisjoint(ids):
+            used.update(ids)
+            gain += value
+            witnesses.append(token)
+    return gain, tuple(witnesses)
+
+
+class WitnessBounds:
+    """Box bounds strengthened by bounded row combinations and disjoint packing.
+
+    A token identifies a premise. The query checks admissibility at use time,
+    so a removed row never witnesses later deletion. Budget exhaustion returns
+    the best complete bound, or None if even the box query cannot be charged.
+    """
+    def __init__(self, domains, *, budget=20000):
+        self.domains = domains
+        self.limit = budget
+        self.work = 0
+        self.index = defaultdict(list)
+
+    def charge(self, n):
+        if self.work + n > self.limit:
+            return False
+        self.work += n
+        return True
+
+    def add(self, row, token=None):
+        for a, b in sides(row):
+            if not self.charge(len(a)):
+                return False
+            witness = (token, a, b)
+            for i, c in a:
+                self.index[i, c > 0].append((witness, c))
+        return True
+
+    def lower_bound(self, target, *, goal=None, admissible=lambda token: True):
+        return self._lower_bound(coeff(target), goal=goal, admissible=admissible)
+
+    def _lower_bound(self, target, *, goal=None, admissible=lambda token: True):
+        limit = min(self.limit, self.work + 1200)
+        if self.work + len(target) > limit:
+            return None
+        self.work += len(target)
+        box = best = activity(target, self.domains)[0]
+        if goal is not None and best > goal:
+            return best
+
+        def candidates(a, offset):
+            seen = set()
+            for i, c in a.items():
+                for (j, w, d), v in self.index.get((i, c > 0), ()):
+                    if self.work >= limit:
+                        return
+                    self.work += 1
+                    if not admissible(j):
+                        continue
+                    factor = Fraction(c) / v  # positive by index construction
+                    key = (j, w, d, factor)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    charge = 2 * (len(a) + len(w)) + 1
+                    if self.work + charge > limit:
+                        return
+                    self.work += charge
+                    residual = dict(a)
+                    cancels = True
+                    for p, q in w:
+                        z = residual.get(p, 0) - factor * q
+                        if z:
+                            residual[p] = z
+                            cancels = False
+                        else:
+                            residual.pop(p, None)
+                    constant = offset + factor * d
+                    value = activity(residual.items(), self.domains)[0] + constant
+                    yield value, residual, constant, w if cancels else None
+                    if len(seen) >= 16:
+                        return
+
+        # First try one witness, then the best few residuals with a second.
+        # Even a non-improving first step may enable cancellation in the second.
+        first = []
+        disjoint = []
+        for value, residual, constant, cancelled in candidates(dict(target), 0):
+            best = max(best, value)
+            if goal is not None and best > goal:
+                return best
+            if cancelled is not None and value > box:
+                disjoint.append((value - box, cancelled, len(first)))
+            first.append((value, residual, constant))
+        for _, residual, constant in sorted(first, key=lambda x: -x[0])[:4]:
+            for value, _, _, _ in candidates(residual, constant):
+                best = max(best, value)
+                if goal is not None and best > goal:
+                    return best
+        # A proportional witness cancels a complete subset of the target.
+        # Disjoint subsets replace independent box contributions, so their
+        # gains can be added even if more than two witnesses are required.
+        # Retain the old search's budget priority; skip packing if exhausted.
+        cost = sum(1 + len(w) for _, w, _ in disjoint)
+        if len(disjoint) > 2 and self.work + cost <= limit:
+            self.work += cost
+            gain, _ = pack_disjoint(
+                (gain, frozenset(i for i, _ in w), k) for gain, w, k in disjoint
+            )
+            best = max(best, box + gain)
+        return best
+
+
+    def bounds(self, terms, *, admissible=lambda token: True):
+        """Certified lower/upper bounds; None denotes an unattempted side."""
+        terms = coeff(terms)
+        lo = self._lower_bound(terms, admissible=admissible)
+        hi = self._lower_bound(tuple((i, -a) for i, a in terms), admissible=admissible)
+        return lo, None if hi is None else -hi
+
+    def implies_lower(self, terms, rhs, *, admissible=lambda token: True):
+        # Integral activity permits exact rounding of fractional certificates.
+        bound = self.lower_bound(terms, goal=rhs-1, admissible=admissible)
+        return bound is not None and bound > rhs-1

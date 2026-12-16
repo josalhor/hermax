@@ -18,7 +18,8 @@ Notes:
 from __future__ import annotations
 import os
 import sys
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from dataclasses import dataclass
 from typing import Dict, List, Tuple, Optional, Set, Type
 
@@ -36,6 +37,7 @@ import hashlib
 # === Model interpretation helpers (drop-in) ===
 from typing import Iterable, Dict, Set, Tuple, List
 
+
 def build_var_truth_map(model: Iterable[int]) -> Dict[int, bool]:
     """
     Convert a solver model (arbitrary-ordered signed literals, one per var)
@@ -44,8 +46,9 @@ def build_var_truth_map(model: Iterable[int]) -> Dict[int, bool]:
     vt: Dict[int, bool] = {}
     for x in model or []:
         v = abs(x)
-        vt[v] = (x > 0)
+        vt[v] = x > 0
     return vt
+
 
 def lit_is_true(vt: Dict[int, bool], lit: int) -> bool:
     """
@@ -60,32 +63,35 @@ def lit_is_true(vt: Dict[int, bool], lit: int) -> bool:
 
 
 def fnv1a64_int(x: int) -> int:
-    h = 0xcbf29ce484222325
+    h = 0xCBF29CE484222325
     x &= (1 << 64) - 1
     for _ in range(8):
-        h ^= (x & 0xff)
-        h = (h * 0x100000001b3) & ((1 << 64) - 1)
+        h ^= x & 0xFF
+        h = (h * 0x100000001B3) & ((1 << 64) - 1)
         x >>= 8
     return h
 
+
 def hash_hard(hard: List[List[int]]) -> int:
-    h = 0xcbf29ce484222325
+    h = 0xCBF29CE484222325
     for cls in hard:
-        ch = 0xcbf29ce484222325
+        ch = 0xCBF29CE484222325
         for lit in cls:
             ch ^= fnv1a64_int(lit)
-            ch = (ch * 0x100000001b3) & ((1 << 64) - 1)
+            ch = (ch * 0x100000001B3) & ((1 << 64) - 1)
         h ^= ch
-        h = (h * 0x100000001b3) & ((1 << 64) - 1)
+        h = (h * 0x100000001B3) & ((1 << 64) - 1)
     return h
 
-def hash_soft(soft: List[Tuple[int,int]]) -> int:
-    h = 0xcbf29ce484222325
+
+def hash_soft(soft: List[Tuple[int, int]]) -> int:
+    h = 0xCBF29CE484222325
     for lit, w in soft:
-        x = (lit & 0xffffffff) | ((w & 0xffffffff) << 32)
+        x = (lit & 0xFFFFFFFF) | ((w & 0xFFFFFFFF) << 32)
         h ^= fnv1a64_int(x)
-        h = (h * 0x100000001b3) & ((1 << 64) - 1)
+        h = (h * 0x100000001B3) & ((1 << 64) - 1)
     return h
+
 
 def lit_true_from_model(model: List[int], lit: int) -> bool:
     var = abs(lit)
@@ -93,7 +99,8 @@ def lit_true_from_model(model: List[int], lit: int) -> bool:
     assert abs(x) == var, f"model var mismatch for var {var}, got {x}"
     return (x > 0) if lit > 0 else (x < 0)
 
-def eval_soft_cost_from_model(model: List[int], soft: List[Tuple[int,int]]) -> int:
+
+def eval_soft_cost_from_model(model: List[int], soft: List[Tuple[int, int]]) -> int:
     cost = 0
     for lit, w in soft:
         # cost when literal is TRUE (C++ ipamir_add_soft_lit semantics)
@@ -101,18 +108,22 @@ def eval_soft_cost_from_model(model: List[int], soft: List[Tuple[int,int]]) -> i
             cost += w
     return cost
 
-def hash_attacks(edges: List[Tuple[int,int]]) -> int:
-    h = 0xcbf29ce484222325
+
+def hash_attacks(edges: List[Tuple[int, int]]) -> int:
+    h = 0xCBF29CE484222325
     for i, j in edges:
-        x = ((i & 0xffffffff) << 32) | (j & 0xffffffff)
+        x = ((i & 0xFFFFFFFF) << 32) | (j & 0xFFFFFFFF)
         h ^= fnv1a64_int(x)
-        h = (h * 0x100000001b3) & ((1 << 64) - 1)
+        h = (h * 0x100000001B3) & ((1 << 64) - 1)
     return h
+
+
 # ==== DIAG HELPERS END ====
 
 # --------------------------------------------------------------------------------------
 # AF instance (Instance.h/cc in C++)                                                   #
 # --------------------------------------------------------------------------------------
+
 
 class AF:
     def __init__(self) -> None:
@@ -142,7 +153,7 @@ class AF:
 
     def numberOfConflicts(self) -> int:
         conflicts = 0
-        for (i, j) in self.atts:
+        for i, j in self.atts:
             if self.enforce.get(i, False) and self.enforce.get(j, False):
                 conflicts += 1
         return conflicts
@@ -150,13 +161,14 @@ class AF:
     def print(self) -> None:
         for i, a in enumerate(self.args):
             print(f"arg({a}).")
-        for (s, t) in self.atts:
+        for s, t in self.atts:
             print(f"att({self.args[s]},{self.args[t]}).")
 
 
 # --------------------------------------------------------------------------------------
 # MaxSATFormula & Encoders (Encoding.h/cc in C++)                                      #
 # --------------------------------------------------------------------------------------
+
 
 @dataclass
 class MaxSATFormula:
@@ -192,7 +204,9 @@ class DynamicAFEncoder:
         n = len(self.instance.args)
         for i in range(n):
             for j in range(n):
-                if not (self.instance.enforce.get(i, False) and self.instance.enforce.get(j, False)):
+                if not (
+                    self.instance.enforce.get(i, False) and self.instance.enforce.get(j, False)
+                ):
                     self.count += 1
                     self.att_var[(i, j)] = self.count
         for i in range(n):
@@ -251,7 +265,11 @@ class DynamicAFEncoder:
         for i in range(n):
             for j in range(n):
                 if not (af.enforce.get(i, False) and af.enforce.get(j, False)):
-                    lit = -self.att_var[(i, j)] if af.att_exists.get((i, j), False) else self.att_var[(i, j)]
+                    lit = (
+                        -self.att_var[(i, j)]
+                        if af.att_exists.get((i, j), False)
+                        else self.att_var[(i, j)]
+                    )
                     self.formula.addSoftLiteral(lit, 1)
 
 
@@ -311,6 +329,7 @@ class StaticAFEncoder:
 # File parsing (APX style, like ipamirextenf.cpp)                                      #
 # --------------------------------------------------------------------------------------
 
+
 def parse_apx(path: str) -> AF:
     if not os.path.exists(path):
         raise FileNotFoundError(path)
@@ -326,20 +345,20 @@ def parse_apx(path: str) -> AF:
             op = line[:3]
             if op == "arg":
                 if line[3] == "(" and ")" in line:
-                    arg = line[4:line.find(")")]
+                    arg = line[4 : line.find(")")]
                     af.addArgument(arg)
                 else:
                     print(f"WARNING: Cannot parse line: {line.strip()}")
             elif op == "att":
                 if line[3] == "(" and "," in line and ")" in line:
-                    src = line[4:line.find(",")]
-                    tgt = line[line.find(",") + 1: line.find(")")]
+                    src = line[4 : line.find(",")]
+                    tgt = line[line.find(",") + 1 : line.find(")")]
                     af.addAttack((src, tgt))
                 else:
                     print(f"WARNING: Cannot parse line: {line.strip()}")
             elif op == "enf":
                 if line[3] == "(" and ")" in line:
-                    arg = line[4:line.find(")")]
+                    arg = line[4 : line.find(")")]
                     af.addEnforcement(arg)
                 else:
                     print(f"WARNING: Cannot parse line: {line.strip()}")
@@ -350,14 +369,18 @@ def parse_apx(path: str) -> AF:
 # Driver (translated from ipamirextenf.cpp main)                                       #
 # --------------------------------------------------------------------------------------
 
+
 def _load_ipamir_solver_class():
     spec = os.environ.get("IPAMIR_SOLVER", "hermax.core:RC2Reentrant")
     # spec = os.environ.get("IPAMIR_SOLVER", "urmaxsat_solver:UWrMaxSATSolver")
     tried = []
+
     def load(spec_str: str):
         mod, cls = spec_str.split(":")
         import importlib
+
         return getattr(importlib.import_module(mod), cls)
+
     return load(spec)
 
 
@@ -425,7 +448,7 @@ def run(ipamir: IPAMIRSolver, sat: SatSolver, af: AF) -> int:
         #         if not (af.enforce.get(i, False) and af.enforce.get(j, False)):
         #             if dyn.att_var[(i, j)] in model:
         #                 cand.addAttack((af.args[i], af.args[j]))
-        
+
         # cost_true  = sum(w for lit, w in dyn.formula.soft_literals if lit_is_true(vt, lit))
         # cost_false = sum(w for lit, w in dyn.formula.soft_literals if not lit_is_true(vt, lit))
         # solver_cost = ipamir.get_cost()
@@ -477,7 +500,9 @@ def run(ipamir: IPAMIRSolver, sat: SatSolver, af: AF) -> int:
         sta.generate_encoding()
 
         sat.delete()
-        sat = SatSolver(name="glucose4")  # new SAT solver per loop (mirrors ipasir_init per iteration)
+        sat = SatSolver(
+            name="glucose4"
+        )  # new SAT solver per loop (mirrors ipasir_init per iteration)
 
         for cl in sta.formula.hard_clauses:
             sat.add_clause(cl)
@@ -516,13 +541,14 @@ def run(ipamir: IPAMIRSolver, sat: SatSolver, af: AF) -> int:
                         if labeling[i] == 1 and labeling[j] == -1:
                             excl.append(-dyn.att_var[(i, j)])
                     else:
-                        if ((labeling[i] == 1 and labeling[j] == 1) or
-                            (labeling[i] == 0 and labeling[j] == 1)):
+                        if (labeling[i] == 1 and labeling[j] == 1) or (
+                            labeling[i] == 0 and labeling[j] == 1
+                        ):
                             if not (af.enforce.get(i, False) and af.enforce.get(j, False)):
                                 excl.append(+dyn.att_var[(i, j)])
 
             # Add exactly one clause, even if empty (empty => immediate UNSAT, same as C++)
-            ipamir.add_clause(excl)   # one big hard clause
+            ipamir.add_clause(excl)  # one big hard clause
             # Loop continues
         elif sat_code == 20:
             print("s OPTIMUM FOUND")

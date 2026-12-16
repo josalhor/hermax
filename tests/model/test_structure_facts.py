@@ -1,4 +1,3 @@
-
 from hermax.internal.structure_facts import StructureFacts
 
 
@@ -28,7 +27,8 @@ def test_batch_overlay_preserves_duplicates_and_does_not_publish():
     local.amo.add([3, 4])
     local.eo.add([1, 4])
     assert facts.project([1, 2, 4], local) == (
-        [[1, 2], [1, 2], [2, 4]], [[1, 4]],
+        [[1, 2], [1, 2], [2, 4]],
+        [[1, 4]],
     )
     assert facts.project([1, 2, 4]) == ([[1, 2], [1, 2], [2, 4]], [])
     assert not facts.has_overlap([1, 4])

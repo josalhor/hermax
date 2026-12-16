@@ -47,8 +47,7 @@ class SPBMaxSATCFPSSolver(ReplayFormulaSolverBase):
         native_status = SolveStatus(self.solver.getStatus())
         if res:
             # The BLS engine adds private relaxation variables while searching.
-            model = [int(x) for x in self.solver.getModel()
-                     if abs(x) <= self._num_vars]
+            model = [int(x) for x in self.solver.getModel() if abs(x) <= self._num_vars]
             return ReplaySolveResult(
                 status=native_status,
                 model=model,

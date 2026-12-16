@@ -1,4 +1,5 @@
 """Compilation and solver loading are independent from search."""
+
 import pytest
 from hermax.model import Model
 from hermax.incremental import CoreTrail
@@ -100,10 +101,10 @@ def test_prepare_sat_reuses_binding_and_rejects_reconfiguration():
 @pytest.mark.parametrize("solver", [CoreTrail, RC2])
 def test_prepared_maxsat_reuses_solver_and_preserves_objective(solver):
     m = Model()
-    a,b = m.bool("a"),m.bool("b")
+    a, b = m.bool("a"), m.bool("b")
     m &= a | b
-    handle = m.obj.add(2*a)
-    m.obj += 3*b
+    handle = m.obj.add(2 * a)
+    m.obj += 3 * b
     m.prepare(solver=solver)
     s = m._inc_state.ip_solver
     assert s.get_status() == SolveStatus.UNKNOWN
@@ -141,7 +142,7 @@ def test_prepare_explicit_maxsat_for_hard_only_and_conflicting_selection():
 
 def test_prepare_sat_upgrade_and_strict_rejection():
     m = Model()
-    a,b = m.bool("a"),m.bool("b")
+    a, b = m.bool("a"), m.bool("b")
     m.prepare()
     first = m._inc_state.sat_solver
     m &= a | b
@@ -174,10 +175,79 @@ def test_invalid_prepare_does_not_compile_or_bind():
     m = Model()
     bits = [m.bool() for _ in range(8)]
     m &= sum(bits) <= 3
-    for kwargs in ({"backend":"bad"},{"sat_upgrade":"bad"},
-                   {"backend":"sat","solver":CoreTrail},
-                   {"maxsat_backend":"bad"},{"assumptions":[True]}):
-        with pytest.raises((ValueError,TypeError)):
+    for kwargs in (
+        {"backend": "bad"},
+        {"sat_upgrade": "bad"},
+        {"backend": "sat", "solver": CoreTrail},
+        {"maxsat_backend": "bad"},
+        {"assumptions": [True]},
+    ):
+        with pytest.raises((ValueError, TypeError)):
             m.prepare(**kwargs)
         assert not m._inc_state.bound
         assert m._pending_pb_constraints
+
+
+def test_bound_solver_is_read_only_without_compilation():
+    m = Model()
+    bits = [m.bool() for _ in range(8)]
+    m &= sum(bits) <= 3
+    assert m._pending_pb_constraints
+    before = (m._top_id(), len(m._hard), len(m._pending_pb_constraints))
+    assert m.bound_solver is None
+    with pytest.raises(AttributeError):
+        m.bound_solver = None
+    assert before == (m._top_id(), len(m._hard), len(m._pending_pb_constraints))
+    m.compile()
+    assert m.bound_solver is None
+    assert m.solve(incremental=False).ok
+    assert m.bound_solver is None
+
+
+def test_bound_solver_sat_core_upgrade_and_close():
+    from pysat.solvers import Solver
+
+    m = Model()
+    a = m.bool("a")
+    m &= ~a
+    try:
+        m.prepare(backend="sat", sat_solver_name="g4")
+        sat = m.bound_solver
+        assert isinstance(sat, Solver)
+        assert m.solve(assumptions=[a]).status == "unsat"
+        assert sat.get_core() == [a.id]
+        assert m.bound_solver is sat
+        m.obj += a
+        with pytest.raises(ValueError, match="upgrade"):
+            m.prepare(sat_upgrade="error")
+        assert m.bound_solver is sat
+        ip = FlushProbe()
+        m.prepare(solver=ip)
+        assert m.bound_solver is ip
+        assert m.bound_solver is not sat
+        before = (ip.flush_calls, ip.solve_calls, len(ip.clauses))
+        assert m.bound_solver is ip
+        assert before == (ip.flush_calls, ip.solve_calls, len(ip.clauses))
+        m.close_incremental()
+        assert m.bound_solver is None
+        m.prepare(backend="maxsat", solver=FlushProbe)
+        assert isinstance(m.bound_solver, FlushProbe)
+        assert m.bound_solver is not ip
+    finally:
+        m.close_incremental()
+    assert m.bound_solver is None
+
+
+def test_bound_solver_returns_portfolio_itself():
+    from hermax.portfolio import PortfolioSolver
+
+    m = Model()
+    portfolio = PortfolioSolver([RC2], max_workers=1)
+    try:
+        m.prepare(solver=portfolio)
+        assert m.bound_solver is portfolio
+        m.close_incremental()
+        assert m.bound_solver is None
+    finally:
+        m.close_incremental()
+        portfolio.close()

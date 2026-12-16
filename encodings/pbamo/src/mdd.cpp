@@ -651,11 +651,11 @@ class Diagram {
                 continue;
             for (std::size_t i = 0; i < node.arcs.size(); ++i) {
                 const auto [first, child] = node.arcs[i];
-                if (first < 0 || child == kTrueTerminal ||
-                    (child >= 0 && !nodes_[child].var))
+                if (first < 0 || child == kTrueTerminal || (child >= 0 && !nodes_[child].var))
                     continue;
                 const int end = i + 1 < node.arcs.size() && node.arcs[i + 1].first >= 0
-                                    ? node.arcs[i + 1].first : node.end;
+                                    ? node.arcs[i + 1].first
+                                    : node.end;
                 if (end - first > 1)
                     ++run_uses_[node.layer][{first, end}].count;
             }

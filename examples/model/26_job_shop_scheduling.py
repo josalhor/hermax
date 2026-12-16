@@ -44,7 +44,4 @@ for job, route in jobs.items():
     for step, (machine, duration) in enumerate(route):
         task = ops[(job, step)]
         slot = r[task]
-        print(
-            f"  op{step + 1}: {machine} dur={duration} "
-            f"start={slot['start']} end={slot['end']}"
-        )
+        print(f"  op{step + 1}: {machine} dur={duration} start={slot['start']} end={slot['end']}")

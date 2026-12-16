@@ -47,7 +47,9 @@ def _random_overlap_groups(rng: random.Random, lits: list[int], *, count: int) -
 
 def _build_baseline_overlap_cnf(pb_baseline, *, lits, weights, bound, amo_groups, eo_groups):
     PBEnc, PBEncType = pb_baseline
-    cnf = PBEnc.leq(lits=lits, weights=weights, bound=bound, top_id=max(lits, default=0), encoding=PBEncType.bdd)
+    cnf = PBEnc.leq(
+        lits=lits, weights=weights, bound=bound, top_id=max(lits, default=0), encoding=PBEncType.bdd
+    )
     for group in amo_groups:
         uniq = sorted({int(lit) for lit in group})
         for i in range(len(uniq)):
@@ -217,4 +219,3 @@ def test_random_overlap_all_encoders_match_baseline_partial_assumptions(
             eo_groups=eo_groups,
             assumptions_space=assumptions,
         )
-

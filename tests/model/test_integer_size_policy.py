@@ -7,20 +7,32 @@ from pysat.solvers import Solver
 
 from hermax.encoder._integer_sum.encoding import Costs, Size, WHOLE
 from hermax.model import ClauseGroup, IntVector, Model
-from hermax.model import _integer_sum
+from hermax.model.integer import sum as _integer_sum
 
 
-@pytest.mark.parametrize("comparison,estimate", [("<=", 40000), ("<=", 40001), ("==", 20000), ("==", 20001)])
+@pytest.mark.parametrize(
+    "comparison,estimate", [("<=", 40000), ("<=", 40001), ("==", 20000), ("==", 20001)]
+)
 def test_order_limit_counts_the_complete_equality(monkeypatch, comparison, estimate):
     # Exercise the native encoder's budget boundary, below the three-way policy.
     monkeypatch.setattr(_integer_sum, "choose_sum_encoding", lambda *args: ("current", None))
-    monkeypatch.setattr(_integer_sum, "assess", lambda *args: Costs(Size(0, estimate), Size(0, estimate), 2))
+    monkeypatch.setattr(
+        _integer_sum, "assess", lambda *args: Costs(Size(0, estimate), Size(0, estimate), 2)
+    )
     monkeypatch.setattr(_integer_sum.selection, "choose", lambda *args, **kwargs: WHOLE)
     routes = []
     m = Model()
     xs = m.int_vector("x", 4, 0, 3)
-    monkeypatch.setattr(_integer_sum, "_encode_order_plan", lambda *args: routes.append("order") or ClauseGroup(m, []))
-    monkeypatch.setattr(_integer_sum, "compile_binary_sum", lambda *args: routes.append("binary") or ClauseGroup(m, []))
+    monkeypatch.setattr(
+        _integer_sum,
+        "_encode_order_plan",
+        lambda *args: routes.append("order") or ClauseGroup(m, []),
+    )
+    monkeypatch.setattr(
+        _integer_sum,
+        "compile_binary_sum",
+        lambda *args: routes.append("binary") or ClauseGroup(m, []),
+    )
     _integer_sum.compile_sum(m, [(x, 1) for x in xs], -6, comparison)
     total = estimate * (2 if comparison == "==" else 1)
     assert routes == (["binary"] if total > 40000 else ["order"] * (2 if comparison == "==" else 1))
@@ -46,15 +58,33 @@ def test_compact_weighted_route_matches_arithmetic(monkeypatch, context, op):
     xs = [m.int("x", -2, 0), m.int("y", 1, 3), m.int("z", -1, 1)]
     gate = m.bool("gate")
     condition = op(2 * xs[0] - 3 * xs[1] + 5 * xs[2], -3)
-    m &= condition if context == "plain" else condition.only_if(gate) if context == "gated" else condition.iff(gate)
+    m &= (
+        condition
+        if context == "plain"
+        else condition.only_if(gate)
+        if context == "gated"
+        else condition.iff(gate)
+    )
+    atoms_by_value = {(id(x), value): tuple(x._exact_value_atoms(value))
+                      for x in xs for value in range(x.lb, x.ub + 1)}
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product(range(-2, 1), range(1, 4), range(-1, 2)):
             for enabled in [False, True]:
                 truth = op(2 * values[0] - 3 * values[1] + 5 * values[2], -3)
-                expected = truth if context == "plain" else (not enabled or truth) if context == "gated" else enabled == truth
-                atoms = [atom for x, value in zip(xs, values) for atom in x._exact_value_atoms(value)]
+                expected = (
+                    truth
+                    if context == "plain"
+                    else (not enabled or truth)
+                    if context == "gated"
+                    else enabled == truth
+                )
+                atoms = [
+                    atom for x, value in zip(xs, values) for atom in atoms_by_value[id(x), value]
+                ]
                 atoms.append(gate if enabled else ~gate)
-                assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                assert (
+                    solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
+                )
     assert encodings and all(encoding == EncType.bounded for encoding in encodings)
 
 
@@ -63,23 +93,43 @@ def test_sum_var_total_tree_limit_preserves_name_and_semantics(monkeypatch):
     m = Model()
     xs = [m.int("x", -2, 0), m.int("y", 3, 5), m.int("z", -1, 1)]
     total = m.sum_var(xs, name="total")
+    m.compile()
     assert total.name == "total_step1"
     assert all(x._binary_view is not None for x in xs)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product(range(-2, 1), range(3, 6), range(-1, 2)):
             for candidate in range(total.lb, total.ub + 1):
-                atoms = [atom for x, value in zip([*xs, total], [*values, candidate]) for atom in x._exact_value_atoms(value)]
-                assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == (candidate == sum(values))
+                atoms = [
+                    atom
+                    for x, value in zip([*xs, total], [*values, candidate])
+                    for atom in x._exact_value_atoms(value)
+                ]
+                assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == (
+                    candidate == sum(values)
+                )
 
 
-@pytest.mark.parametrize("n,width,mixed,backend", [(31, 40, False, "bipartite"), (32, 40, False, "bipartite"), (32, 40, True, "bipartite"), (32, 20, False, "pairwise")])
+@pytest.mark.parametrize(
+    "n,width,mixed,backend",
+    [
+        (31, 40, False, "bipartite"),
+        (32, 40, False, "bipartite"),
+        (32, 40, True, "bipartite"),
+        (32, 20, False, "pairwise"),
+    ],
+)
 def test_all_different_auto_selection(monkeypatch, n, width, mixed, backend):
     selected = []
     for name in ["pairwise", "bipartite"]:
-        monkeypatch.setattr(IntVector, "_all_different_" + name, lambda self, name=name: selected.append(name) or ClauseGroup(self._model, []))
+        monkeypatch.setattr(
+            IntVector,
+            "_all_different_" + name,
+            lambda self, name=name: selected.append(name) or ClauseGroup(self._model, []),
+        )
     m = Model()
     xs = [m.int(f"x{i}", 0, width + (i == 0 and mixed)) for i in range(n)]
     m &= IntVector(m, "xs", xs).all_different()
+    m.compile()
     assert selected == [backend]
 
 
@@ -103,6 +153,7 @@ def test_boolean_sum_var_obeys_count_limit(monkeypatch):
     m = Model()
     xs = m.int_vector("x", 32, -3, -2)
     total = m.sum_var(xs)
+    m.compile()
     assert total._binary_view is not None
     assert all(len(x._threshold_lits) == 1 for x in xs)
 
@@ -113,7 +164,13 @@ def test_auto_bipartite_preserves_conditional_and_reified_semantics(context):
     xs = m.int_vector("x", 32, -4, 35)
     gate = m.bool("gate")
     condition = xs.all_different()
-    m &= condition if context == "plain" else condition.only_if(gate) if context == "gated" else condition.iff(gate)
+    m &= (
+        condition
+        if context == "plain"
+        else condition.only_if(gate)
+        if context == "gated"
+        else condition.iff(gate)
+    )
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for duplicate, enabled in itertools.product([False, True], repeat=2):
             values = list(range(-4, 28))
@@ -121,12 +178,18 @@ def test_auto_bipartite_preserves_conditional_and_reified_semantics(context):
                 values[-1] = values[0]
             atoms = [atom for x, value in zip(xs, values) for atom in x._exact_value_atoms(value)]
             atoms.append(gate if enabled else ~gate)
-            expected = not duplicate if context == "plain" else (not enabled or not duplicate) if context == "gated" else enabled == (not duplicate)
+            expected = (
+                not duplicate
+                if context == "plain"
+                else (not enabled or not duplicate)
+                if context == "gated"
+                else enabled == (not duplicate)
+            )
             assert solver.solve(assumptions=[m._lit_to_dimacs(atom) for atom in atoms]) == expected
 
 
 def test_large_boolean_total_declines_before_building_counter(monkeypatch):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
     from hermax.model.expressions import sum_expr
 
     def oversized(*args, **kwargs):
@@ -144,7 +207,7 @@ def test_large_boolean_total_declines_before_building_counter(monkeypatch):
 
 @pytest.mark.parametrize("upper_end", [False, True])
 def test_large_count_with_narrow_requested_thresholds_keeps_counter(monkeypatch, upper_end):
-    from hermax.model import encoders
+    from hermax.model.compilation import encoders as encoders
     from hermax.model.expressions import sum_expr
 
     def unexpected(*args, **kwargs):
@@ -156,6 +219,8 @@ def test_large_count_with_narrow_requested_thresholds_keeps_counter(monkeypatch,
     lower = 2047 if upper_end else 0
     total = m.int("total", lower, lower + 1)
     m &= total == sum_expr(bits)
+    assert total._encoding_pending
+    m.compile()
     assert total._binary_view is None
 
 
@@ -176,7 +241,9 @@ def test_large_reified_all_different_uses_value_collisions(monkeypatch, context)
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product([0, 29, 30, 31], repeat=3):
             distinct = len(set([*range(29), *values])) == 32
-            atoms = fixed + [atom for x, value in zip(xs[29:], values) for atom in x._exact_value_atoms(value)]
+            atoms = fixed + [
+                atom for x, value in zip(xs[29:], values) for atom in x._exact_value_atoms(value)
+            ]
             for enabled in [False, True]:
                 assumptions = [m._lit_to_dimacs(atom) for atom in atoms]
                 assumptions.append(m._lit_to_dimacs(gate if enabled else ~gate))
@@ -186,8 +253,8 @@ def test_large_reified_all_different_uses_value_collisions(monkeypatch, context)
 
 @pytest.mark.parametrize("count", [1, 2, 3, 5, 8, 17, 32, 64])
 def test_count_estimate_bounds_real_counter_clauses(count):
-    from hermax.model._counting import count_clause_upper
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.counting import count_clause_upper
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     requests = [[1], [count], [1, count], range(1, count + 1)]
     if count > 2:
@@ -202,7 +269,7 @@ def test_count_estimate_bounds_real_counter_clauses(count):
 
 @pytest.mark.parametrize("at_limit", [False, True])
 def test_boolean_count_limit_is_inclusive(monkeypatch, at_limit):
-    from hermax.model._counting import count_clause_upper
+    from hermax.model.compilation.counting import count_clause_upper
     from hermax.model.expressions import sum_expr
 
     estimate = count_clause_upper(32, range(1, 33)) + 66
@@ -211,6 +278,7 @@ def test_boolean_count_limit_is_inclusive(monkeypatch, at_limit):
     bits = m.bool_vector("b", 32)
     total = m.int("total", 0, 32)
     m &= total == sum_expr(bits)
+    m.compile()
     assert (total._binary_view is None) == at_limit
 
 
@@ -226,13 +294,29 @@ def test_compact_boolean_count_preserves_shifted_comparisons(monkeypatch, contex
     total = m.int("total", -2, 2)
     gate = m.bool("gate")
     condition = op(total, sum_expr([bits[0], ~bits[1], bits[2]]) + offset)
-    m &= condition if context == "plain" else condition.only_if(gate) if context == "gated" else condition.iff(gate)
+    m &= (
+        condition
+        if context == "plain"
+        else condition.only_if(gate)
+        if context == "gated"
+        else condition.iff(gate)
+    )
+    atoms_by_value = {value: tuple(total._exact_value_atoms(value))
+                      for value in range(total.lb, total.ub + 1)}
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
-        for values, value, enabled in itertools.product(itertools.product([False, True], repeat=3), range(-2, 3), [False, True]):
+        for values, value, enabled in itertools.product(
+            itertools.product([False, True], repeat=3), range(-2, 3), [False, True]
+        ):
             truth = op(value, values[0] + (not values[1]) + values[2] + offset)
-            expected = truth if context == "plain" else (not enabled or truth) if context == "gated" else enabled == truth
+            expected = (
+                truth
+                if context == "plain"
+                else (not enabled or truth)
+                if context == "gated"
+                else enabled == truth
+            )
             assumptions = [m._lit_to_dimacs(bit if on else ~bit) for bit, on in zip(bits, values)]
-            assumptions.extend(m._lit_to_dimacs(atom) for atom in total._exact_value_atoms(value))
+            assumptions.extend(m._lit_to_dimacs(atom) for atom in atoms_by_value[value])
             assumptions.append(m._lit_to_dimacs(gate if enabled else ~gate))
             assert solver.solve(assumptions=assumptions) == expected
 
@@ -241,9 +325,10 @@ def test_large_set_cardinality_uses_guarded_compiler():
     m = Model()
     m.set_integer_binary_threshold(None)
     s = m.int_set("s", lb=0, ub=2047)
-    before = len(m._hard)
     total = s.card()
-    assert len(m._hard) - before == 2047
+    # Do not observe private bits while testing lazy construction.
+    assert total._encoding_pending
+    assert len(m._hard) == 0
     m &= total >= 1024
     cnf = m.to_cnf()
     assert cnf.nv < 10_000
@@ -255,14 +340,17 @@ def test_compact_set_cardinality_is_lazy_and_exact(monkeypatch):
     m = Model()
     s = m.int_set("s", values=[1, 2, 3, 4])
     total = s.card()
-    assert len(m._hard) == 3
+    assert total._encoding_pending
+    assert len(m._hard) == 0
+    # Inspect the chosen representation before imposing the hard threshold.
+    m.compile()
     assert total._binary_view is not None
-    # A higher threshold must realize the entire deferred definition.
     m &= total >= 2
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for bits in itertools.product([False, True], repeat=4):
-            members = [s.contains(i + 1) if bit else ~s.contains(i + 1)
-                       for i, bit in enumerate(bits)]
+            members = [
+                s.contains(i + 1) if bit else ~s.contains(i + 1) for i, bit in enumerate(bits)
+            ]
             for value in range(5):
                 atoms = members + list(total._exact_value_atoms(value))
                 assert solver.solve(assumptions=[m._lit_to_dimacs(a) for a in atoms]) == (
@@ -273,7 +361,7 @@ def test_compact_set_cardinality_is_lazy_and_exact(monkeypatch):
 @pytest.mark.parametrize("op", [operator.le, operator.lt, operator.ge, operator.gt])
 @pytest.mark.parametrize("coefficient", [-2, 2])
 def test_oversized_mixed_count_falls_through_and_is_exact(monkeypatch, op, coefficient):
-    from hermax.model.encoders import _EncoderDispatch
+    from hermax.model.compilation.encoders import _EncoderDispatch
 
     monkeypatch.setattr(policy, "CLAUSE_LIMIT", 1)
     original = _EncoderDispatch._build_sequential_ge_counter
@@ -288,12 +376,14 @@ def test_oversized_mixed_count_falls_through_and_is_exact(monkeypatch, op, coeff
     x = m.int("x", -1, 3)
     flag = m.bool("flag")
     m &= op(x + sum(bits), 2 + coefficient * flag)
+    atoms_by_value = {value: tuple(x._exact_value_atoms(value))
+                      for value in range(x.lb, x.ub + 1)}
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for values in itertools.product([False, True], repeat=5):
             bs, enabled = values[:4], values[4]
             for value in range(-1, 4):
                 atoms = [b if bit else ~b for b, bit in zip(bits, bs)]
-                atoms += [flag if enabled else ~flag, *x._exact_value_atoms(value)]
+                atoms += [flag if enabled else ~flag, *atoms_by_value[value]]
                 assert solver.solve(assumptions=[m._lit_to_dimacs(a) for a in atoms]) == op(
                     value + sum(bs), 2 + coefficient * enabled
                 )

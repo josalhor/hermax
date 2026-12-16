@@ -1,4 +1,5 @@
 """Integer-sum encoder selection."""
+
 from collections.abc import Sequence
 from math import sqrt
 
@@ -11,7 +12,7 @@ def features(
     costs: Costs,
     cached: Sequence[bool] = (),
     *,
-    orientations: Sequence[int] = ()
+    orientations: Sequence[int] = (),
 ) -> dict[str, float]:
     """Input and cost features used by the fitted policy."""
     n = len(widths)
@@ -26,20 +27,15 @@ def features(
     bits = [w.bit_length() for w in widths]
     padded = [(1 << b) - 1 for b in bits]
     padding = sum(padded) - total
-    negative_padding = sum(
-        p - w for p, w, c in zip(padded, widths, orientations) if c < 0
-    )
+    negative_padding = sum(p - w for p, w, c in zip(padded, widths, orientations) if c < 0)
     channels = sum(channel_cost(w) for w, exists in zip(widths, cached) if not exists)
-    fresh_bits = sum(
-        b for b, w, exists in zip(bits, widths, cached) if w > 1 and not exists
-    )
+    fresh_bits = sum(b for b, w, exists in zip(bits, widths, cached) if w > 1 and not exists)
     return {
         "count": n,
         "total_width": total,
         "max_width": max(widths),
         "mean_width": mean,
-        "width_variation": sqrt(sum((w - mean) ** 2 for w in widths) / n)
-        / max(1, mean),
+        "width_variation": sqrt(sum((w - mean) ** 2 for w in widths) / n) / max(1, mean),
         "boolean_fraction": sum(w <= 1 for w in widths) / n,
         "bound": bound,
         "bound_fraction": bound / max(1, total),
@@ -53,8 +49,7 @@ def features(
         "cached_fraction": sum(cached) / n,
         "whole_variables": costs.whole.variables,
         "whole_clauses": costs.whole.clauses,
-        "whole_to_leaf_variables": (costs.whole.variables + 1)
-        / (costs.leaf.variables + 1),
+        "whole_to_leaf_variables": (costs.whole.variables + 1) / (costs.leaf.variables + 1),
         "whole_to_leaf_clauses": (costs.whole.clauses + 1) / (costs.leaf.clauses + 1),
         "channels_to_whole_clauses": channels / (costs.whole.clauses + 1),
         "fresh_bits_to_whole_variables": fresh_bits / (costs.whole.variables + 1),
@@ -67,15 +62,10 @@ def choose(
     costs: Costs,
     cached: Sequence[bool] = (),
     *,
-    orientations: Sequence[int] = ()
+    orientations: Sequence[int] = (),
 ) -> str:
     """Depth-four policy fitted to size, propagation and search cost."""
-    if (
-        len(widths) <= 1
-        or max(widths, default=0) <= 1
-        or bound <= 0
-        or bound >= sum(widths) - 1
-    ):
+    if len(widths) <= 1 or max(widths, default=0) <= 1 or bound <= 0 or bound >= sum(widths) - 1:
         return LEAF
     f = features(widths, bound, costs, cached, orientations=orientations)
     if f["whole_to_leaf_clauses"] <= 0.4646734050531779:

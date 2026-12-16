@@ -11,7 +11,7 @@ state = m.enum_dict("router_state", routers, choices=freqs, nullable=True)
 
 for u, v in edges:
     for f in freqs:
-        m &= (~(state[u] == f) | ~(state[v] == f))
+        m &= ~(state[u] == f) | ~(state[v] == f)
 
 for r in routers:
     online = m.bool()

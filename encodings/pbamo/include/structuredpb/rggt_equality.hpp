@@ -10,6 +10,6 @@ namespace structuredpb {
 EncodeResult encode_rggt_equality(const GroupedLeqConstraint& sum,
                                   const EncodeOptions& options = {});
 
-}  // namespace structuredpb
+} // namespace structuredpb
 
 #endif

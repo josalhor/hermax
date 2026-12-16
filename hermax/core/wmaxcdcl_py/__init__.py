@@ -5,4 +5,3 @@ try:
     from ..wmaxcdcl import WMaxCDCL  # native extension module
 except ImportError:
     pass
-

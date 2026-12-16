@@ -32,6 +32,7 @@ def test_posting_an_enum_choice_realizes_its_shared_domain_once():
 def test_shared_definitions_still_realize_external_dependencies():
     m = Model()
     x = m.int("x", 0, 4)
+    m.compile()
     dependency = x == 1
     a, b = m.bool("a"), m.bool("b")
     definition = ClauseGroup(m, [Clause(m, [~a, dependency]), Clause(m, [~b, a])])

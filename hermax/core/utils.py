@@ -25,11 +25,12 @@ class WCNFData:
 
 class _SoftTerms(Sequence):
     """Repeatable term view; native formulas need no whole-formula list export."""
+
     def __init__(self, formula):
         self._clauses = formula.soft
         self._weights = formula.wght
         if len(self._clauses) != len(self._weights):
-            raise ValueError('Soft clauses and weights must have equal length.')
+            raise ValueError("Soft clauses and weights must have equal length.")
 
     def __len__(self):
         return len(self._clauses)
@@ -49,7 +50,11 @@ def _is_optilog_wcnf_instance(formula: Any) -> bool:
     name = getattr(cls, "__name__", "")
     return mod.startswith("optilog.") and (
         name == "WCNF"
-        or (hasattr(formula, "hard_clauses") and hasattr(formula, "soft_clauses") and callable(getattr(formula, "max_var", None)))
+        or (
+            hasattr(formula, "hard_clauses")
+            and hasattr(formula, "soft_clauses")
+            and callable(getattr(formula, "max_var", None))
+        )
     )
 
 
@@ -67,7 +72,11 @@ def _convert_optilog_wcnf(formula: Any) -> WCNF:
     # - formula.max_var(): int
     soft_pairs = formula.soft_clauses
     hard = [list(clause) for clause in formula.hard_clauses]
-    if any(isinstance(lit, bool) or not isinstance(lit, int) or lit == 0 for clause in hard for lit in clause):
+    if any(
+        isinstance(lit, bool) or not isinstance(lit, int) or lit == 0
+        for clause in hard
+        for lit in clause
+    ):
         raise ValueError("WCNF hard clauses must contain non-zero integer literals.")
     normalized_soft = []
     for weight, clause in soft_pairs:
@@ -115,7 +124,9 @@ def extract_wcnf_data(formula: Any) -> WCNFData:
         raise TypeError("formula must be a WCNF-like object, not None.")
 
     if getattr(formula, "atms", None):
-        raise NotImplementedError("Native cardinality and pseudo-Boolean constraints are unsupported; encode them as clauses first.")
+        raise NotImplementedError(
+            "Native cardinality and pseudo-Boolean constraints are unsupported; encode them as clauses first."
+        )
 
     if isinstance(formula, WCNF):
         formula.validate()

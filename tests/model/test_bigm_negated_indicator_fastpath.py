@@ -65,7 +65,7 @@ def test_mixed_bigm_negated_indicator_matches_every_assignment(op: str, swapped:
             main = 2 * x + bit
             bound = 2 + 3 * ~gate
             m &= _compare(bound, flipped, main) if swapped else _compare(main, op, bound)
-            m &= (x == x_value)
+            m &= x == x_value
             m &= bit if bit_value else ~bit
             m &= gate if gate_value else ~gate
 
@@ -94,7 +94,15 @@ def test_boolsum_bigm_negated_indicator_randomized_points():
             m &= lit if value else ~lit
 
         expected = _eval_compare(sum(values[:-1]), op, tight_bound + mcoef * int(not values[-1]))
-        assert m.solve().ok == expected, (op, swapped, n_bools, tight_bound, mcoef, values, expected)
+        assert m.solve().ok == expected, (
+            op,
+            swapped,
+            n_bools,
+            tight_bound,
+            mcoef,
+            values,
+            expected,
+        )
 
 
 def test_boolsum_bigm_amo_cache_respects_literal_polarity():
@@ -106,8 +114,8 @@ def test_boolsum_bigm_amo_cache_respects_literal_polarity():
 
     # Register a useful AMO fact, then exercise the Big-M threshold-2 branch
     # with the distinct literal pair (a, ~b).
-    m &= (a + b <= 1)
-    m &= (a + ~b <= 1 + 2 * gate)
+    m &= a + b <= 1
+    m &= a + ~b <= 1 + 2 * gate
     m &= a
     m &= ~b
     m &= ~gate
@@ -137,7 +145,7 @@ def test_mixed_bigm_negated_indicator_randomized_points():
         bound = bound_offset + mcoef * ~gate
         flipped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}[op]
         m &= _compare(bound, flipped, main) if swapped else _compare(main, op, bound)
-        m &= (x == x_value)
+        m &= x == x_value
         for lit, value in zip([*b, gate], bool_values):
             m &= lit if value else ~lit
 
@@ -146,4 +154,13 @@ def test_mixed_bigm_negated_indicator_randomized_points():
             op,
             bound_offset + mcoef * int(not bool_values[-1]),
         )
-        assert m.solve().ok == expected, (op, swapped, a, bound_offset, mcoef, x_value, bool_values, expected)
+        assert m.solve().ok == expected, (
+            op,
+            swapped,
+            a,
+            bound_offset,
+            mcoef,
+            x_value,
+            bool_values,
+            expected,
+        )

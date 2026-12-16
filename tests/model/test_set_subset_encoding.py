@@ -38,8 +38,10 @@ def test_subset_values_missing_on_the_right_use_units_without_boolean_constants(
 
 
 @pytest.mark.parametrize("api", ["subset", "superset"])
-@pytest.mark.parametrize("left_values,right_values", [([1, 2], [2, 3]),
-    ([], [1, 2]), ([1, 2], []), ([], []), ([1, 2], [1, 2, 3])])
+@pytest.mark.parametrize(
+    "left_values,right_values",
+    [([1, 2], [2, 3]), ([], [1, 2]), ([1, 2], []), ([], []), ([1, 2], [1, 2, 3])],
+)
 @pytest.mark.parametrize("mode", ["post", "only_if", "iff"])
 def test_subset_truth_tables_with_different_universes(api, left_values, right_values, mode):
     m = Model()
@@ -52,14 +54,16 @@ def test_subset_truth_tables_with_different_universes(api, left_values, right_va
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for bits in itertools.product((False, True), repeat=len(literals) + 1):
             chosen_left = {v for v, on in zip(left_values, bits) if on}
-            chosen_right = {v for v, on in zip(right_values, bits[len(left_values):]) if on}
+            chosen_right = {v for v, on in zip(right_values, bits[len(left_values) :]) if on}
             enabled = bits[-1]
             expected = chosen_left <= chosen_right
             if mode == "only_if":
                 expected = not enabled or expected
             elif mode == "iff":
                 expected = enabled == expected
-            fixed = [m._lit_to_dimacs(lit if on else ~lit) for lit, on in zip(literals + [flag], bits)]
+            fixed = [
+                m._lit_to_dimacs(lit if on else ~lit) for lit, on in zip(literals + [flag], bits)
+            ]
             assert solver.solve(assumptions=fixed) is expected, bits
 
 

@@ -1,4 +1,3 @@
-
 import pytest
 
 from hermax.model import Model, Clause, ClauseGroup
@@ -28,9 +27,7 @@ def install(m, style, expression, weight=1):
 
 
 @pytest.mark.parametrize("style", STYLES)
-@pytest.mark.parametrize(
-    "form", ["literal", "term", "sum", "as_int", "negative", "negated"]
-)
+@pytest.mark.parametrize("form", ["literal", "term", "sum", "as_int", "negative", "negated"])
 def test_numeric_forms_have_identical_direction_and_exact_cost(style, form):
     for value in (False, True):
         m = Model()
@@ -48,11 +45,7 @@ def test_numeric_forms_have_identical_direction_and_exact_cost(style, form):
         install(m, style, expr)
         result = m.solve()
         expected = (
-            3 - 2 * value
-            if form == "negative"
-            else not value
-            if form == "negated"
-            else value
+            3 - 2 * value if form == "negative" else not value if form == "negated" else value
         )
         assert result.ok and result.cost == expected
 

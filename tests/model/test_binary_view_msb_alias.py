@@ -1,5 +1,5 @@
-
 """The most significant bit of an order domain is an existing threshold."""
+
 from itertools import product
 
 import pytest
@@ -7,7 +7,7 @@ from pysat.solvers import Solver
 
 from hermax.encoder._integer_sum.encoding import bit_channels, channel_cost
 from hermax.model import Model
-from hermax.model._integer_views import binary_view_ready
+from hermax.model.integer.views import binary_view_ready
 
 
 @pytest.mark.parametrize("width", range(2, 34))
@@ -15,9 +15,10 @@ def test_msb_alias_and_exact_channel(width):
     m = Model()
     m.set_integer_binary_threshold(None)
     x = m.int("x", -7, width - 7)
-    chain = list(x._threshold_ids())
-    top = m._top_id()
-    bits = x._get_binary_view()
+    with m.physical_inspection():
+        chain = list(x._threshold_ids())
+        top = m._top_id()
+        bits = x._get_binary_view()
     rank = 1 << (width.bit_length() - 1)
     assert bits[-1] == chain[rank - 1]
     assert m._top_id() == top + width.bit_length() - 1
@@ -43,6 +44,9 @@ def test_msb_alias_and_exact_channel(width):
 def test_msb_alias_after_incremental_binding():
     m = Model()
     m.set_integer_binary_threshold(None)
+    # This tests identity with an existing physical ladder, not compressed
+    # semantic predicates whose public IDs are independent of primary bits.
+    m.set_eager_compilation(True)
     x = m.int("x", -3, 4)
     m &= x >= -1
     assert m.solve(incremental=True, backend="sat").ok
@@ -66,7 +70,8 @@ def test_msb_of_deferred_product_preserves_value_definition(incremental, value):
     if incremental:
         assert m.solve(incremental=True, backend="sat").ok
     z = m.product(x, y)
-    view = z._get_binary_view()
+    with m.physical_inspection():
+        view = z._get_binary_view()
     assert view[-1] == (z >= 8).id
     # Deliberately use only the shared high bit, not any private bit.
     m &= m._dimacs_to_lit(view[-1])

@@ -52,12 +52,15 @@ def _write_frame(stream, obj: Any) -> None:
 
 def _snapshot_replay_to_solver(solver, snap: Dict[str, Any]) -> None:
     from hermax.core.formula_journal import FormulaJournal
-    journal = FormulaJournal.from_snapshot({
-        'num_vars': snap.get('num_vars', 0),
-        'hard_clauses': snap.get('hard_clauses', []),
-        'soft_units': snap.get('soft_units', []),
-        'soft_nonunit': snap.get('soft_nonunit', []),
-    })
+
+    journal = FormulaJournal.from_snapshot(
+        {
+            "num_vars": snap.get("num_vars", 0),
+            "hard_clauses": snap.get("hard_clauses", []),
+            "soft_units": snap.get("soft_units", []),
+            "soft_nonunit": snap.get("soft_nonunit", []),
+        }
+    )
 
     def new_var(_):
         try:
@@ -69,7 +72,7 @@ def _snapshot_replay_to_solver(solver, snap: Dict[str, Any]) -> None:
     journal.replay(
         new_var=new_var,
         add_hard=solver.add_clause,
-        add_hards=getattr(solver, 'add_clauses', None),
+        add_hards=getattr(solver, "add_clauses", None),
         set_soft=solver.set_soft,
         add_soft_nonunit=lambda clause, weight: solver.add_clause(clause, weight),
     )
@@ -97,7 +100,11 @@ def _ops_replay_to_solver(solver, ops: Iterable[Any]) -> None:
             solver.add_soft_unit(_literal(lit), _weight(w))
         elif op == "add_soft_relaxed":
             _, clause, w, relax_var = raw
-            solver.add_soft_relaxed([_literal(x) for x in clause], _weight(w), None if relax_var is None else _literal(relax_var))
+            solver.add_soft_relaxed(
+                [_literal(x) for x in clause],
+                _weight(w),
+                None if relax_var is None else _literal(relax_var),
+            )
         else:
             raise ValueError(f"Unknown op: {op!r}")
 
@@ -113,6 +120,7 @@ def _run_request(req: Dict[str, Any]) -> Dict[str, Any]:
         incumbent_path = req.get("incumbent_path")
         set_incumbent_callback = getattr(solver, "_set_incumbent_callback", None)
         if incumbent_path and callable(set_incumbent_callback):
+
             def report_incumbent(model, cost):
                 with open(incumbent_path, "ab") as stream:
                     _write_frame(stream, {"model": model, "cost": cost})

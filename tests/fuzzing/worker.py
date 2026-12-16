@@ -67,9 +67,13 @@ def run_worker(solver_id: str, case_path: Path, assumptions: list[int] | None = 
     started = time.monotonic()
     wcnf = WeightedCNF.from_dict(json.loads(case_path.read_text(encoding="utf-8")))
     if solver_id == "OpenWBOInc":
-        raise UnsupportedCaseError("OpenWBOInc disabled in fuzzing: wrapper incomplete for reliable comparison.")
+        raise UnsupportedCaseError(
+            "OpenWBOInc disabled in fuzzing: wrapper incomplete for reliable comparison."
+        )
     if solver_id == "OpenWBO-PartMSU3" and any(int(w) != 1 for _cl, w in wcnf.soft):
-        raise UnsupportedCaseError("OpenWBO-PartMSU3 only supports unweighted soft clauses in this fuzzing mode.")
+        raise UnsupportedCaseError(
+            "OpenWBO-PartMSU3 only supports unweighted soft clauses in this fuzzing mode."
+        )
     solver = _load_solver(solver_id)
     out: dict = {
         "solver_id": solver_id,

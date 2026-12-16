@@ -36,8 +36,14 @@ def test_decoding_nested_expressions_does_not_compile_or_change_saved_values(rou
     xs = m.int_vector("xs", 2, 0, 5)
     flag = m.bool("flag")
     quotient = m.floor_div(xs[0], 3)
-    expressions = [xs.max(), xs.min(), xs.upper_bound(), xs.lower_bound(),
-                   (xs.max() // 2).scale(-3), xs.min() % 2]
+    expressions = [
+        xs.max(),
+        xs.min(),
+        xs.upper_bound(),
+        xs.lower_bound(),
+        (xs.max() // 2).scale(-3),
+        xs.min() % 2,
+    ]
     kwargs = {}
     if route in {"incremental", "stratified"}:
         m.tier_obj.add(flag, tier=0)
@@ -46,13 +52,21 @@ def test_decoding_nested_expressions_does_not_compile_or_change_saved_values(rou
         m.obj += flag
     first = m.solve(assumptions=[xs[0] == 5, xs[1] == 2], **kwargs)
     second = m.solve(assumptions=[xs[0] == 1, xs[1] == 4], **kwargs)
-    before = (m._top_id(), len(m._hard), len(m._pending_literal_defs),
-              len(m._pending_pb_constraints))
+    before = (
+        m._top_id(),
+        len(m._hard),
+        len(m._pending_literal_defs),
+        len(m._pending_pb_constraints),
+    )
     for _ in range(2):
         assert first[[quotient, expressions]] == [1, [5, 2, 5, 2, -6, 0]]
         assert second[[quotient, expressions]] == [0, [4, 1, 4, 1, -6, 1]]
-    assert (m._top_id(), len(m._hard), len(m._pending_literal_defs),
-            len(m._pending_pb_constraints)) == before
+    assert (
+        m._top_id(),
+        len(m._hard),
+        len(m._pending_literal_defs),
+        len(m._pending_pb_constraints),
+    ) == before
     assert all(expression._realized is None for expression in expressions)
 
 
@@ -71,7 +85,9 @@ def test_assumptions_reject_fractional_unit_terms(route, coefficient):
         m.solve(assumptions=[coefficient * flag], **kwargs)
 
 
-@pytest.mark.parametrize("kind", ["pb", "integer_relation", "table", "cumulative", "singleton_sum", "modulo"])
+@pytest.mark.parametrize(
+    "kind", ["pb", "integer_relation", "table", "cumulative", "singleton_sum", "modulo"]
+)
 def test_model_boundaries_reject_foreign_objects_before_posting(kind):
     m, other = Model(), Model()
     local = m.bool("local")

@@ -110,10 +110,7 @@ def test_validation_stays_active_on_cached_parameters():
     x = m.int("x", 0, 8)
     for method in (m.floor_div, m.modulo, m.scale):
         first = method(x, 1)
-        assert (
-            method(x=x, **{"factor" if method.__name__ == "scale" else "divisor": 1})
-            is first
-        )
+        assert method(x=x, **{"factor" if method.__name__ == "scale" else "divisor": 1}) is first
         with pytest.raises(ValueError):
             method(x, True)
         with pytest.raises(TypeError):
@@ -132,7 +129,8 @@ def test_failed_model_construction_is_not_reused(monkeypatch):
         raise RuntimeError("deliberate construction failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Model, "_register_literal_definition", fail)
+        # The result declaration, not literal lowering, occurs at intake.
+        patch.setattr(Model, "int", fail)
         with pytest.raises(RuntimeError):
             m.floor_div(x, 2)
     assert len(m._operation_cache._results) == before

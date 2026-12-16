@@ -1,5 +1,5 @@
-
 """Exact backward liveness for one-shot sequential weighted counters."""
+
 from itertools import product
 from operator import le, ge, eq
 
@@ -27,22 +27,30 @@ def closure(clauses, assumptions):
         known.update(units)
 
 
-@pytest.mark.parametrize("weights,bound", [
-    ([101, 100, 101, 100, 101, 100], 301),
-    ([71, 65, 53, 47, 31, 19], 99),
-    ([64, 32, 16, 8, 4, 1], 73),
-])
+@pytest.mark.parametrize(
+    "weights,bound",
+    [
+        ([101, 100, 101, 100, 101, 100], 301),
+        ([71, 65, 53, 47, 31, 19], 99),
+        ([64, 32, 16, 8, 4, 1], 73),
+    ],
+)
 @pytest.mark.parametrize("guarded", [False, True])
 @pytest.mark.parametrize("comparator", [_pblib.LEQ, _pblib.GEQ, _pblib.BOTH])
 def test_sparse_swc_semantics(weights, bound, guarded, comparator):
     lits = [1, -2, 3, -4, 5, -6]
     guards = [7, -8] if guarded else []
-    kw = dict(wlits=list(zip(lits, weights)), comparator=comparator,
-              bound=bound, top_id=8, pb_encoder=_pblib.PB_SWC,
-              conditionals=guards)
+    kw = dict(
+        wlits=list(zip(lits, weights)),
+        comparator=comparator,
+        bound=bound,
+        top_id=8,
+        pb_encoder=_pblib.PB_SWC,
+        conditionals=guards,
+    )
     clauses, top = _pblib.encode_pb(**kw)
     assert _integer_sum_native.encode_pb(**kw) == (clauses, top)
-    compare = { _pblib.LEQ: le, _pblib.GEQ: ge, _pblib.BOTH: eq }[comparator]
+    compare = {_pblib.LEQ: le, _pblib.GEQ: ge, _pblib.BOTH: eq}[comparator]
     with Solver(name="g4", bootstrap_with=clauses) as solver:
         for values in product((-1, 1), repeat=len(lits)):
             ass = [lit * value for lit, value in zip(lits, values)]
@@ -68,8 +76,12 @@ def test_sparse_swc_near_uniform_size():
     n = 32
     weights = [1000 + i % 2 for i in range(n)]
     clauses, top = _pblib.encode_pb(
-        wlits=list(enumerate(weights, 1)), comparator=_pblib.LEQ,
-        bound=sum(weights) // 2, top_id=n, pb_encoder=_pblib.PB_SWC,
-        conditionals=[])
+        wlits=list(enumerate(weights, 1)),
+        comparator=_pblib.LEQ,
+        bound=sum(weights) // 2,
+        top_id=n,
+        pb_encoder=_pblib.PB_SWC,
+        conditionals=[],
+    )
     assert len(clauses) < 3000
     assert top - n < 1500

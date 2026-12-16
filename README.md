@@ -25,7 +25,7 @@ iterative optimization workflows.
 - Unified API across heterogeneous MaxSAT engines.
 - Incremental and non-incremental solver families
 - Scientific and reproducible workflow
-- Native compatibility with [PySAT](https://pysathq.github.io/)
+- Native compatibility with [PySAT](https://pysathq.github.io/) and [CPMpy](https://github.com/CPMpy/cpmpy)
 
 Who Is This For?
 ----------------
@@ -41,9 +41,8 @@ relaxations. In those cases, a MILP such as [PuLP](https://pypi.org/project/PuLP
 [SCIP](https://www.scipopt.org/), or [Gurobi](https://www.gurobi.com/) is
 often the more natural first choice.
 
-If your problem is highly combinatorial but can benefit from a broader
-black-box CP approach, [CP-SAT](https://developers.google.com/optimization/cp/cp_solver)
-may also be a good alternative.
+If your problem is highly combinatorial but can benefit from a broader CP approach, [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) or [CPMpy](https://github.com/CPMpy/cpmpy)
+may also be good alternatives.
 
 Hermax is especially relevant for:
 
@@ -52,6 +51,7 @@ Hermax is especially relevant for:
 * users who already work with clauses, WCNF, or incremental solver-style APIs,
   and
 * researchers comparing MaxSAT backends behind a common Python interface.
+* practicioners exploring the limits of efficient encodings to SAT/MaxSAT for combinatorial problems
 
 ## Installation
 

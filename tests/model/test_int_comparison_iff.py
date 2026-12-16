@@ -8,12 +8,15 @@ import pytest
 from hermax.model import Model
 
 
-@pytest.mark.parametrize("domains", [((0, 3), (0, 3)), ((-2, 1), (0, 2)),
-                                  ((0, 1), (3, 4)), ((1, 1), (1, 1))])
+@pytest.mark.parametrize(
+    "domains", [((0, 3), (0, 3)), ((-2, 1), (0, 2)), ((0, 1), (3, 4)), ((1, 1), (1, 1))]
+)
 @pytest.mark.parametrize("negated", [False, True])
 def test_int_disequality_iff_truth_table(domains, negated):
     (lo_x, hi_x), (lo_y, hi_y) = domains
-    for xv, yv, bv in itertools.product(range(lo_x, hi_x + 1), range(lo_y, hi_y + 1), (False, True)):
+    for xv, yv, bv in itertools.product(
+        range(lo_x, hi_x + 1), range(lo_y, hi_y + 1), (False, True)
+    ):
         m = Model()
         x, y = m.int("x", lo_x, hi_x), m.int("y", lo_y, hi_y)
         b = m.bool("b")
@@ -89,5 +92,23 @@ def test_mutated_integer_relation_rejects_reification(op, pending):
     relation = op(x, y)
     connected = relation.iff(b) if pending else None
     relation.extend(extra, inplace=True)
-    with pytest.raises(TypeError, match="in-place extension"):
-        m &= connected if pending else relation.iff(b)
+    if pending:
+        # The semantic reification already owns the original relation.
+        # Subsequent mutation of the caller's wrapper cannot alter it.
+        m &= connected
+        for xv, yv, bv in itertools.product(range(3), range(3), (False, True)):
+            assert m.solve(assumptions=[x == xv, y == yv,
+                                        b if bv else ~b, ~extra]).ok is (bv == op(xv, yv))
+    else:
+        before = m._top_id(), len(m._hard), len(m._semantic.session.pending)
+        # Reject invalid negation metadata immediately, rather than queueing
+        # a relation that would fail at the next compilation barrier.
+        with pytest.raises(TypeError, match="in-place extension"):
+            relation.iff(b)
+        with pytest.raises(TypeError, match="in-place extension"):
+            relation.implies(b)
+        with pytest.raises(TypeError, match="in-place extension"):
+            ~relation
+        with pytest.raises(TypeError, match="in-place extension"):
+            m &= relation.iff(b)
+        assert (m._top_id(), len(m._hard), len(m._semantic.session.pending)) == before

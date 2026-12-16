@@ -17,12 +17,15 @@ import shlex
 from setuptools import setup, Extension, find_packages
 from setuptools.command.build_ext import build_ext
 
+
 class CMakeExtension(Extension):
-    def __init__(self, name, sourcedir=''):
+    def __init__(self, name, sourcedir=""):
         Extension.__init__(self, name, sources=[])
         self.sourcedir = os.path.abspath(sourcedir)
 
+
 import subprocess, os, re
+
 
 def _run_logged(cmd, *, cwd, env, log_path):
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -44,7 +47,8 @@ class CMakeBuild(build_ext):
     @staticmethod
     def _is_encoder_extension(ext):
         return ext.name in {
-            "hermax.internal._pblib", "hermax.internal._pbamo",
+            "hermax.internal._pblib",
+            "hermax.internal._pbamo",
             "hermax.internal._integer_sum_native",
         }
 
@@ -69,8 +73,14 @@ class CMakeBuild(build_ext):
         """Match the Release flags used by the core linked to each adapter."""
         compiler = env.get("CXX", "c++")
         compiler = shutil.which(compiler, path=env.get("PATH")) or compiler
-        return [compiler, *shlex.split(env.get("CXXFLAGS", "")),
-                "-O3", "-DNDEBUG", f"-std=c++{standard}", "-fPIC"]
+        return [
+            compiler,
+            *shlex.split(env.get("CXXFLAGS", "")),
+            "-O3",
+            "-DNDEBUG",
+            f"-std=c++{standard}",
+            "-fPIC",
+        ]
 
     def _native_core_reuse_enabled(self):
         """Reuse across Python ABIs in a wheel job; ordinary builds stay fresh."""
@@ -95,14 +105,20 @@ class CMakeBuild(build_ext):
                 )
             except (OSError, subprocess.TimeoutExpired):
                 return "unavailable"
-            return (result.stdout or result.stderr).splitlines()[0] if (result.stdout or result.stderr) else "unknown"
+            return (
+                (result.stdout or result.stderr).splitlines()[0]
+                if (result.stdout or result.stderr)
+                else "unknown"
+            )
 
         fingerprint = {
             "cache_version": 2,
             "build_recipe": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "session": env.get("HERMAX_NATIVE_BUILD_SESSION", ""),
-            "job": [os.environ.get(name, "") for name in
-                    ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB")],
+            "job": [
+                os.environ.get(name, "")
+                for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB")
+            ],
             "platform": platform.platform(),
             "machine": platform.machine(),
             "cc": real_cc,
@@ -132,21 +148,42 @@ class CMakeBuild(build_ext):
         digest = hashlib.sha256()
         ignored = {".git", "__pycache__", "CMakeFiles"}
         source_suffixes = {
-            ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
-            ".in", ".cmake", ".mk", ".sh", ".py", ".patch",
-            ".inc", ".ipp", ".tpp", ".s", ".S",
+            ".c",
+            ".cc",
+            ".cpp",
+            ".cxx",
+            ".h",
+            ".hh",
+            ".hpp",
+            ".hxx",
+            ".in",
+            ".cmake",
+            ".mk",
+            ".sh",
+            ".py",
+            ".patch",
+            ".inc",
+            ".ipp",
+            ".tpp",
+            ".s",
+            ".S",
         }
         for source_root in sorted(map(os.path.abspath, source_roots)):
             for root, dirs, files in os.walk(source_root):
                 dirs[:] = sorted(
-                    directory for directory in dirs
+                    directory
+                    for directory in dirs
                     if directory not in ignored and not directory.startswith("build")
                 )
                 for filename in sorted(files):
                     if filename == "depend.mk":
                         continue
-                    if (Path(filename).suffix not in source_suffixes
-                            and filename not in {"CMakeLists.txt", "Makefile", "makefile", "configure"}):
+                    if Path(filename).suffix not in source_suffixes and filename not in {
+                        "CMakeLists.txt",
+                        "Makefile",
+                        "makefile",
+                        "configure",
+                    }:
                         continue
                     path = os.path.join(root, filename)
                     # Vendored configure scripts leave convenience links into
@@ -172,13 +209,17 @@ class CMakeBuild(build_ext):
             metadata = json.loads(marker.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        reusable = metadata.get("source_fingerprint") == self._native_source_fingerprint(source_roots)
+        reusable = metadata.get("source_fingerprint") == self._native_source_fingerprint(
+            source_roots
+        )
         if reusable:
             print(f"Reusing native core: {component}")
         return reusable
 
     def _mark_native_core(self, component, artifacts, env, source_roots):
-        if not self._native_core_reuse_enabled() or not all(os.path.exists(path) for path in artifacts):
+        if not self._native_core_reuse_enabled() or not all(
+            os.path.exists(path) for path in artifacts
+        ):
             return
         marker = self._native_core_cache_dir(env) / f"{component}.json"
         marker.write_text(
@@ -268,9 +309,7 @@ class CMakeBuild(build_ext):
             *archive_dir.glob(f"*{spec['target']}*.lib"),
         ]
         if len(archive_candidates) != 1:
-            raise RuntimeError(
-                f"Expected one archive for {ext.name}, found: {archive_candidates}"
-            )
+            raise RuntimeError(f"Expected one archive for {ext.name}, found: {archive_candidates}")
         archive = str(archive_candidates[0])
         self._mark_native_core(component, [archive], env, source_roots)
         return archive
@@ -438,7 +477,7 @@ if %errorlevel%==0 (
         print(f"Native core reuse: {reuse}")
         self._clean_vendored_native_builds()
         try:
-            subprocess.check_call(['cmake', '--version'])
+            subprocess.check_call(["cmake", "--version"])
         except OSError:
             raise RuntimeError("CMake must be installed.")
 
@@ -449,7 +488,10 @@ if %errorlevel%==0 (
 
     def _build_regular_extension(self, ext):
         """Use compiler caching without sharing Python-dependent object files."""
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         previous_temp = self.build_temp
         previous_args = ext.extra_compile_args
         original_spawn = self.compiler.spawn
@@ -465,6 +507,7 @@ if %errorlevel%==0 (
                         compiler = env.get("CXX" if is_cxx else "CC")
                         if compiler:
                             import shlex
+
                             cmd[:1] = shlex.split(compiler)
                     kwargs.setdefault("env", env)
                     return original_spawn(cmd, **kwargs)
@@ -474,9 +517,13 @@ if %errorlevel%==0 (
             # sub-builds use MinGW, which must not compile Python C API modules.
             if self.debug and ext.name in {"hermax.internal._clauses", "hermax_pycard"}:
                 if self.compiler.compiler_type == "msvc":
-                    ext.extra_compile_args = [f for f in previous_args if f not in {"/O2", "/DNDEBUG"}] + ["/Od", "/UNDEBUG"]
+                    ext.extra_compile_args = [
+                        f for f in previous_args if f not in {"/O2", "/DNDEBUG"}
+                    ] + ["/Od", "/UNDEBUG"]
                 else:
-                    ext.extra_compile_args = self._unoptimized_flags(" ".join(previous_args)).split()
+                    ext.extra_compile_args = self._unoptimized_flags(
+                        " ".join(previous_args)
+                    ).split()
             return build_ext.build_extension(self, ext)
         finally:
             self.compiler.spawn = original_spawn
@@ -487,18 +534,20 @@ if %errorlevel%==0 (
         if not isinstance(ext, CMakeExtension):
             return self._build_regular_extension(ext)
 
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         ext_fullpath = self.get_ext_fullpath(ext.name)
         extdir = os.path.abspath(os.path.dirname(ext_fullpath)).replace("\\", "/")
 
         os.makedirs(extdir, exist_ok=True)
 
-        
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         if os.path.exists(build_temp_path):
             shutil.rmtree(build_temp_path)
         os.makedirs(build_temp_path, exist_ok=True)
-        
+
         cfg = "Debug" if self.debug else "Release"
         env = self.get_base_env()
         if self._is_encoder_extension(ext):
@@ -507,7 +556,11 @@ if %errorlevel%==0 (
                 for key in ("CFLAGS", "CXXFLAGS"):
                     env[key] = self._unoptimized_flags(env.get(key, ""))
 
-        if platform.system() == "Windows" and "openwbo" in ext.name and not self._is_mingw_toolchain(env):
+        if (
+            platform.system() == "Windows"
+            and "openwbo" in ext.name
+            and not self._is_mingw_toolchain(env)
+        ):
             raise RuntimeError(
                 f"{ext.name} must be built with MSYS2 MinGW on Windows. "
                 "Set MSYSTEM=MINGW64 and MINGW_PREFIX=C:\\msys64\\mingw64 in cibuildwheel environment."
@@ -517,7 +570,7 @@ if %errorlevel%==0 (
         # We default to 17 for others.
         cxx_std = "17"
         if "openwbo" in ext.name:
-            cxx_std = "" 
+            cxx_std = ""
 
         cmake_args = [
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}",
@@ -542,21 +595,25 @@ if %errorlevel%==0 (
 
         if platform.system() == "Darwin":
             homebrew_prefix = None
-            if os.path.exists("/opt/homebrew"): 
+            if os.path.exists("/opt/homebrew"):
                 homebrew_prefix = "/opt/homebrew"
-            elif os.path.exists("/usr/local"): 
+            elif os.path.exists("/usr/local"):
                 homebrew_prefix = "/usr/local"
             if homebrew_prefix:
                 cmake_args.append(f"-DCMAKE_PREFIX_PATH={homebrew_prefix}")
 
         if platform.system() == "Windows" and self._is_mingw_toolchain(env):
             # Fail early if 32/64 bit mismatch between Python and compiler prefix
-            exe_is_32 = (sys.maxsize <= 2**32)
+            exe_is_32 = sys.maxsize <= 2**32
             cxx = env.get("CXX", "").lower()
             if exe_is_32 and ("mingw64" in cxx or "x86_64" in cxx):
-                raise RuntimeError("You are building cp*-win32 (32-bit Python) but using a 64-bit MinGW compiler. Use MINGW32.")
+                raise RuntimeError(
+                    "You are building cp*-win32 (32-bit Python) but using a 64-bit MinGW compiler. Use MINGW32."
+                )
             if (not exe_is_32) and ("mingw32" in cxx or "i686" in cxx):
-                raise RuntimeError("You are building 64-bit Python but using a 32-bit MinGW compiler. Use MINGW64/UCRT64.")
+                raise RuntimeError(
+                    "You are building 64-bit Python but using a 32-bit MinGW compiler. Use MINGW64/UCRT64."
+                )
 
             imp_lib = self._ensure_mingw_python_import_lib(build_temp_path, env)
 
@@ -592,9 +649,10 @@ if %errorlevel%==0 (
                 "-DCMAKE_SUPPRESS_REGENERATION=ON",
             ]
 
-
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
-        subprocess.check_call(["cmake", "--build", ".", "--config", cfg], cwd=build_temp_path, env=env)
+        subprocess.check_call(
+            ["cmake", "--build", ".", "--config", cfg], cwd=build_temp_path, env=env
+        )
         if ext.name == "hermax.core._aperture_native":
             self._mark_native_core(
                 "aperture",
@@ -602,9 +660,8 @@ if %errorlevel%==0 (
                 env,
                 ["solvers/Aperture", "bindings/aperture-py"],
             )
-        
-        self.verify_abi(ext, extdir, abi_tag)
 
+        self.verify_abi(ext, extdir, abi_tag)
 
     def _is_mingw_toolchain(self, env):
         if platform.system() != "Windows":
@@ -639,7 +696,12 @@ if %errorlevel%==0 (
         if platform.system() == "Windows" and cleaned:
             cleaned = cleaned.replace("/", "\\")
             cleaned = re.sub(r"^([A-Za-z]):(?=[^\\])", r"\1:\\", cleaned)
-            cleaned = re.sub(r"\\msys64(?=(mingw64|mingw32|ucrt64|clang64))", r"\\msys64\\", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(
+                r"\\msys64(?=(mingw64|mingw32|ucrt64|clang64))",
+                r"\\msys64\\",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
         return cleaned
 
     def _mingw_triplet_prefixes(self, env):
@@ -715,7 +777,7 @@ if %errorlevel%==0 (
         os.makedirs(out_dir, exist_ok=True)
 
         def_file = os.path.join(out_dir, f"python{xy}.def")
-        imp_lib  = os.path.join(out_dir, f"libpython{xy}.dll.a")
+        imp_lib = os.path.join(out_dir, f"libpython{xy}.dll.a")
 
         if os.path.exists(imp_lib):
             return imp_lib
@@ -728,10 +790,10 @@ if %errorlevel%==0 (
             mingw_dlltool = os.path.join(mingw_prefix, "bin", "dlltool.exe") if mingw_prefix else ""
             raise RuntimeError(
                 "Missing dlltool in PATH "
-                f"(MSYSTEM={env.get('MSYSTEM','')!r}, "
-                f"MINGW_PREFIX={env.get('MINGW_PREFIX','')!r}, "
-                f"MSYS2_ROOT={env.get('MSYS2_ROOT','')!r}, "
-                f"PATH_has_msys64={'msys64' in env.get('PATH','').lower()}, "
+                f"(MSYSTEM={env.get('MSYSTEM', '')!r}, "
+                f"MINGW_PREFIX={env.get('MINGW_PREFIX', '')!r}, "
+                f"MSYS2_ROOT={env.get('MSYS2_ROOT', '')!r}, "
+                f"PATH_has_msys64={'msys64' in env.get('PATH', '').lower()}, "
                 f"mingw_dlltool_exists={bool(mingw_dlltool and os.path.exists(mingw_dlltool))})"
             )
 
@@ -790,10 +852,15 @@ if %errorlevel%==0 (
 
         # 2) because cwd=out_dir, pass basenames (or absolute paths, but be consistent)
         subprocess.check_call(
-            [dlltool,
-            "-d", os.path.basename(def_file),
-            "-l", os.path.basename(imp_lib),
-            "-D", os.path.basename(py_dll)],
+            [
+                dlltool,
+                "-d",
+                os.path.basename(def_file),
+                "-l",
+                os.path.basename(imp_lib),
+                "-D",
+                os.path.basename(py_dll),
+            ],
             cwd=out_dir,
             env=env,
         )
@@ -1054,7 +1121,11 @@ if %errorlevel%==0 (
                 or "mingw32-make"  # last resort: let bash resolve it
             )
             # Use basename inside bash to avoid Windows path quoting issues
-            make_cmd = "mingw32-make" if make_exe.lower().endswith(("mingw32-make.exe", "mingw32-make")) else "make"
+            make_cmd = (
+                "mingw32-make"
+                if make_exe.lower().endswith(("mingw32-make.exe", "mingw32-make"))
+                else "make"
+            )
         else:
             make_cmd = "make"
 
@@ -1070,6 +1141,7 @@ if %errorlevel%==0 (
 
     def _bash(self, args, *, cwd, env):
         import shlex
+
         cwd_abs = os.path.abspath(cwd)
         cmd = " ".join(shlex.quote(a) for a in args)
         if platform.system() == "Windows":
@@ -1090,19 +1162,24 @@ if %errorlevel%==0 (
 
     def verify_abi(self, ext, extdir, abi_tag):
         produced_sos = [f for f in os.listdir(extdir) if f.endswith((".so", ".dylib", ".pyd"))]
-        ext_base_name = ext.name.split('.')[-1]
+        ext_base_name = ext.name.split(".")[-1]
         matching = [so_file for so_file in produced_sos if ext_base_name in so_file]
-        found_correct = any(
-            abi_tag in so_file for so_file in matching
-        ) if platform.system() == "Linux" else bool(matching)
+        found_correct = (
+            any(abi_tag in so_file for so_file in matching)
+            if platform.system() == "Linux"
+            else bool(matching)
+        )
         if not found_correct:
             detail = f"; found {matching}" if matching else ""
-            print(f"ERROR: Build of {ext.name} did not produce expected ABI artifact in {extdir}{detail}")
+            print(
+                f"ERROR: Build of {ext.name} did not produce expected ABI artifact in {extdir}{detail}"
+            )
             sys.exit(1)
         if platform.system() == "Linux":
             for stale in matching:
                 if abi_tag not in stale:
                     os.remove(os.path.join(extdir, stale))
+
 
 class CMakeBuildURMaxSAT(CMakeBuild):
     def run(self):
@@ -1126,7 +1203,10 @@ class CMakeBuildURMaxSAT(CMakeBuild):
         return super().build_extension(ext)
 
     def build_aperture(self, ext):
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         os.makedirs(build_temp_path, exist_ok=True)
@@ -1145,7 +1225,9 @@ class CMakeBuildURMaxSAT(CMakeBuild):
         ]
         cmake_args.append(f"-DHERMAX_CORE_ARCHIVE={cached[0] if cached else ''}")
         subprocess.check_call(["cmake", ext.sourcedir, *cmake_args], cwd=build_temp_path, env=env)
-        subprocess.check_call(["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env)
+        subprocess.check_call(
+            ["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env
+        )
         if not cached and self._native_core_reuse_enabled():
             self._store_native_core("aperture", [core_path], env, core_roots)
         self.verify_abi(ext, extdir, abi_tag)
@@ -1169,7 +1251,6 @@ class CMakeBuildURMaxSAT(CMakeBuild):
 
         print(f"Indexing {lib_path} with ranlib: {ranlib}")
         subprocess.check_call([ranlib, lib_path])
-
 
     def _darwin_make_env(self, env):
         """Force Apple toolchain for legacy make projects."""
@@ -1230,12 +1311,14 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             os.environ.setdefault("CPLEX_LIB_DIR", det_lib)
             return det_inc, det_lib
         raise RuntimeError(
-            "CPLEX headers/libraries not detected "
-            f"({reason}). Set CPLEX_INC_DIR and CPLEX_LIB_DIR."
+            f"CPLEX headers/libraries not detected ({reason}). Set CPLEX_INC_DIR and CPLEX_LIB_DIR."
         )
 
     def build_imaxhs(self, ext):
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         os.makedirs(build_temp_path, exist_ok=True)
@@ -1254,7 +1337,17 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             imaxhs_a = imaxhs_cached[0]
         else:
             self._make(["clean"], cwd=imaxhs_src_dir, env=env)
-            self._make(["ipamir", "-j", f"CPLEXINCDIR={cplex_inc_dir}", f"CPLEXLIBDIR={cplex_lib_dir}", "CXXFLAGS=-fPIC"], cwd=imaxhs_src_dir, env=env)
+            self._make(
+                [
+                    "ipamir",
+                    "-j",
+                    f"CPLEXINCDIR={cplex_inc_dir}",
+                    f"CPLEXLIBDIR={cplex_lib_dir}",
+                    "CXXFLAGS=-fPIC",
+                ],
+                cwd=imaxhs_src_dir,
+                env=env,
+            )
             if not os.path.exists(imaxhs_built_a):
                 raise RuntimeError(f"libipamirmaxhs.a not produced at {imaxhs_built_a}")
             self._ranlib(imaxhs_built_a, env=env)
@@ -1275,11 +1368,16 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             f"-DCMAKE_C_FLAGS={env.get('CFLAGS', '')}",
         ]
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
-        subprocess.check_call(["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env)
+        subprocess.check_call(
+            ["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env
+        )
         self.verify_abi(ext, extdir, abi_tag)
 
     def build_maxhs(self, ext):
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         os.makedirs(build_temp_path, exist_ok=True)
@@ -1298,14 +1396,35 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             maxhs_a = maxhs_cached[0]
         else:
             self._make(["clean"], cwd=maxhs_src_dir, env=env)
-            self._make(["lr", "-j", f"CPLEXINCDIR={cplex_inc_dir}", f"CPLEXLIBDIR={cplex_lib_dir}", "CXXFLAGS=-fPIC"], cwd=maxhs_src_dir, env=env)
+            self._make(
+                [
+                    "lr",
+                    "-j",
+                    f"CPLEXINCDIR={cplex_inc_dir}",
+                    f"CPLEXLIBDIR={cplex_lib_dir}",
+                    "CXXFLAGS=-fPIC",
+                ],
+                cwd=maxhs_src_dir,
+                env=env,
+            )
             if not os.path.exists(maxhs_built_a):
                 raise RuntimeError(f"libmaxhs.a not produced at {maxhs_built_a}")
             adapter_obj = os.path.join(os.path.dirname(maxhs_cached[0]), "maxhs_native.o")
             adapter_cpp = os.path.abspath("bindings/maxhs-py/maxhs_native.cpp")
-            compile_cmd = self._native_adapter_compile_command(env, "17") + ["-I", maxhs_src_dir, "-c", adapter_cpp, "-o", adapter_obj]
+            compile_cmd = self._native_adapter_compile_command(env, "17") + [
+                "-I",
+                maxhs_src_dir,
+                "-c",
+                adapter_cpp,
+                "-o",
+                adapter_obj,
+            ]
             subprocess.check_call(compile_cmd, env=env)
-            ar = self._which_mingw_tool("ar", env) if platform.system() == "Windows" else shutil.which("ar", path=env.get("PATH"))
+            ar = (
+                self._which_mingw_tool("ar", env)
+                if platform.system() == "Windows"
+                else shutil.which("ar", path=env.get("PATH"))
+            )
             if not ar:
                 raise RuntimeError("ar not found for MaxHS native adapter archive")
             subprocess.check_call([ar, "rcs", maxhs_built_a, adapter_obj], env=env)
@@ -1328,11 +1447,16 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             f"-DCMAKE_C_FLAGS={env.get('CFLAGS', '')}",
         ]
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
-        subprocess.check_call(["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env)
+        subprocess.check_call(
+            ["cmake", "--build", ".", "--config", "Release"], cwd=build_temp_path, env=env
+        )
         self.verify_abi(ext, extdir, abi_tag)
 
     def build_cashwmaxsat(self, ext):
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         os.makedirs(build_temp_path, exist_ok=True)
@@ -1402,9 +1526,7 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                     cwd=uwr_dir,
                     env=env_uwr,
                 )
-                built_uwr_a = os.path.join(
-                    uwr_dir, "build", "release", "lib", "libuwrmaxsat.a"
-                )
+                built_uwr_a = os.path.join(uwr_dir, "build", "release", "lib", "libuwrmaxsat.a")
                 self._ranlib(built_uwr_a, env=env_uwr)
                 self._macos_rebuild_archive_if_gnu(built_uwr_a)
 
@@ -1416,14 +1538,29 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                 source_roots,
             )
 
-        cmake_args = [f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}", f"-DPython3_EXECUTABLE={sys.executable}", f"-DPython3_ROOT_DIR={sys.exec_prefix}", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_BUILD_TYPE=Release", f"-DUWR_LIB_ABS={uwr_a}", f"-DCADICAL_A_ABS={cadical_a}", f"-DCOMINISATPS_A_ABS={cominisatps_a}", "-DCMAKE_C_STANDARD=11", "-DCMAKE_CXX_STANDARD=17", f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS','')}", f"-DCMAKE_C_FLAGS={env.get('CFLAGS','')}"]
+        cmake_args = [
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}",
+            f"-DPython3_EXECUTABLE={sys.executable}",
+            f"-DPython3_ROOT_DIR={sys.exec_prefix}",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DUWR_LIB_ABS={uwr_a}",
+            f"-DCADICAL_A_ABS={cadical_a}",
+            f"-DCOMINISATPS_A_ABS={cominisatps_a}",
+            "-DCMAKE_C_STANDARD=11",
+            "-DCMAKE_CXX_STANDARD=17",
+            f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS', '')}",
+            f"-DCMAKE_C_FLAGS={env.get('CFLAGS', '')}",
+        ]
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
         subprocess.check_call(["cmake", "--build", ".", "--verbose"], cwd=build_temp_path, env=env)
         self.verify_abi(ext, extdir, abi_tag)
 
     def build_urmaxsat_comp(self, ext):
-
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
         os.makedirs(build_temp_path, exist_ok=True)
@@ -1454,7 +1591,11 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             ):
                 if platform.system() != "Windows":
                     self._bash(
-                        ["bash", "-lc", "rm -f -- *.or lib_release.a lib.a depend.mk 2>/dev/null || true"],
+                        [
+                            "bash",
+                            "-lc",
+                            "rm -f -- *.or lib_release.a lib.a depend.mk 2>/dev/null || true",
+                        ],
                         cwd=cominisatps_simp_dir,
                         env=env_sat,
                     )
@@ -1499,9 +1640,7 @@ class CMakeBuildURMaxSAT(CMakeBuild):
 
                 self._make(["clean"], cwd=uwr_dir, env=env)
                 self._make(["lr", "-j", "LDFLAG_STATIC="], cwd=uwr_dir, env=env)
-                built_uwr_a = os.path.join(
-                    uwr_dir, "build", "release", "lib", "libuwrmaxsat.a"
-                )
+                built_uwr_a = os.path.join(uwr_dir, "build", "release", "lib", "libuwrmaxsat.a")
                 self._ranlib(built_uwr_a, env=env)
                 self._macos_rebuild_archive_if_gnu(built_uwr_a)
 
@@ -1513,13 +1652,28 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                 source_roots,
             )
 
-        cmake_args = [f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}", f"-DPython3_EXECUTABLE={sys.executable}", f"-DPython3_ROOT_DIR={sys.exec_prefix}", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_BUILD_TYPE=Release", f"-DUWR_LIB_ABS={uwr_a}", f"-DCOMINISATPS_A_ABS={cominisatps_a}", "-DCMAKE_C_STANDARD=11", "-DCMAKE_CXX_STANDARD=17", f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS','')}", f"-DCMAKE_C_FLAGS={env.get('CFLAGS','')}"]
+        cmake_args = [
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}",
+            f"-DPython3_EXECUTABLE={sys.executable}",
+            f"-DPython3_ROOT_DIR={sys.exec_prefix}",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DUWR_LIB_ABS={uwr_a}",
+            f"-DCOMINISATPS_A_ABS={cominisatps_a}",
+            "-DCMAKE_C_STANDARD=11",
+            "-DCMAKE_CXX_STANDARD=17",
+            f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS', '')}",
+            f"-DCMAKE_C_FLAGS={env.get('CFLAGS', '')}",
+        ]
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
         subprocess.check_call(["cmake", "--build", ".", "--verbose"], cwd=build_temp_path, env=env)
         self.verify_abi(ext, extdir, abi_tag)
 
     def build_urmaxsat(self, ext):
-        abi_tag = sysconfig.get_config_var("SOABI") or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        abi_tag = (
+            sysconfig.get_config_var("SOABI")
+            or f"cp{sys.version_info.major}{sys.version_info.minor}"
+        )
         ext_fullpath = self.get_ext_fullpath(ext.name)
         extdir = os.path.abspath(os.path.dirname(ext_fullpath))
         build_temp_path = os.path.join(self.build_temp, f"build_{ext.name}_{abi_tag}")
@@ -1542,7 +1696,9 @@ class CMakeBuildURMaxSAT(CMakeBuild):
             ):
                 if os.path.exists(os.path.join(cadical_dir, "Makefile")):
                     self._make(["clean"], cwd=cadical_dir, env=env)
-                self._prepare_shell_scripts(os.path.join(cadical_dir, "configure"), os.path.join(cadical_dir, "scripts"))
+                self._prepare_shell_scripts(
+                    os.path.join(cadical_dir, "configure"), os.path.join(cadical_dir, "scripts")
+                )
                 self._bash(["sh", "./configure"], cwd=cadical_dir, env=env)
 
                 self._make(["cadical"], cwd=cadical_dir, env=env)
@@ -1552,9 +1708,7 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                 env2 = env.copy()
                 env2["MAXPRE"] = ""
                 env2["USESCIP"] = ""
-                env2["CXXFLAGS"] = (
-                    f"{env2.get('CXXFLAGS', '')} -DHERMAX_EMBEDDED=1"
-                ).strip()
+                env2["CXXFLAGS"] = (f"{env2.get('CXXFLAGS', '')} -DHERMAX_EMBEDDED=1").strip()
 
                 self._make(["clean"], cwd=uwr_dir, env=env2)
                 self._make(["r", "-j", "LDFLAG_STATIC="], cwd=uwr_dir, env=env2)
@@ -1564,17 +1718,34 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                 "urmaxsat", [built_cadical_a, built_uwr_a], env, source_roots
             )
 
-        cmake_args = [f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}", f"-DPython3_EXECUTABLE={sys.executable}", f"-DPython3_ROOT_DIR={sys.exec_prefix}", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_BUILD_TYPE=Release", f"-DUWR_LIB_ABS={uwr_a}", f"-DCADICAL_A_ABS={cadical_a}", "-DCMAKE_C_STANDARD=11", "-DCMAKE_CXX_STANDARD=17", f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS','')}", f"-DCMAKE_C_FLAGS={env.get('CFLAGS','')}"]
+        cmake_args = [
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}",
+            f"-DPython3_EXECUTABLE={sys.executable}",
+            f"-DPython3_ROOT_DIR={sys.exec_prefix}",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DUWR_LIB_ABS={uwr_a}",
+            f"-DCADICAL_A_ABS={cadical_a}",
+            "-DCMAKE_C_STANDARD=11",
+            "-DCMAKE_CXX_STANDARD=17",
+            f"-DCMAKE_CXX_FLAGS={env.get('CXXFLAGS', '')}",
+            f"-DCMAKE_C_FLAGS={env.get('CFLAGS', '')}",
+        ]
         if platform.system() == "Windows":
-            subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
+            subprocess.check_call(
+                ["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env
+            )
             subprocess.check_call(["cmake", "--build", "."], cwd=build_temp_path, env=env)
         else:
             self._bash(["cmake", ext.sourcedir] + cmake_args, cwd=build_temp_path, env=env)
             self._bash(["cmake", "--build", "."], cwd=build_temp_path, env=env)
         self.verify_abi(ext, extdir, abi_tag)
 
+
 ROOT = Path(__file__).resolve().parent
 README_TEXT = (ROOT / "README.md").read_text(encoding="utf-8")
+
+
 def _parse_csv_env(name: str) -> set[str]:
     raw = (os.environ.get(name, "") or "").strip()
     if not raw:
@@ -1617,7 +1788,13 @@ def _candidate_cplex_include_dirs() -> list[str]:
         if value:
             out.append(value)
 
-    for home_key in ("CPLEX_HOME", "CPLEX_ROOT", "CPLEX_STUDIO_DIR", "CPLEX_STUDIO_DIR2211", "CPLEX_STUDIO_DIR2212"):
+    for home_key in (
+        "CPLEX_HOME",
+        "CPLEX_ROOT",
+        "CPLEX_STUDIO_DIR",
+        "CPLEX_STUDIO_DIR2211",
+        "CPLEX_STUDIO_DIR2212",
+    ):
         root = (os.environ.get(home_key, "") or "").strip()
         if not root:
             continue
@@ -1628,7 +1805,9 @@ def _candidate_cplex_include_dirs() -> list[str]:
     out.extend(
         [
             os.path.join(home, "opt", "cplex", "cplex", "include"),
-            os.path.join(home, "Applications", "IBM", "ILOG", "CPLEX_Studio2212", "cplex", "include"),
+            os.path.join(
+                home, "Applications", "IBM", "ILOG", "CPLEX_Studio2212", "cplex", "include"
+            ),
             "/opt/ibm/ILOG/CPLEX_Studio2212/cplex/include",
             "/opt/ibm/ILOG/CPLEX_Studio2211/cplex/include",
         ]
@@ -1651,7 +1830,13 @@ def _candidate_cplex_lib_dirs() -> list[str]:
         if value:
             out.append(value)
 
-    for home_key in ("CPLEX_HOME", "CPLEX_ROOT", "CPLEX_STUDIO_DIR", "CPLEX_STUDIO_DIR2211", "CPLEX_STUDIO_DIR2212"):
+    for home_key in (
+        "CPLEX_HOME",
+        "CPLEX_ROOT",
+        "CPLEX_STUDIO_DIR",
+        "CPLEX_STUDIO_DIR2211",
+        "CPLEX_STUDIO_DIR2212",
+    ):
         root = (os.environ.get(home_key, "") or "").strip()
         if not root:
             continue
@@ -1680,7 +1865,17 @@ def _candidate_cplex_lib_dirs() -> list[str]:
             os.path.join(home, "opt", "cplex", "cplex", "bin", "x86-64_linux"),
             os.path.join(home, "opt", "cplex", "cplex", "lib", "x86-64_osx", "static_pic"),
             os.path.join(home, "opt", "cplex", "cplex", "lib", "x86-64_osx"),
-            os.path.join(home, "Applications", "IBM", "ILOG", "CPLEX_Studio2212", "cplex", "lib", "x86-64_osx", "static_pic"),
+            os.path.join(
+                home,
+                "Applications",
+                "IBM",
+                "ILOG",
+                "CPLEX_Studio2212",
+                "cplex",
+                "lib",
+                "x86-64_osx",
+                "static_pic",
+            ),
             "/opt/ibm/ILOG/CPLEX_Studio2212/cplex/lib/x86-64_linux/static_pic",
             "/opt/ibm/ILOG/CPLEX_Studio2212/cplex/lib/x86-64_linux",
             "/opt/ibm/ILOG/CPLEX_Studio2212/cplex/bin/x86-64_linux",
@@ -1700,9 +1895,8 @@ def _candidate_cplex_lib_dirs() -> list[str]:
 def _looks_like_cplex_include(path: str) -> bool:
     if not path or not os.path.isdir(path):
         return False
-    return (
-        os.path.exists(os.path.join(path, "ilcplex", "cplex.h"))
-        or os.path.exists(os.path.join(path, "ilcplex", "cplexx.h"))
+    return os.path.exists(os.path.join(path, "ilcplex", "cplex.h")) or os.path.exists(
+        os.path.join(path, "ilcplex", "cplexx.h")
     )
 
 
@@ -1758,8 +1952,16 @@ if _CPLEX_LIB_DIR_DETECTED:
 
 def _optional_cplex_solver_extensions() -> list[CMakeExtension]:
     entries = [
-        ("maxhs", "SKIP_MAXHS", CMakeExtension("hermax.core.maxhs_py", sourcedir="bindings/maxhs-py")),
-        ("imaxhs", "SKIP_IMAXHS", CMakeExtension("hermax.core.imaxhs_py", sourcedir="bindings/imaxhs-py")),
+        (
+            "maxhs",
+            "SKIP_MAXHS",
+            CMakeExtension("hermax.core.maxhs_py", sourcedir="bindings/maxhs-py"),
+        ),
+        (
+            "imaxhs",
+            "SKIP_IMAXHS",
+            CMakeExtension("hermax.core.imaxhs_py", sourcedir="bindings/imaxhs-py"),
+        ),
     ]
     out: list[CMakeExtension] = []
 
@@ -1770,7 +1972,9 @@ def _optional_cplex_solver_extensions() -> list[CMakeExtension]:
             continue
         if _CPLEX_INC_DIR_DETECTED and _CPLEX_LIB_DIR_DETECTED:
             out.append(ext)
-            print(f"{ext.name}: enabled (CPLEX include={_CPLEX_INC_DIR_DETECTED}, lib={_CPLEX_LIB_DIR_DETECTED}).")
+            print(
+                f"{ext.name}: enabled (CPLEX include={_CPLEX_INC_DIR_DETECTED}, lib={_CPLEX_LIB_DIR_DETECTED})."
+            )
             continue
         msg = (
             f"{ext.name}: CPLEX not fully detected ({_CPLEX_DETECT_REASON}); "
@@ -1838,28 +2042,34 @@ CMAKE_NATIVE_CORE_SPECS = {
     },
 }
 CORETRAIL_EXTENSION = CMakeExtension(CORETRAIL_EXTENSION_NAME, sourcedir=str(CORETRAIL_ROOT))
-CMAKE_NATIVE_CORE_SPECS["hermax.internal._integer_sum_native"] = CMAKE_NATIVE_CORE_SPECS["hermax.internal._pblib"]
+CMAKE_NATIVE_CORE_SPECS["hermax.internal._integer_sum_native"] = CMAKE_NATIVE_CORE_SPECS[
+    "hermax.internal._pblib"
+]
 
 PBLIB_EXTENSION = CMakeExtension("hermax.internal._pblib", sourcedir="encodings/pblib")
-INTEGER_SUM_EXTENSION = CMakeExtension("hermax.internal._integer_sum_native", sourcedir="encodings/integer_sum")
+INTEGER_SUM_EXTENSION = CMakeExtension(
+    "hermax.internal._integer_sum_native", sourcedir="encodings/integer_sum"
+)
 PBAMO_EXTENSION = CMakeExtension("hermax.internal._pbamo", sourcedir="encodings/pbamo")
 
 
-SOLVER_EXTENSIONS = _filter_solver_extensions([
-    *_optional_cplex_solver_extensions(),
-    CMakeExtension('hermax.core._aperture_native', sourcedir='bindings/aperture-py'),
-    CORETRAIL_EXTENSION,
-    CMakeExtension('hermax.core.openwbo', sourcedir='solvers/open-wbo'),
-    CMakeExtension('hermax.core.openwbo_inc', sourcedir='solvers/open-wbo-inc'),
-    CMakeExtension('hermax.core.tt_openwbo_inc', sourcedir='bindings/tt-open-wbo-inc-py'),
-    CMakeExtension('hermax.core.urmaxsat_py', sourcedir='solvers/urmaxsat-py'),
-    CMakeExtension('hermax.core.urmaxsat_comp_py', sourcedir='solvers/urmaxsat-comp-py'),
-    CMakeExtension('hermax.core.cashwmaxsat', sourcedir='bindings/cashwmaxsat-py'),
-    CMakeExtension('hermax.core.wmaxcdcl', sourcedir='bindings/wmaxcdcl-py'),
-    CMakeExtension('hermax.core.spb_maxsat_c_fps', sourcedir='bindings/spb-maxsat-c-fps-py'),
-    CMakeExtension('hermax.core.nuwls_c_ibr', sourcedir='bindings/nuwls-c-ibr-py'),
-    CMakeExtension('hermax.core.loandra', sourcedir='bindings/loandra-py'),
-])
+SOLVER_EXTENSIONS = _filter_solver_extensions(
+    [
+        *_optional_cplex_solver_extensions(),
+        CMakeExtension("hermax.core._aperture_native", sourcedir="bindings/aperture-py"),
+        CORETRAIL_EXTENSION,
+        CMakeExtension("hermax.core.openwbo", sourcedir="solvers/open-wbo"),
+        CMakeExtension("hermax.core.openwbo_inc", sourcedir="solvers/open-wbo-inc"),
+        CMakeExtension("hermax.core.tt_openwbo_inc", sourcedir="bindings/tt-open-wbo-inc-py"),
+        CMakeExtension("hermax.core.urmaxsat_py", sourcedir="solvers/urmaxsat-py"),
+        CMakeExtension("hermax.core.urmaxsat_comp_py", sourcedir="solvers/urmaxsat-comp-py"),
+        CMakeExtension("hermax.core.cashwmaxsat", sourcedir="bindings/cashwmaxsat-py"),
+        CMakeExtension("hermax.core.wmaxcdcl", sourcedir="bindings/wmaxcdcl-py"),
+        CMakeExtension("hermax.core.spb_maxsat_c_fps", sourcedir="bindings/spb-maxsat-c-fps-py"),
+        CMakeExtension("hermax.core.nuwls_c_ibr", sourcedir="bindings/nuwls-c-ibr-py"),
+        CMakeExtension("hermax.core.loandra", sourcedir="bindings/loandra-py"),
+    ]
+)
 
 
 setup(
@@ -1887,8 +2097,15 @@ setup(
         Extension(
             "hermax.internal._clauses",
             ["hermax/internal/clauses.cpp", "hermax/internal/native/formula_parse.cpp"],
-            depends=["hermax/internal/native/packed_clauses.hpp", "hermax/internal/native/clause_api.hpp", "hermax/internal/native/formula_parse.hpp", "hermax/internal/native/clause_read_api.hpp"],
-            extra_compile_args=(["/O2", "/std:c++17"] if platform.system() == "Windows" else ["-O3", "-std=c++17"]),
+            depends=[
+                "hermax/internal/native/packed_clauses.hpp",
+                "hermax/internal/native/clause_api.hpp",
+                "hermax/internal/native/formula_parse.hpp",
+                "hermax/internal/native/clause_read_api.hpp",
+            ],
+            extra_compile_args=(
+                ["/O2", "/std:c++17"] if platform.system() == "Windows" else ["-O3", "-std=c++17"]
+            ),
             language="c++",
         ),
         Extension(
@@ -1917,8 +2134,14 @@ setup(
                 ],
             ],
             extra_compile_args=(
-                (["/O2", "/std:c++17"] if platform.system() == "Windows" else ["-O3", "-Wall", "-std=c++17", "-DNDEBUG"])
-                + [f"-DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if os.environ.get('HERMAX_PYCARD_PYINT_CACHE', '1') == '1' else 0}"]
+                (
+                    ["/O2", "/std:c++17"]
+                    if platform.system() == "Windows"
+                    else ["-O3", "-Wall", "-std=c++17", "-DNDEBUG"]
+                )
+                + [
+                    f"-DHERMAX_PYCARD_ENABLE_PYINT_CACHE={1 if os.environ.get('HERMAX_PYCARD_PYINT_CACHE', '1') == '1' else 0}"
+                ]
             ),
             language="c++",
         ),
@@ -1927,11 +2150,11 @@ setup(
         INTEGER_SUM_EXTENSION,
         *SOLVER_EXTENSIONS,
     ],
-    cmdclass={'build_ext': CMakeBuildURMaxSAT},
+    cmdclass={"build_ext": CMakeBuildURMaxSAT},
     include_package_data=False,
     exclude_package_data={"": ["*.pyc", "__pycache__/*"]},
     zip_safe=False,
-    install_requires=['python-sat'],
+    install_requires=["python-sat"],
     extras_require={
         "optilog": ["optilog==0.6.1"],
     },

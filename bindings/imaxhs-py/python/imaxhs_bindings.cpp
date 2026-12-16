@@ -9,46 +9,46 @@
 #include <cstdlib>
 #include "../../../solvers/incremental-maxhs/src/ipamir/ipamir.h"
 struct CallbackState {
-    PyObject *callback;
-    PyObject *owner;
+    PyObject* callback;
+    PyObject* owner;
 };
 typedef struct {
-    PyObject_HEAD void *solver;
-    PyObject *callback;
+    PyObject_HEAD void* solver;
+    PyObject* callback;
     CallbackState cb;
-    PyObject *exc_type;
-    PyObject *exc_value;
-    PyObject *exc_tb;
+    PyObject* exc_type;
+    PyObject* exc_value;
+    PyObject* exc_tb;
     int num_vars;
 } PyIMaxHS;
 static PyTypeObject SolverType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate() {
     try {
         throw;
-    } catch (const std::invalid_argument &e) {
+    } catch (const std::invalid_argument& e) {
         PyErr_SetString(PyExc_ValueError, e.what());
-    } catch (const std::overflow_error &e) {
+    } catch (const std::overflow_error& e) {
         PyErr_SetString(PyExc_OverflowError, e.what());
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_RuntimeError, "Unknown C++ exception");
     }
 }
-static void release(PyIMaxHS *s) {
+static void release(PyIMaxHS* s) {
     if (s->solver) {
         ipamir_release(s->solver);
         s->solver = nullptr;
     }
 }
-static void ensure(PyIMaxHS *s) {
+static void ensure(PyIMaxHS* s) {
     if (!s->solver)
         throw std::runtime_error("Solver is closed.");
 }
-static void fetch_callback_error(PyIMaxHS *s) {
+static void fetch_callback_error(PyIMaxHS* s) {
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     PyErr_Fetch(&t, &v, &tb);
     if (!s->exc_type) {
@@ -61,15 +61,15 @@ static void fetch_callback_error(PyIMaxHS *s) {
         Py_XDECREF(tb);
     }
 }
-static bool restore_callback_error(PyIMaxHS *s) {
+static bool restore_callback_error(PyIMaxHS* s) {
     if (!s->exc_type)
         return false;
     PyErr_Restore(s->exc_type, s->exc_value, s->exc_tb);
     s->exc_type = s->exc_value = s->exc_tb = nullptr;
     return true;
 }
-static int callback(void *state) {
-    auto *c = (CallbackState *)state;
+static int callback(void* state) {
+    auto* c = (CallbackState*)state;
     if (!c)
         return 0;
     PyGILState_STATE g = PyGILState_Ensure();
@@ -77,15 +77,15 @@ static int callback(void *state) {
         PyGILState_Release(g);
         return 0;
     }
-    PyObject *r = PyObject_CallNoArgs(c->callback);
+    PyObject* r = PyObject_CallNoArgs(c->callback);
     int out = 0;
     if (!r) {
-        fetch_callback_error((PyIMaxHS *)c->owner);
+        fetch_callback_error((PyIMaxHS*)c->owner);
         out = 1;
     } else {
         long x = PyLong_AsLong(r);
         if (x == -1 && PyErr_Occurred()) {
-            fetch_callback_error((PyIMaxHS *)c->owner);
+            fetch_callback_error((PyIMaxHS*)c->owner);
             out = 1;
         } else
             out = (int)x;
@@ -94,17 +94,17 @@ static int callback(void *state) {
     PyGILState_Release(g);
     return out;
 }
-static PyObject *construct(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
+static PyObject* construct(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
+    static const char* names[] = {nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char**>(names)))
         return nullptr;
-    auto *s = (PyIMaxHS *)t->tp_alloc(t, 0);
+    auto* s = (PyIMaxHS*)t->tp_alloc(t, 0);
     if (!s)
         return nullptr;
     s->solver = nullptr;
     s->callback = nullptr;
     s->cb.callback = nullptr;
-    s->cb.owner = (PyObject *)s;
+    s->cb.owner = (PyObject*)s;
     s->exc_type = s->exc_value = s->exc_tb = nullptr;
     s->num_vars = 0;
     try {
@@ -112,23 +112,23 @@ static PyObject *construct(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
         if (!s->solver)
             throw std::runtime_error("Failed to initialize solver.");
     } catch (...) {
-        Py_DECREF((PyObject *)s);
+        Py_DECREF((PyObject*)s);
         translate();
         return nullptr;
     }
-    return (PyObject *)s;
+    return (PyObject*)s;
 }
-static void dealloc(PyIMaxHS *s) {
+static void dealloc(PyIMaxHS* s) {
     release(s);
     Py_XDECREF(s->callback);
     Py_XDECREF(s->exc_type);
     Py_XDECREF(s->exc_value);
     Py_XDECREF(s->exc_tb);
     s->callback = nullptr;
-    Py_TYPE(s)->tp_free((PyObject *)s);
+    Py_TYPE(s)->tp_free((PyObject*)s);
 }
-static int readints(PyObject *o, std::vector<int> &v, const char *msg) {
-    PyObject *q = PySequence_Fast(o, msg);
+static int readints(PyObject* o, std::vector<int>& v, const char* msg) {
+    PyObject* q = PySequence_Fast(o, msg);
     if (!q)
         return -1;
     try {
@@ -155,7 +155,7 @@ static int readints(PyObject *o, std::vector<int> &v, const char *msg) {
     Py_DECREF(q);
     return 0;
 }
-static PyObject *newvar(PyIMaxHS *s, PyObject *) {
+static PyObject* newvar(PyIMaxHS* s, PyObject*) {
     try {
         ensure(s);
         return PyLong_FromLong(++s->num_vars);
@@ -164,10 +164,10 @@ static PyObject *newvar(PyIMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *addclause(PyIMaxHS *s, PyObject *a, PyObject *k) {
-    static const char *n[] = {"clause", "weight", nullptr};
+static PyObject* addclause(PyIMaxHS* s, PyObject* a, PyObject* k) {
+    static const char* n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", (char **)n, &c, &w))
+    if (!PyArg_ParseTupleAndKeywords(a, k, "O|O:addClause", (char**)n, &c, &w))
         return nullptr;
     std::vector<int> v;
     if (readints(c, v, "clause must be an iterable of integers") < 0)
@@ -207,7 +207,7 @@ static PyObject *addclause(PyIMaxHS *s, PyObject *a, PyObject *k) {
         return nullptr;
     }
 }
-static PyObject *assume(PyIMaxHS *s, PyObject *o) {
+static PyObject* assume(PyIMaxHS* s, PyObject* o) {
     std::vector<int> v;
     if (readints(o, v, "assumptions must be iterable") < 0)
         return nullptr;
@@ -221,7 +221,7 @@ static PyObject *assume(PyIMaxHS *s, PyObject *o) {
         return nullptr;
     }
 }
-static PyObject *solve(PyIMaxHS *s, PyObject *) {
+static PyObject* solve(PyIMaxHS* s, PyObject*) {
     try {
         ensure(s);
         int r = 0;
@@ -238,7 +238,7 @@ static PyObject *solve(PyIMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *cost(PyIMaxHS *s, PyObject *) {
+static PyObject* cost(PyIMaxHS* s, PyObject*) {
     try {
         ensure(s);
         return PyLong_FromUnsignedLongLong(ipamir_val_obj(s->solver));
@@ -247,7 +247,7 @@ static PyObject *cost(PyIMaxHS *s, PyObject *) {
         return nullptr;
     }
 }
-static PyObject *value(PyIMaxHS *s, PyObject *o) {
+static PyObject* value(PyIMaxHS* s, PyObject* o) {
     long x = PyLong_AsLong(o);
     if (x == -1 && PyErr_Occurred())
         return nullptr;
@@ -268,14 +268,14 @@ static PyObject *value(PyIMaxHS *s, PyObject *o) {
         return nullptr;
     }
 }
-static PyObject *setterm(PyIMaxHS *s, PyObject *o) {
+static PyObject* setterm(PyIMaxHS* s, PyObject* o) {
     if (o != Py_None && !PyCallable_Check(o)) {
         PyErr_SetString(PyExc_TypeError, "callback must be callable or None");
         return nullptr;
     }
     try {
         ensure(s);
-        PyObject *n = o == Py_None ? nullptr : o;
+        PyObject* n = o == Py_None ? nullptr : o;
         Py_XINCREF(n);
         Py_XDECREF(s->callback);
         s->callback = n;
@@ -287,7 +287,7 @@ static PyObject *setterm(PyIMaxHS *s, PyObject *o) {
         return nullptr;
     }
 }
-static PyObject *signature(PyIMaxHS *, PyObject *) {
+static PyObject* signature(PyIMaxHS*, PyObject*) {
     return PyUnicode_FromString(ipamir_signature());
 }
 static PyMethodDef methods[] = {
@@ -311,11 +311,11 @@ PyMODINIT_FUNC PyInit_imaxhs_py() {
     SolverType.tp_methods = methods;
     if (PyType_Ready(&SolverType) < 0)
         return nullptr;
-    PyObject *m = PyModule_Create(&module);
+    PyObject* m = PyModule_Create(&module);
     if (!m)
         return nullptr;
     Py_INCREF(&SolverType);
-    if (PyModule_AddObject(m, "IMaxHS", (PyObject *)&SolverType) < 0) {
+    if (PyModule_AddObject(m, "IMaxHS", (PyObject*)&SolverType) < 0) {
         Py_DECREF(&SolverType);
         Py_DECREF(m);
         return nullptr;
