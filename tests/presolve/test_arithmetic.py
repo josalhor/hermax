@@ -42,6 +42,68 @@ def assert_sound(test, domains, conflict, solutions):
 
 
 class ArithmeticTests(unittest.TestCase):
+    def test_weighted_assignment_bounds_match_exhaustive_search(self):
+        from _presolve_test_target.kernels import assignment_bounds
+        rng = random.Random(308)
+        for _ in range(250):
+            n = rng.randrange(2, 6)
+            universe = tuple(range(-3, rng.randrange(0, 4)))
+            ds = [tuple(sorted(rng.sample(universe, rng.randrange(1, len(universe)+1))))
+                  for _ in range(n)]
+            weights = [rng.randrange(-7, 8) for _ in range(n)]
+            scores = [sum(a*v for a, v in zip(weights, w)) for w in product(*ds)
+                      if len(set(w)) == n]
+            expected = (min(scores), max(scores)) if scores else None
+            self.assertEqual(assignment_bounds(ds, weights, lambda n: None), expected)
+
+    def test_uniform_nonpermutation_weighted_activity(self):
+        e = Engine([Domain(0, 4)]*3 + [Domain(-100, 100)], graph=False)
+        e.add_distinct(range(3))
+        e.learn(eq({0: 1, 1: -2, 2: 3, 3: -1}, 0))
+        e.saturate()
+        self.assertFalse(e.conflict)
+        scores = [a-2*b+3*c for a, b, c in product(range(5), repeat=3)
+                  if len({a,b,c}) == 3]
+        self.assertEqual((e.d[3].lo, e.d[3].hi), (min(scores), max(scores)))
+
+    def test_matching_prunes_hall_subset_and_infeasibility(self):
+        ds = [Domain(0, 1), Domain(0, 1), Domain(0, 4)]
+        e = Engine(ds, graph=False)
+        e.add_distinct(range(3))
+        self.assertFalse(e.saturate().conflict)
+        self.assertEqual(e.d[2], Domain(2, 4))
+        e = Engine([Domain(0, 1)]*3 + [Domain(0, 5)], graph=False)
+        e.add_distinct(range(4))
+        self.assertTrue(e.saturate().conflict)
+
+    def test_weighted_matching_propagates_through_affine_row(self):
+        ds = [Domain(0, 1), Domain(0, 2), Domain(1, 4), Domain(-100, 100)]
+        weights = (2, 3, 5)
+        row = eq({0: 2, 1: 3, 2: 5, 3: -1}, 0)
+        scores = [sum(a*v for a, v in zip(weights, w)) for w in worlds(ds[:3])
+                  if len(set(w)) == 3]
+        e = Engine(ds, graph=False)
+        e.add_distinct(range(3))
+        e.learn(row)
+        self.assertFalse(e.saturate().conflict)
+        self.assertEqual((e.d[3].lo, e.d[3].hi), (min(scores), max(scores)))
+
+    def test_matching_sound_under_budget_exhaustion(self):
+        rng = random.Random(987)
+        for _ in range(100):
+            n = rng.randrange(3, 6)
+            ds = [Domain.finite(rng.sample(range(-3, 4), rng.randrange(1, 8)))
+                  for _ in range(n)] + [Domain(-10, 10)]
+            row = eq({i: rng.randrange(-4, 5) or 1 for i in range(n+1)}, rng.randrange(-10, 11))
+            good = [w for w in worlds(ds) if len(set(w[:n])) == n and row.holds(w)]
+            for work in (0, 30, 200, 2000, 10000):
+                e = Engine(ds, graph=False, work=work)
+                e.add_distinct(range(n))
+                e.learn(row)
+                e.saturate()
+                assert_sound(self, e.d, e.conflict, good)
+                self.assertLessEqual(e.work, work)
+
     def test_permutation_support_matches_bruteforce(self):
         from itertools import permutations
         from _presolve_test_target.kernels import permutation_support

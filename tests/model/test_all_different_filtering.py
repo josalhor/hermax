@@ -217,3 +217,31 @@ def test_all_different_costs_do_not_enumerate_domains_or_gaps():
     items = [SimpleNamespace(lb=i * 10**12, ub=i * 10**12 + 10**9) for i in range(4)]
     assert clause_costs(items) == (0, 0)
     assert not prefer_bipartite(items)
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_matching_support_and_weighted_bounds_feed_native_lowering(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x, y, z = (m.int(n, 0, 4) for n in ("x", "y", "z"))
+    t = m.int("t", -100, 100)
+    m &= m.vector([x, y, z]).all_different()
+    m &= x+y <= 1
+    m &= 2*x+3*y+5*z == t
+    m.compile()
+    facts = m._semantic.session.facts
+    def domain(v):
+        return facts.domains[m._semantic.owners["int", id(v)]]
+    assert (domain(z).lo, domain(z).hi) == (2, 4)
+    assert (domain(t).lo, domain(t).hi) == (12, 23)
+    cnf = m.to_cnf()
+    assert cnf.nv <= (97 if threshold is None else 36)
+    assert len(cnf.clauses) <= (240 if threshold is None else 75)
+    try:
+        for a, b, c in itertools.product(range(5), repeat=3):
+            result = m.solve(assumptions=[x == a, y == b, z == c])
+            assert result.ok == (a+b <= 1 and len({a,b,c}) == 3)
+            if result.ok:
+                assert result[t] == 2*a+3*b+5*c
+    finally:
+        m.close_incremental()

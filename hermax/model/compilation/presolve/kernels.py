@@ -5,6 +5,7 @@ caps, and abstract work accounting; they do not choose new deduction rules.
 """
 
 from math import gcd
+from collections import deque
 from itertools import chain, islice
 
 
@@ -389,3 +390,223 @@ def order_mask(orders, edges):
         if take:
             record_order(overlay, source, target, offset)
     return tuple(keep)
+
+
+def filter_domains(domains):
+    """Return supported domains, or None if no matching exists."""
+    n = len(domains)
+    if not n:
+        return domains
+    first = domains[0]
+    if all(domain == first for domain in domains):
+        if len(first) < n:
+            return None
+        return domains
+    # Every choice extends greedily when all domains have at least n values.
+    if all(len(domain) >= n for domain in domains):
+        return domains
+
+    small = [i for i, domain in enumerate(domains) if len(domain) < n]
+    if len(small) == n:
+        analysis = matching_filter(domains)
+        return None if analysis is None else analysis[0]
+    # Wide domains can accommodate any matching of the narrow domains.
+    analysis = matching_filter([domains[i] for i in small])
+    if analysis is None:
+        return None
+    narrow, required = analysis
+    supported = list(domains)
+    for i, kept in zip(small, narrow):
+        supported[i] = kept
+    required = set(required)
+    if required:
+        for i, domain in enumerate(domains):
+            if len(domain) >= n and any(value in domain for value in required):
+                kept = [value for value in domain if value not in required]
+                if len(kept) != len(domain):
+                    supported[i] = kept
+    return supported
+
+
+def matching_filter(domains, capacities=None, minimum=None):
+    n = len(domains)
+    values = tuple(dict.fromkeys(value for domain in domains for value in domain))
+    indices = {value: i for i, value in enumerate(values)}
+    rows = [[indices[value] for value in domain] for domain in domains]
+    limits = [1] * len(values) if capacities is None else [capacities[v] for v in values]
+    owners = [[] for _ in values]
+    match = [-1] * n
+
+    def augment(start, cap):
+        queue = deque([start])
+        via = {}
+        end = -1
+        while queue and end < 0:
+            x = queue.popleft()
+            for value in rows[x]:
+                if value in via:
+                    continue
+                via[value] = x
+                if len(owners[value]) < cap[value]:
+                    end = value
+                    break
+                queue.extend(owners[value])
+        if end < 0:
+            return False
+        while end >= 0:
+            x = via[end]
+            previous = match[x]
+            match[x] = end
+            if previous >= 0:
+                owners[previous].remove(x)
+            owners[end].append(x)
+            end = previous
+        return True
+
+    if minimum is not None:
+        # Fill mandatory slots first. Later augmentations preserve their loads.
+        lower = [minimum[v] for v in values]
+        remaining = sum(minimum.values())
+        for i in range(n):
+            if remaining == 0:
+                break
+            if augment(i, lower):
+                remaining -= 1
+        if remaining:
+            return None
+    for start in range(n):
+        if match[start] < 0 and not augment(start, limits):
+            return None
+
+    graph = [[] for _ in range(n + len(values))]
+    reverse = [[] for _ in graph]
+    for x, row in enumerate(rows):
+        for value in row:
+            a, b = (n + value, x) if match[x] == value else (x, n + value)
+            graph[a].append(b)
+            reverse[b].append(a)
+
+    # Alternating paths to spare values and alternating cycles preserve support.
+    reachable = {n + value for value, xs in enumerate(owners) if len(xs) < limits[value]}
+    if minimum is not None:
+        # A spare slot can exchange load only with a column above its minimum.
+        sink = len(graph)
+        graph.append([])
+        reverse.append([])
+        for node in reachable:
+            graph[node].append(sink)
+            reverse[sink].append(node)
+        for v, xs in enumerate(owners):
+            if len(xs) > lower[v]:
+                graph[sink].append(n + v)
+                reverse[n + v].append(sink)
+        reachable.clear()
+    stack = list(reachable)
+    while stack:
+        for node in reverse[stack.pop()]:
+            if node not in reachable:
+                reachable.add(node)
+                stack.append(node)
+
+    order, seen = [], set()
+    for node in range(len(graph)):
+        if node in seen:
+            continue
+        seen.add(node)
+        stack = [(node, iter(graph[node]))]
+        while stack:
+            node, edges = stack[-1]
+            child = next(edges, None)
+            if child is None:
+                order.append(node)
+                stack.pop()
+            elif child not in seen:
+                seen.add(child)
+                stack.append((child, iter(graph[child])))
+
+    component = [-1] * len(graph)
+    for root in reversed(order):
+        if component[root] >= 0:
+            continue
+        component[root] = root
+        stack = [root]
+        while stack:
+            for child in reverse[stack.pop()]:
+                if component[child] < 0:
+                    component[child] = root
+                    stack.append(child)
+
+    supported = []
+    for x, row in enumerate(rows):
+        kept = [
+            values[v]
+            for v in row
+            if match[x] == v or n + v in reachable or component[x] == component[n + v]
+        ]
+        supported.append(domains[x] if len(kept) == len(row) else kept)
+    if minimum is not None:
+        return supported, None
+    required = {value for i, value in enumerate(values) if n + i not in reachable}
+    return supported, required
+
+
+
+def assignment_bounds(domains, weights, tick):
+    """Exact weighted injective-assignment bounds, with forbidden edges.
+
+    Rectangular Hungarian algorithm. A dominating finite penalty makes
+    forbidden assignments detectable without floating point arithmetic.
+    None means no matching. Budget exhaustion never returns a partial bound.
+    """
+    values = sorted(set().union(*domains))
+    n, m = len(domains), len(values)
+    if n > m:
+        return None
+    if all(d == domains[0] for d in domains):
+        tick(n+m)
+        return rearrangement_bounds(sorted(list(weights) + [0]*(m-n)), values)
+    tick(2*n*m*(n+1))
+    allowed = [set(d) for d in domains]
+    scale = max((abs(a*v) for a in weights for v in values), default=0)
+    penalty = (2*n+1)*scale+1
+
+    def minimum(sign):
+        u, v = [0]*(n+1), [0]*(m+1)
+        p, way = [0]*(m+1), [0]*(m+1)
+        cost = [[sign*a*x if x in row else penalty for x in values]
+                for a, row in zip(weights, allowed)]
+        for i in range(1, n+1):
+            p[0] = i
+            j = 0
+            dist, used = [None]*(m+1), [False]*(m+1)
+            while True:
+                used[j] = True
+                a = p[j]
+                delta = next_j = None
+                for k in range(1, m+1):
+                    if used[k]:
+                        continue
+                    d = cost[a-1][k-1]-u[a]-v[k]
+                    if dist[k] is None or d < dist[k]:
+                        dist[k], way[k] = d, j
+                    if delta is None or dist[k] < delta:
+                        delta, next_j = dist[k], k
+                for k in range(m+1):
+                    if used[k]:
+                        u[p[k]] += delta
+                        v[k] -= delta
+                    elif dist[k] is not None:
+                        dist[k] -= delta
+                j = next_j
+                if not p[j]:
+                    break
+            while j:
+                k = way[j]
+                p[j] = p[k]
+                j = k
+        if any(values[j-1] not in allowed[p[j]-1] for j in range(1, m+1) if p[j]):
+            return None
+        return -v[0]
+
+    lo = minimum(1)
+    return None if lo is None else (lo, -minimum(-1))

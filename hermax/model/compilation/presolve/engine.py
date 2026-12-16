@@ -14,7 +14,7 @@ from .queries import interval_bounds, classify, WitnessBounds
 from .kernels import (
     Budget, Exhausted, activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
     intersect_bounds, isolate, linear_congruence, other_gcds,
-    learn_equality, reduce_query, remember, box_parts, permutation_support, rearrangement_bounds,
+    learn_equality, reduce_query, remember, box_parts, permutation_support, rearrangement_bounds, filter_domains, assignment_bounds,
 )
 
 
@@ -246,15 +246,69 @@ class Engine(Propagation):
                             return
                     break
 
+    def _matching(self, variables):
+        """Share exact matching support with the native global encoders."""
+        n = len(variables)
+        if not 3 <= n <= 64:
+            return
+        sizes = [self.d[i].size for i in variables]
+        if max(sizes) > self.domain_cap or sum(sizes) > 2048:
+            return
+        if min(sizes) >= n and n > 16:
+            return
+        first = self.d[variables[0]]
+        if all(self.d[i] == first for i in variables):
+            if first.size == n or first.size > 32:
+                return  # Existing permutation bounds, or outside query cap.
+        self.tick(n)
+        ds = [self.d[i].small(self.domain_cap) for i in variables]
+        meter = Budget(min(20000, self.limit-self.work))
+        try:
+            if min(sizes) < n:
+                meter.tick((n+8)*sum(sizes))
+                supported = filter_domains(ds)
+                if supported is None:
+                    self.fail("all-different matching")
+                    return
+                for i, d, keep in zip(variables, ds, supported):
+                    if keep is not d:
+                        self.set_domain(i, vals=keep, why="all-different matching")
+                        if self.conflict:
+                            return
+                ds = [self.d[i].small(self.domain_cap) for i in variables]
+            if n > 16 or len(set().union(*ds)) > 32:
+                return
+            members = set(variables)
+            for row in self.rows.values():
+                meter.tick(1+len(row.a))
+                co = dict(row.a)
+                weights = tuple(co.get(i, 0) for i in variables)
+                if sum(a != 0 for a in weights) < 2:
+                    continue
+                bounds = assignment_bounds(ds, weights, meter.tick)
+                if bounds is None:
+                    self.fail("all-different assignment")
+                    return
+                self._distinct_activity(row, members, bounds, "assignment activity")
+                if self.conflict:
+                    return
+        except Exhausted:
+            pass
+        finally:
+            self.tick(meter.work)
+
     def _permutation_activity(self, row, variables, members, values):
         weights = {i: a for i, a in row.a if i in members}
         if len(weights) < 2 or (len(weights) == len(variables) and len(set(weights.values())) == 1):
             return  # The ordinary permutation-sum row already covers this case.
         self.tick(len(variables)**2 + len(row.a))
-        lo, hi = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
+        bounds = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
+        self._distinct_activity(row, members, bounds, "permutation activity")
+
+    def _distinct_activity(self, row, members, bounds, why):
         parts = [*box_parts(((i, a) for i, a in row.a if i not in members), self.d),
-                 (None, lo, hi)]
-        self.propagate_parts(row, parts, "permutation activity")
+                 (None, *bounds)]
+        self.propagate_parts(row, parts, why)
 
     def _insert(self, r, why):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
@@ -792,6 +846,11 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
                                 break
                         if not self.conflict:
                             self._table_activity()
+                    if not self.conflict:
+                        for v in self.distinct:
+                            self._matching(v)
+                            if self.conflict:
+                                break
                 if self.conflict or old == self.version:
                     break
             else:
