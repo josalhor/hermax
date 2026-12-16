@@ -7,14 +7,14 @@ The engine does not mutate an encoder or emit CNF. Batch transforms are separate
 
 from dataclasses import dataclass
 from math import gcd
-from collections import Counter, OrderedDict, defaultdict
-from .domains import Domain
+from collections import OrderedDict, defaultdict
+from .domains import Domain, Propagation
 from .queries import interval_bounds, classify, WitnessBounds
 
 from .kernels import (
     Budget, Exhausted, activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
     intersect_bounds, isolate, linear_congruence, other_gcds,
-    learn_equality, reduce_query, remember, box_parts, residuals, permutation_support, rearrangement_bounds,
+    learn_equality, reduce_query, remember, box_parts, permutation_support, rearrangement_bounds,
 )
 
 
@@ -77,21 +77,20 @@ def record_row(ranges, row):
     return True
 
 
-class Engine(Budget):
+class Engine(Propagation):
     def __init__(self, domains, *, rounds=8, work=400000, domain_cap=256, eq_support=32, eq_bits=128, eq_cap=2048, graph=True, algebra=True, finite=True, congruence=True, propagate=True, trace=False, progressions=False, primes=(), cover=False):
         """All caches are instance-local and bounded; warm caches retain logical work charges."""
         if any(p not in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31) for p in primes):
             raise ValueError("unsupported prime")
-        self.progressions = progressions
+        super().__init__((d.progression() for d in domains) if progressions else domains,
+                         work, progressions)
         self.primes = primes
         self.cover = cover
-        self.d = [d.progression() for d in domains] if progressions else list(domains)
         self.rows = {}
         self.tables = []
         self.distinct = []
         self._table_index = None
         self.rounds = rounds
-        super().__init__(work)
         self.domain_cap = domain_cap
         self.eq_support = eq_support
         self.eq_bits = eq_bits
@@ -101,9 +100,6 @@ class Engine(Budget):
         self.finite = finite
         self.congruence = congruence
         self.propagate = propagate
-        self.conflict = False
-        self.stats = Counter()
-        self.version = 0
         self.basis = {}
         self.edges = []
         self.graph_cache = {}
@@ -127,26 +123,16 @@ class Engine(Budget):
         if self.source is not None:
             self.source.append(("conflict", why))
 
-    def set_domain(self, i, lo=None, hi=None, vals=None, why='', *, step=1, residue=0):
-        d = self.d[i]
-        nd = d.intersect(lo, hi, vals, step=step, residue=residue)
-        if nd is not None and nd is not d and self.progressions:
-            nd = nd.progression()
-        if nd is None:
-            self.fail(('domain restriction', i, why))
-            return False
-        if nd is d:
-            return False
-        self.stats['values_removed'] += d.size - nd.size
-        self.stats['domain_updates'] += 1
-        self.d[i] = nd
-        self.version += 1
+    def domain_updated(self, i, domain, why):
+        self.stats["domain_updates"] += 1
         if self.source is not None:
-            self.source.append(('domain', i, nd, why))
+            self.source.append(('domain', i, domain, why))
+        self._invalidate_graph()
+
+    def _invalidate_graph(self):
         self.graph_cache.clear()
         self._graph_extra.clear()
         self.edges = []
-        return True
 
     def add_table(self, x, y, pairs):
         """Trusted exact binary relation (e.g. existing piecewise definition), not arbitrary learned fact.
@@ -268,22 +254,7 @@ class Engine(Budget):
         lo, hi = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
         parts = [*box_parts(((i, a) for i, a in row.a if i not in members), self.d),
                  (None, lo, hi)]
-        self._propagate_parts(row, parts, "permutation activity")
-
-    def _propagate_parts(self, row, parts, why, restrict=None):
-        proposals = residuals(row, parts)
-        if proposals is None:
-            self.fail((why, row))
-            return
-        for key, lo, hi in proposals:
-            if key is not None:
-                if restrict is not None and isinstance(key, int):
-                    restrict(key, lo, hi)
-                else:
-                    i, a = key
-                    self.set_domain(i, *isolate(a, lo, hi), why=(why, row))
-                if self.conflict:
-                    return
+        self.propagate_parts(row, parts, "permutation activity")
 
     def _insert(self, r, why):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
@@ -304,9 +275,7 @@ class Engine(Budget):
         self._row_epoch += 1
         self.version += 1
         self.stats['rows_added'] += 1
-        self.edges = []
-        self.graph_cache.clear()
-        self._graph_extra.clear()
+        self._invalidate_graph()
         if self.source is not None:
             self.source.append(('row', new, why))
         return True
@@ -370,7 +339,7 @@ class Engine(Budget):
         if r.lo is not None and r.hi is not None and (r.lo > r.hi):
             self.fail(('gcd', r))
             return
-        self._propagate_parts(r, box_parts(r.a, self.d), "activity")
+        self.propagate_parts(r, box_parts(r.a, self.d), "activity")
         if self.conflict:
             return
         # In rank coordinates x = origin + step*k, the other coefficients
@@ -525,7 +494,7 @@ class Engine(Budget):
                 self._restrict_table(k, tuple(t for t, v in zip(tuples, projections[k])
                     if (lo is None or lo <= v) and (hi is None or v <= hi)), ("table activity", row))
 
-            self._propagate_parts(row, parts, "table activity", restrict)
+            self.propagate_parts(row, parts, "table activity", restrict)
             if self.conflict:
                 return
 

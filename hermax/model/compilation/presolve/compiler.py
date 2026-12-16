@@ -870,6 +870,33 @@ class SemanticCompiler(NativeEmitter):
         m._post_hard_now(reduced)
         self.coverage["local_affine_clipped"] += 1
 
+    def _substitute_payloads(self, m, plan, payloads, bindings):
+        """Keep exact equality witnesses; replace only pure integer assertions."""
+        from .queries import substitute_rows
+
+        PBConstraint, _, _, _, _ = bindings
+        if self.session.eager:
+            return payloads
+        rows = [e.row if take and e.hard and not e.label and not e.order
+                and 1 <= len(e.row.a) <= 32
+                and isinstance(p, PBConstraint) and p._compiled is None
+                and not (p._conditions or p._lhs.terms or p._rhs.terms)
+                and all(i in self.integer_ids for i, _ in e.row.a) else None
+                for take, e, p in zip(plan.keep, plan.entries, payloads)]
+        if not any(r is not None and len(r.a) >= 3 for r in rows):
+            return payloads
+        widths = {i: max(1, x.ub-x.lb) for i in
+                  {i for r in rows if r is not None for i, _ in r.a}
+                  for x in (self.objects[i]._physical_integer(),)}
+        facts = self.session.facts
+        def history(i):
+            return (facts.rows[k].row for k in reversed(facts.incidence.get(i, ())[-8:]))
+        out = list(payloads)
+        for k, r in substitute_rows(rows, history, widths):
+            out[k] = self._arithmetic_payload(m, r)
+            self.coverage["affine_substitutions"] += 1
+        return out
+
     def _compact_payloads(self, m, plan, payloads, bindings):
         """Restrict a primary domain once, then cofactor its weighted functions.
 
@@ -881,6 +908,7 @@ class SemanticCompiler(NativeEmitter):
         from .semantic import compact_function, forbidden_runs
 
         PBConstraint, _, _, _, _ = bindings
+        payloads = self._substitute_payloads(m, plan, payloads, bindings)
         if self.session.eager or not plan.narrowed:
             return payloads
         # Only actual holes in an order-encoded primary domain. Reuse its
