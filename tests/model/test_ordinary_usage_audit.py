@@ -115,11 +115,17 @@ def test_lexicographic_less_than_does_not_build_unused_final_equality():
     a, b = m.int_vector("a", 1, 0, 10), m.int_vector("b", 1, 0, 10)
     m &= a.lexicographic_less_than(b)
     assert ("==intvar", id(b[0])) not in a[0]._cmp_cache
+    m.compile()
+    # Compact domains can turn a declared value into a false constant. Reserve
+    # those literals before exporting a snapshot to an external SAT solver.
+    values = {
+        (av, bv): [
+            m._lit_to_dimacs(lit)
+            for var, val in [(a[0], av), (b[0], bv)]
+            for lit in var._exact_value_atoms(val)
+        ]
+        for av, bv in itertools.product(range(11), repeat=2)
+    }
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
-        for av, bv in itertools.product(range(11), repeat=2):
-            fixed = [
-                m._lit_to_dimacs(lit)
-                for var, val in [(a[0], av), (b[0], bv)]
-                for lit in var._exact_value_atoms(val)
-            ]
+        for (av, bv), fixed in values.items():
             assert solver.solve(assumptions=fixed) is (av < bv)

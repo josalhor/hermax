@@ -8,7 +8,6 @@ from hermax.model import MaterializationError, Model
 def strict_model(threshold=None):
     m = Model()
     m.set_integer_binary_threshold(threshold)
-    m.set_strict_compilation(True)
     return m
 
 
@@ -185,14 +184,15 @@ def test_integer_predicate_objective_after_compile(threshold, tiered):
         m.close_incremental()
 
 
-def test_guard_environment_opt_in(monkeypatch):
-    monkeypatch.setenv("HERMAX_STRICT_COMPILATION", "1")
+def test_compilation_guard_is_unconditional(monkeypatch):
+    monkeypatch.setenv("HERMAX_STRICT_COMPILATION", "0")
     m = Model()
     x = m.int("x", 0, 2)
     with pytest.raises(MaterializationError):
         x._materialize_encoding()
-    m.set_strict_compilation(False)
-    x._materialize_encoding()
+    assert x._encoding_pending
+    assert not hasattr(m, "set_strict_compilation")
+    m.compile()
     assert not x._encoding_pending
 
 
@@ -278,3 +278,114 @@ def test_no_overlap_descriptor_stays_deferred_with_fixed_endpoints():
     assert m._semantic.session.pending
     assert m.solve().ok
     m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("preprocess", [False, True])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "pb_iff",
+        "eq_implies",
+        "composition",
+        "indicator",
+        "clause_source",
+        "group",
+        "negation",
+        "nested_definition",
+        "pb_inspection",
+        "group_inspection",
+    ],
+)
+def test_boolean_builders_with_new_integer_predicates_after_compile(threshold, preprocess, mode):
+    m = strict_model(threshold)
+    x = m.int("x", 0, 20)
+    # Compact in the default mode first, then exercise the switch. New
+    # predicates on the compact owner still have semantic definitions.
+    m &= x >= 3
+    m &= x <= 9
+    m.prepare()
+    m.set_preprocessing(preprocess)
+    a = x >= 6
+    b, g = m.bool("b"), m.bool("g")
+    if mode == "pb_iff":
+        c = (a + b <= 1).iff(g)
+        expected = lambda v, w, h: h == (v + w <= 1)
+    elif mode == "eq_implies":
+        c = (a + b == 1).implies(g)
+        expected = lambda v, w, h: v + w != 1 or h
+    elif mode == "composition":
+        c = (a + b <= 1).iff(g) & (b | g)
+        expected = lambda v, w, h: h == (v + w <= 1) and (w or h)
+    elif mode == "indicator":
+        c = (b + g <= 1).iff(a)
+        expected = lambda v, w, h: v == (w + h <= 1)
+    elif mode == "clause_source":
+        c = (a | b).implies(g + b <= 1)
+        expected = lambda v, w, h: not (v or w) or h + w <= 1
+    elif mode == "group":
+        c = ((a | b) & b).iff(g)
+        expected = lambda v, w, h: h == ((v or w) and w)
+    elif mode == "negation":
+        c = ~((a + b <= 1).iff(g))
+        expected = lambda v, w, h: h != (v + w <= 1)
+    elif mode == "nested_definition":
+        m._register_literal_definition(g, (a + b <= 1).iff(g))
+        c = g
+        expected = lambda v, w, h: h and v + w <= 1
+    elif mode == "pb_inspection":
+        c = a + b <= 1
+        c.clauses()
+        expected = lambda v, w, h: v + w <= 1
+    else:
+        c = (a + b <= 1).iff(g)
+        list(c.iter_enforcement_dimacs())
+        expected = lambda v, w, h: h == (v + w <= 1)
+    m &= c
+    assert a.id not in m._realized_literal_defs
+    try:
+        import itertools
+
+        for value, w, h in itertools.product(range(3, 10), (False, True), (False, True)):
+            r = m.solve(assumptions=[x == value, b if w else ~b, g if h else ~g])
+            assert r.ok == bool(expected(value >= 6, w, h))
+    finally:
+        m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("preprocessing", [False, True])
+@pytest.mark.parametrize("via_definition", [False, True])
+def test_inspected_nested_group_keeps_deferred_predicate_dependencies(
+    threshold, preprocessing, via_definition
+):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", 0, 10)
+    m &= x >= 3
+    m &= x <= 7
+    m.compile()
+    m.set_preprocessing(preprocessing)
+    p = x == 4
+    g, h = m.bool("g"), m.bool("h")
+    # The inspected outer group caches a deferred inner group. Its raw
+    # rows are not necessarily the actual enforcement rows.
+    group = (m.table([x], allowed=[(4,)]) & p).only_if(g)
+    tuple(group.iter_enforcement_dimacs())
+    assert p.id not in m._realized_literal_defs
+    if via_definition:
+        m._register_literal_definition(h, group)
+        assert m._definitions.requires_compilation([h.id])
+        m &= h
+    else:
+        m &= group.iff(h)
+    assert p.id not in m._realized_literal_defs
+    try:
+        for value in range(3, 8):
+            for active in (False, True):
+                expected = not active or value == 4
+                for hv in (False, True):
+                    result = m.solve(assumptions=[x == value, g if active else ~g, h if hv else ~h])
+                    assert result.ok == ((hv and expected) if via_definition else hv == expected)
+    finally:
+        m.close_incremental()

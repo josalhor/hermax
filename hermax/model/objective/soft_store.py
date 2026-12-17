@@ -28,13 +28,18 @@ class _IDIndex(Mapping):
 
 
 class SoftConstraintStore:
-    __slots__ = ("rows", "raw_weights", "next_group_id", "_first_by_signature")
+    __slots__ = ("rows", "raw_weights", "next_group_id", "_first_by_signature", "_active_count")
 
     def __init__(self):
         self.rows = []
         self.raw_weights = []
         self.next_group_id = 1
         self._first_by_signature = None
+        self._active_count = 0
+
+    @property
+    def has_active(self):
+        return self._active_count != 0
 
     @property
     def ids(self):
@@ -76,6 +81,7 @@ class SoftConstraintStore:
         signature = self.signature(clause_dims) if self._first_by_signature is not None else None
         sid = len(self.rows) + 1
         self.rows.append((weight, clause_dims))
+        self._active_count += int(weight > 0)
         self.raw_weights.append(weight if raw_weight is None else raw_weight)
         if signature is not None:
             self._first_by_signature.setdefault(signature, sid)
@@ -92,10 +98,13 @@ class SoftConstraintStore:
 
     def set_weight(self, sid, weight):
         idx = self.index_of(sid)
-        self.rows[idx] = (weight, self.rows[idx][1])
+        old, clause = self.rows[idx]
+        self.rows[idx] = (weight, clause)
+        self._active_count += int(weight > 0) - int(old > 0)
 
     def check_invariants(self):
         assert len(self.raw_weights) == len(self.rows)
+        assert self._active_count == sum(weight > 0 for weight, _ in self.rows)
         if self._first_by_signature is not None:
             expected = {}
             for sid, (_, clause) in enumerate(self.rows, 1):

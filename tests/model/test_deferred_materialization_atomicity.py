@@ -1,7 +1,9 @@
+from itertools import product
+
 import pytest
 
 from hermax.encoder._packed import _ModelPBCompiler as PBCompiler
-from hermax.model import Model
+from hermax.model import Model, Clause, ClauseGroup
 from hermax.model.compilation.compiled_constraint import CompiledConstraint
 from hermax.model.compilation.encoders import _NormalizedComparison
 
@@ -144,3 +146,75 @@ def test_guarded_pb_reuses_original_snapshot_with_independent_compilation():
     model &= guarded
     assert model.solve(assumptions=[a, guard]).status == "unsat"
     assert model.solve(assumptions=[a, ~guard]).ok
+
+
+@pytest.mark.parametrize("preprocessing", [False, True])
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("kind", ["implies", "negated_guard", "negated_implies", "negated_iff"])
+def test_reified_snapshots_survive_original_extension(preprocessing, threshold, kind):
+    m = Model()
+    m.set_preprocessing(preprocessing)
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", 0, 2)
+    g, h = m.bool("g"), m.bool("h")
+    source = m.table([x], allowed=[(1,)])
+    if kind == "implies":
+        derived = source.implies(g)
+        expected = lambda a, b: a != 1 or b
+    elif kind == "negated_guard":
+        derived = ~source.only_if(g)
+        expected = lambda a, b: b and a != 1
+    elif kind == "negated_implies":
+        derived = ~source.implies(g)
+        expected = lambda a, b: a == 1 and not b
+    else:
+        source = ClauseGroup(m, [Clause(m, [x == 1])])
+        derived = ~source.iff(g)
+        expected = lambda a, b: (a == 1) != b
+    m &= derived
+    source.extend(h, inplace=True)
+    try:
+        for a, b, c in product(range(3), (False, True), (False, True)):
+            r = m.solve(assumptions=[x == a, g if b else ~g, h if c else ~h])
+            assert r.ok == expected(a, b)
+    finally:
+        m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_concrete_group_can_explicitly_extend_with_deferred_native_constraint(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", 0, 2)
+    g = m.bool("g")
+    group = ClauseGroup(m, [Clause(m, [g])])
+    group.extend(m.table([x], allowed=[(1,)]), inplace=True)
+    assert m._compilation_depth == 0
+    m &= group
+    try:
+        assert m.solve(assumptions=[x == 1, g]).ok
+        assert not m.solve(assumptions=[x == 0, g]).ok
+        assert not m.solve(assumptions=[x == 1, ~g]).ok
+    finally:
+        m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("inspect_first", [False, True])
+def test_extension_preserves_nested_deferred_rows(threshold, inspect_first):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", 0, 2)
+    g, h = m.bool("g"), m.bool("h")
+    group = (m.table([x], allowed=[(1,)]) & h).only_if(g)
+    if inspect_first:
+        tuple(group.iter_enforcement_dimacs())
+    group.extend(h, inplace=True)
+    m &= group
+    try:
+        assert m.solve(assumptions=[x == 0, ~g, h]).ok
+        assert m.solve(assumptions=[x == 1, g, h]).ok
+        assert not m.solve(assumptions=[x == 0, g, h]).ok
+        assert not m.solve(assumptions=[x == 1, g, ~h]).ok
+    finally:
+        m.close_incremental()

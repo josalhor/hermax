@@ -251,3 +251,35 @@ def test_bound_solver_returns_portfolio_itself():
     finally:
         m.close_incremental()
         portfolio.close()
+
+
+def test_incremental_solves_only_plan_new_pending_constraints(monkeypatch):
+    from hermax.model.compilation.presolve.planner import Facts
+
+    original = Facts.plan
+    calls = []
+
+    def plan(self, entries, *args, **kwargs):
+        calls.append(len(entries))
+        return original(self, entries, *args, **kwargs)
+
+    monkeypatch.setattr(Facts, "plan", plan)
+    m = Model()
+    x, y = m.int("x", 0, 8), m.int("y", 0, 8)
+    m &= x + y == 8
+    m.prepare()
+    count = len(calls)
+    assert count > 0
+    try:
+        for i in range(9):
+            assert m.solve(assumptions=[x == i]).ok
+        assert len(calls) == count
+        m &= x + 2 * y <= 10
+        assert m.solve().ok
+        assert len(calls) > count
+        count = len(calls)
+        assert not m.solve(assumptions=[x == 0]).ok
+        assert m.solve(assumptions=[x == 8]).ok
+        assert len(calls) == count
+    finally:
+        m.close_incremental()

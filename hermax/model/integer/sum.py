@@ -8,19 +8,13 @@ from hermax.encoder.pb_enc import EncType as PBEncType
 from hermax.internal import _encoding_policy as policy
 from hermax.internal.pb_normalize import reduce_count_bound
 from .views import binary_view_ready
-from .sum_choices import choose_sum_encoding, encode_direct, encode_tree
-from hermax.utils import _unary_merge_comparator_count
+from .sum_choices import _merge_clause_upper, choose_sum_encoding, encode_direct, encode_tree
 from ..expressions import ClauseGroup
+from ..variables import IntVar
 
 if TYPE_CHECKING:
     from ..core import Model
     from ..variables import IntVar
-
-
-def _merge_clause_upper(left: int, right: int, *, equality: bool) -> int:
-    comparisons = _unary_merge_comparator_count(left, right)
-    links = 2 * (left + right + 2) if equality else left + right + 1
-    return 6 * comparisons + links
 
 
 def sum_tree_exceeds_limit(widths) -> bool:
@@ -73,7 +67,6 @@ def physical_count_sum(items, bound):
     Native sum encoders consume x-lb, not x. Substituting a compact owner
     without shifting the bound changes the constraint's meaning.
     """
-    from ..variables import IntVar
 
     mapped = []
     for owner, coefficient in items:

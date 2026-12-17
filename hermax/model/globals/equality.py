@@ -3,7 +3,7 @@
 from numbers import Integral
 
 from ..compilation.circuit import ExactCircuit
-from ..expressions import Clause, ClauseGroup, _BooleanComposition
+from ..expressions import Clause, ClauseGroup, PBExpr, _BooleanComposition
 from .all_different import _supported_intervals, _intersections, filter_domains
 from .common import (
     _and_indicator,
@@ -15,13 +15,20 @@ from .common import (
     _or_indicator,
     _physical_value,
     _defer_global,
+    _permutation_facts,
 )
 from .counting import _prefer_value_columns, nvalue
+from ..compilation.presolve.native_metadata import GlobalFacts
+from ..compilation.presolve.kernels import Cardinality
 
 
 def all_equal(model, items):
     items = _integer_items(model, items)
-    return _defer_global(model, lambda: _lower_all_equal(model, items))
+
+    rows = tuple(PBExpr.from_item(a) == b for a, b in zip(items, items[1:]))
+    return _defer_global(
+        model, lambda: _lower_all_equal(model, items), facts=GlobalFacts(rows=rows, exact=True)
+    )
 
 
 def _lower_all_equal(model, items):
@@ -74,7 +81,13 @@ def inverse(model, forward, reverse):
     reverse = _integer_items(model, reverse)
     if len(forward) != len(reverse):
         raise ValueError("Inverse arrays must have the same length.")
-    return _defer_global(model, lambda: _lower_inverse(model, forward, reverse))
+
+    a, b = _permutation_facts(forward), _permutation_facts(reverse)
+    return _defer_global(
+        model,
+        lambda: _lower_inverse(model, forward, reverse),
+        facts=GlobalFacts(a.rows + b.rows, a.relations + b.relations),
+    )
 
 
 def _lower_inverse(model, forward, reverse):
@@ -142,7 +155,18 @@ def all_different_except(model, items, excluded=(0,)):
     if any(not isinstance(v, Integral) for v in excluded):
         raise TypeError("Excluded values must be integers.")
     excluded = frozenset(map(int, excluded))
-    return _defer_global(model, lambda: _lower_all_different_except(model, items, excluded))
+
+    # Values outside the declared domain cannot activate the exception.
+    mandatory = tuple(x for x in items if not any(x.lb <= v <= x.ub for v in excluded))
+
+    relations = ((mandatory, None),) if len(mandatory) >= 2 else ()
+    if len(mandatory) < len(items) and len(items) <= 64:
+        relations += ((items, Cardinality(tuple(sorted(excluded)), counted=False)),)
+    return _defer_global(
+        model,
+        lambda: _lower_all_different_except(model, items, excluded),
+        facts=GlobalFacts(relations=relations),
+    )
 
 
 def _lower_all_different_except(model, items, excluded):
@@ -202,7 +226,14 @@ def all_equal_except(model, items, excluded=(0,)):
     if len(items) < 2:
         return ClauseGroup(model, [])
     excluded_values = frozenset(map(int, excluded))
-    return _defer_global(model, lambda: _lower_all_equal_except(model, items, excluded_values))
+
+    mandatory = tuple(x for x in items if not any(x.lb <= v <= x.ub for v in excluded_values))
+    rows = tuple(PBExpr.from_item(a) == b for a, b in zip(mandatory, mandatory[1:]))
+    return _defer_global(
+        model,
+        lambda: _lower_all_equal_except(model, items, excluded_values),
+        facts=GlobalFacts(rows=rows),
+    )
 
 
 def _lower_all_equal_except(model, items, excluded_values):

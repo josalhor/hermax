@@ -4,6 +4,14 @@ from bisect import bisect_left
 from collections.abc import Sequence
 
 from ..expressions import Clause, ClauseGroup, PBExpr, Term
+from hermax.encoder._packed import _ModelPBAMOEnc, PBEnc
+from hermax.encoder.pbamo import (
+    _PreparedStructure,
+    _choose_portfolio_prepared,
+    EncType as PBAMOEncType,
+)
+from hermax.internal import _encoding_policy as policy
+from hermax.encoder.pb_enc import EncType as PBEncType
 
 
 class NoOrderThresholds(Sequence):
@@ -54,6 +62,7 @@ def aligned_power_of_two_slice(integer, divisor, *, remainder, name, force_binar
         return None
     name = model._reserve_name(name)
     model._reserve_container_name(name)
+    # IntVar imports this module to construct its primary representation.
     from ..variables import IntVar
 
     view = IntVar.__new__(IntVar)
@@ -226,10 +235,51 @@ def compile_pb(model, lhs, op, rhs):
     return compile_lowered_pb(model, model._lower_hard_pb(lhs), op, model._lower_hard_pb(rhs))
 
 
+def _mutex_candidate(model, normalized, top):
+    """Existing grouped PB encoder, on exact signed mutual-exclusion facts."""
+
+    literals, weights, cmp, bound = normalized.for_batch()
+    lits = [model._lit_to_dimacs(lit) for lit in literals]
+    groups = model._structure_facts.disjoint_mutex_partition(lits, model._intvar_eq_owner_by_litid)
+    if not groups:
+        return None
+    weights = list(weights)
+    by_lit = dict(zip(lits, weights))
+    capacity = sum(max(by_lit[lit] for lit in group) for group in groups)
+    structure = _PreparedStructure(groups, (), ())
+    if (cmp == "<=" and bound >= capacity) or (cmp == "==" and bound >= capacity):
+        # Extremal comparisons are exact cheap simplifications, independent
+        # of the ordinary encoder's numeric capacity limit.
+        if cmp == "<=":
+            return _ModelPBAMOEnc._constant_result(top, structure)
+        return _ModelPBAMOEnc._auto_eq_prepared(
+            lits=lits, weights=weights, bound=bound, top_id=top, structure=structure
+        )
+    # The existing portfolio deliberately avoids structured PB at high
+    # capacities. Never route those cases to the unbounded flat auto path.
+    if (
+        not _ModelPBAMOEnc._prefer_small_mdd(lits, structure, PBAMOEncType.best, ())
+        and _choose_portfolio_prepared(lits, weights, groups, bound, capacity) != "pbamo"
+    ):
+        return None
+    # The grouped route is optional. Bound its coarse state grid before
+    # allocating either candidate; large mixed rows keep the native encoder.
+    if policy.exceeds_limits(clauses=len(groups) * (min(bound, capacity) + 1)):
+        return None
+    if cmp == "==":
+        if policy.exceeds_limits(states=len(groups) * (bound + 1)):
+            return None
+        return _ModelPBAMOEnc._encode_grouped_eq(
+            lits=lits, weights=weights, groups=groups, bound=bound, top_id=top, emit_amo=False
+        )
+    return _ModelPBAMOEnc._auto_leq_prepared(
+        lits=lits, weights=weights, bound=bound, top_id=top, structure=structure
+    )
+
+
 def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     """Encode binary arithmetic, reusing an existing normalized comparison."""
-    from hermax.encoder._packed import PBEnc
-    from hermax.encoder.pb_enc import EncType
+    # The dispatcher uses this binary lowering service.
     from ..compilation.encoders import _EncoderDispatch
     from .affine import extract_integer_sum
 
@@ -257,25 +307,37 @@ def compile_lowered_pb(model, lhs, op, rhs, *, normalized=None):
     if reduced.truth is not None:
         return ClauseGroup._from_dimacs_trusted(model, [] if reduced.truth else [[]])
     model._reserve_bound_backend_ids()
+    top = model._top_id()
+    candidate = _mutex_candidate(model, normalized, top)
+    if candidate is not None and not len(candidate.clauses):
+        model._semantic.coverage["binary_mutex_comparisons"] += 1
+        return model._cnfplus_to_clausegroup(candidate)
     cnf = PBEnc.encode_prepared(
         [model._lit_to_dimacs(lit) for lit in normalized.literals],
         reduced.weights,
         reduced.bound,
         {"<=": "<", ">=": ">", "==": "="}[comparator],
-        model._top_id(),
-        EncType.bounded,
+        top,
+        PBEncType.bounded,
     )
+    path = "bounded"
+    if (
+        candidate is not None
+        and candidate.nv <= cnf.nv
+        and len(candidate.clauses) < len(cnf.clauses)
+    ):
+        cnf, path = candidate, "mutex"
+        model._semantic.coverage["binary_mutex_comparisons"] += 1
     model._debug(
-        model.DEBUG_COMPILE, f"encode path=binary_int_bounded op={op} clauses={len(cnf.clauses)}"
+        model.DEBUG_COMPILE, f"encode path=binary_int_{path} op={op} clauses={len(cnf.clauses)}"
     )
     return model._cnfplus_to_clausegroup(cnf)
 
 
 def reify_order(left, right, offset, out):
     """Exact reification of a binary-primary order relation."""
+    # The dispatcher uses this binary lowering service.
     from ..compilation.encoders import _EncoderDispatch
-    from hermax.encoder._packed import PBEnc
-    from hermax.encoder.pb_enc import EncType
 
     direct = order_relation(left, right, -offset, indicator=out)
     if direct is not None:
@@ -300,7 +362,7 @@ def reify_order(left, right, offset, out):
             bound,
             "<",
             model._top_id(),
-            EncType.bounded,
+            PBEncType.bounded,
             conditions=(model._lit_to_dimacs(flag),),
         )
         groups.append(model._cnfplus_to_clausegroup(cnf))

@@ -114,9 +114,9 @@ The aggregate helpers:
 * ``running_max(name=None)``
 * ``running_min(name=None)``
 
-return **lazy derived integer expressions**. They do not change the model.
+These return **lazy derived integer expressions**.
 
-Use :class:`~hermax.model.Model` methods for explicit eager materialization:
+Use :class:`~hermax.model.Model` methods to explicitly define a derived integer:
 
 * ``model.max(vec_or_items, name=None)``
 * ``model.min(vec_or_items, name=None)``
@@ -128,7 +128,7 @@ These methods also accept plain ``list``/``tuple`` of ``IntVar``.
 Running Prefix
 --------------
 
-``IntVector.running_max()`` and ``IntVector.running_min()`` return **materialized**
+``IntVector.running_max()`` and ``IntVector.running_min()`` return vectors of 
 prefix aggregates:
 
 .. math::
@@ -176,10 +176,8 @@ The ``bipartite`` backend requires:
 Min/Max Aggregates
 ---------------------------------
 
-``IntVector.max()`` / ``IntVector.min()`` are lazy wrappers. The actual ladder
-encoding is built by ``model.max(...)`` / ``model.min(...)`` when the aggregate
-is materialized (for example in ``model &= ...`` or in a PB
-constraint during Stage 2 compilation).
+``IntVector.max()`` / ``IntVector.min()`` are lazy expression wrappers.
+``model.max(...)`` / ``model.min(...)`` define derived integers directly.
 
 If ``t_k`` denotes the threshold predicate ``(x >= k)``, then:
 
@@ -220,8 +218,8 @@ One-Sided Bounds
 ----------------
 
 ``IntVector.upper_bound()`` / ``IntVector.lower_bound()`` are lazy wrappers.
-The eager implementations are ``model.upper_bound(...)`` and
-``model.lower_bound(...)``, which build a fresh integer variable with only one
+The explicit definition methods are ``model.upper_bound(...)`` and
+``model.lower_bound(...)``, which define an integer variable with only one
 direction of the aggregate relation:
 
 .. math::

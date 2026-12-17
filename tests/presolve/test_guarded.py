@@ -1,10 +1,11 @@
 """Fast deterministic tests for scoped guard intake and bounded selection."""
+
 import unittest
 from itertools import product
 from types import SimpleNamespace
 
-from test_arithmetic import Domain, eq
-from _presolve_test_target.partition import AnalysisPolicy, infer
+from test_arithmetic import infer, Domain, eq
+from _presolve_test_target.guarded import AnalysisPolicy
 from _presolve_test_target.guarded import GuardedIndex
 
 
@@ -32,10 +33,15 @@ class GuardedTests(unittest.TestCase):
         self.assertEqual(len(selection.rows), 3)
         self.assertEqual(len(index.rows), 2)  # planning cannot commit anything
         domains = [Domain(1, 5), Domain(-5, 5)] + [Domain(0, 1)] * 3
-        result = infer(domains, [pending[-1].row], eos=selection.groups, guarded=selection.rows,
-                       policy=AnalysisPolicy(cover=False, lattice=False))
+        result = infer(
+            domains,
+            [pending[-1].row],
+            eos=selection.groups,
+            guarded=selection.rows,
+            policy=AnalysisPolicy(cover=False, lattice=False),
+        )
         self.assertFalse(result.conflict)
-        self.assertGreater(result.stats.get('partition_blocks', 0), 0)
+        self.assertGreater(result.stats.get("partition_blocks", 0), 0)
         self.assertEqual(tuple(d.lo for d in result.domains[2:]), (0, 0, 0))
         self.assertEqual(tuple(d.hi for d in result.domains[2:]), (0, 0, 0))
         for w in product(range(1, 6), range(-5, 6), (0, 1), (0, 1), (0, 1)):
@@ -85,14 +91,17 @@ class GuardedTests(unittest.TestCase):
                 facts.atom(d)
             policy = Policy(guarded_partitions=True, algebra=True, finite=True)
             session = Session(facts, policy, eager=eager)
+
             def flush():
                 selection = facts.guarded.select(
                     (e for e, _ in session.pending), self.groups_for, self.resolve, work=500
                 )
                 return session.flush(
                     lambda plan, payloads: None,
-                    exact_one_groups=selection.groups, guarded_rows=selection.rows,
+                    exact_one_groups=selection.groups,
+                    guarded_rows=selection.rows,
                 )
+
             for guard, row in zip(self.guards, self.rows):
                 session.post(Entry(row, hard=False, guard=guard), None)
                 if eager:
@@ -113,8 +122,10 @@ class GuardedTests(unittest.TestCase):
             facts.atom(d)
         session = Session(facts, Policy(guarded_partitions=True))
         session.post(Entry(self.rows[0], hard=False, guard=self.guards[0]), None)
+
         def fail(plan, payloads):
             raise RuntimeError("emitter failed")
+
         with self.assertRaises(RuntimeError):
             session.flush(fail)
         self.assertTrue(session.poisoned)

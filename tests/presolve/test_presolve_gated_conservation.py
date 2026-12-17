@@ -4,7 +4,7 @@ from itertools import product
 
 import pytest
 
-from hermax.model.compilation.presolve.affine_batch import gated_conservation
+from hermax.model.compilation.presolve.guarded import gated_conservation
 from hermax.model.compilation.presolve.engine import Row
 from hermax.model.compilation.presolve.planner import Entry
 
@@ -27,14 +27,16 @@ def premises(active=1):
 def test_gated_conservation_is_implied_for_all_assignments(active):
     entries = premises(active)
     rows, _ = gated_conservation(entries, {0, 1, 2, 3}, {4})
-    assert rows == (Row.make(
-        [(2, 1), (3, 2), (4, -3 if active else 3)],
-        0 if active else 3, 0 if active else 3,
-    ),)
+    assert rows == (
+        Row.make(
+            [(2, 1), (3, 2), (4, -3 if active else 3)],
+            0 if active else 3,
+            0 if active else 3,
+        ),
+    )
     count = 0
     for values in product(range(4), range(4), range(4), range(4), range(2)):
-        if all(e.row.holds(values) for e in entries
-               if e.hard or values[e.guard[0]] == e.guard[1]):
+        if all(e.row.holds(values) for e in entries if e.hard or values[e.guard[0]] == e.guard[1]):
             count += 1
             assert all(r.holds(values) for r in rows)
     assert count > 0

@@ -1,18 +1,47 @@
 """Native semantic descriptors and trusted producer metadata."""
 
+from dataclasses import dataclass
+
 from ...expressions import (
-    _ReifiableClauseGroup, _realized_group, _negated_formula, _snapshot_formula,
+    _ReifiableClauseGroup,
+    _realized_group,
+    _negated_formula,
+    _snapshot_formula,
 )
 
 
-class SemanticGlobal(_ReifiableClauseGroup):
-    """Trusted deferred global builder; opaque to arithmetic inference."""
+@dataclass(frozen=True, slots=True)
+class GlobalFacts:
+    """Trusted consequences of the positive hard constraint.
 
-    __slots__ = ("_posting_factory",)
+    Rows are ordinary immutable affine comparisons. Relations are
+    (integer owners, relation descriptor): tuples, AllDifferent (None),
+    cardinality bounds or a layered language.
+    These are analysis premises, not additional enforcement payloads.
+    """
+
+    rows: tuple = ()
+    relations: tuple = ()
+    exact: bool = False  # conjunction of all supplied facts is equivalent
+
+
+class SemanticGlobal(_ReifiableClauseGroup):
+    """Deferred enforcement with optional positive-hard semantic facts."""
+
+    __slots__ = ("_posting_factory", "_facts", "_facts_valid")
     _semantic_native = True
 
+    def __init__(self, model, positive, negative, *, iff_builder=None, facts=None, valid=None):
+        super().__init__(model, positive, negative, iff_builder=iff_builder)
+        self._facts, self._facts_valid = facts or GlobalFacts(), valid
+
+    def facts(self):
+        if self._negative is None or (self._facts_valid is not None and not self._facts_valid()):
+            return GlobalFacts()
+        return self._facts
+
     @classmethod
-    def from_factory(cls, model, factory):
+    def from_factory(cls, model, factory, *, facts=None):
         # Both polarities share one encoding plan. A factory is consumed only
         # at a clause observation or at the normal compilation barrier.
         cache = []
@@ -27,6 +56,7 @@ class SemanticGlobal(_ReifiableClauseGroup):
             lambda: _realized_group(relation()),
             lambda: _realized_group(_negated_formula(relation())),
             iff_builder=lambda flag: relation().iff(flag),
+            facts=facts,
         )
         result._posting_factory = relation
         return result
@@ -61,54 +91,47 @@ class SemanticGlobal(_ReifiableClauseGroup):
         return self._preserve_deferred(super().iff(indicator))
 
 
-class SemanticAffineGlobal(SemanticGlobal):
-    """An exact positive global with known unconditional affine consequences.
-
-    Guarding, complementing or reifying it deliberately discards these
-    consequences. The native builder remains responsible for enforcement.
-    """
-
-    __slots__ = ("_arithmetic_rows",)
-
-    def __init__(self, model, positive, negative, rows):
-        super().__init__(model, positive, negative)
-        self._arithmetic_rows = tuple(rows)
-
-
-class SemanticDistinct(SemanticGlobal):
-    __slots__ = ("_arithmetic_items", "_arithmetic_owner")
-
-    def __init__(self, model, positive, negative, items):
-        super().__init__(model, positive, negative)
-        self._arithmetic_items = tuple(items)
-        bound_owner = getattr(positive, "__self__", None)
-        self._arithmetic_owner = bound_owner if bound_owner is not None else positive
-
-    def _arithmetic_valid(self):
-        current = getattr(self._arithmetic_owner, "_items", ())
-        return len(current) == len(self._arithmetic_items) and all(
-            a is b for a, b in zip(current, self._arithmetic_items)
-        )
-
 _NEGATE = {"==": "!=", "!=": "==", "<=": ">", "<": ">=", ">=": "<", ">": "<="}
 
 
-def plain_affine(comparison):
-    """Only immutable plain integer operands and exact integral Boolean terms."""
-    from ...variables import IntVar
+def plain_terms(comparison, model, IntVar, *, strict=False):
+    """Extract signed integral terms without realizing any representation.
 
-    sides = (comparison._lhs, comparison._rhs)
+    Strict capture preserves foreign-owner errors; metadata recognition
+    merely rejects the same unsupported shape. Raw multiplicity is retained.
+    """
+    if comparison._op not in _NEGATE:
+        return None
+    bt, it, constant = [], [], 0
+    for side, sign in ((comparison._lhs, 1), (comparison._rhs, -1)):
+        if type(side.constant) is not int:
+            return None
+        constant += sign * side.constant
+        for a, x in side.int_terms:
+            if type(a) is not int or type(x) is not IntVar or x._is_view:
+                return None
+            if x._model is not model:
+                if strict:
+                    raise ValueError("foreign integer owner")
+                return None
+            if a:
+                it.append((sign * a, x))
+        for t in side.terms:
+            if type(t.coefficient) is not int:
+                return None
+            if t.literal._model is not model:
+                if strict:
+                    raise ValueError("foreign literal")
+                return None
+            if t.coefficient:
+                bt.append((sign * t.coefficient, t.literal))
+    return bt, it, constant
+
+
+def plain_affine(comparison, IntVar):
     return (
-        comparison._op in _NEGATE
-        and any(side.int_terms for side in sides)
-        and all(
-            type(side.constant) is int
-            and all(type(w) is int and type(x) is IntVar and not x._is_view
-                    and x._model is comparison._model for w, x in side.int_terms)
-            and all(type(t.coefficient) is int and t.literal._model is comparison._model
-                    for t in side.terms)
-            for side in sides
-        )
+        any(side.int_terms for side in (comparison._lhs, comparison._rhs))
+        and plain_terms(comparison, comparison._model, IntVar) is not None
     )
 
 
@@ -187,7 +210,10 @@ class SemanticReification(_ReifiableClauseGroup):
             return a._compile_clauses() & b._compile_clauses()
 
         def negative():
-            return comparison.only_if(~indicator)._compile_clauses() & inverse.only_if(indicator)._compile_clauses()
+            return (
+                comparison.only_if(~indicator)._compile_clauses()
+                & inverse.only_if(indicator)._compile_clauses()
+            )
 
         super().__init__(comparison._model, positive, negative)
 

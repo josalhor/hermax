@@ -27,24 +27,26 @@ The modelling API has three main layers:
    * ``model.tier_obj.set_lexicographic(...)`` for lexicographic (tiered) objectives
    * ``model.to_cnf()``, ``model.to_wcnf()``, ``model.solve()``
 
-Eager vs. lazy evaluation
------------------------------------------
+Lazy compilation and preprocessing
+----------------------------------
 
-The API is immediate, but compilation can be delayed:
+Since version 1.4, the model compiler is lazy by default. Posting a constraint
+records its meaning and defers encodings until solving.
 
-* Boolean operators produce clauses/groups immediately.
-* PB comparisons produce a **lazy** :class:`hermax.model.PBConstraint`. It is
-  compiled when needed, such as during export or solve.
+Use ``model.set_eager_compilation(True)`` for explicit eager scheduling.
+It uses the same compiler with smaller batches and fewer opportunities for
+joint reasoning. For the distinction between compiling, loading and searching,
+see :ref:`model-compilation-lifecycle`.
 
-This preserves PB metadata for operations such as ``PB.implies(literal)``.
+Use ``model.set_preprocessing(False)`` to disable semantic batch preprocessing
+independently of eager scheduling. Local encoding simplifications remain
+enabled, and already compiled representations are unchanged.
 
 Strict compilation boundaries
 -----------------------------
 
-Use ``model.set_strict_compilation(True)`` or set the environment variable
-``HERMAX_STRICT_COMPILATION=1`` before constructing models to detect accidental
-integer materialization during symbolic intake. This diagnostic is opt-in while
-the compiler transitions to strict scheduling.
+Compilation boundaries are enforced unconditionally. Lazy mode rejects
+accidental integer or native encoding materialization during symbolic intake.
 
 The model grants reentrant compilation permission at ``compile()``,
 ``prepare()``, ``solve()``, ``to_cnf()``, and ``to_wcnf()``. Eager mode
@@ -66,10 +68,6 @@ use the internal lowering methods instead. Symbolic Boolean literals, small
 Boolean clause groups, and symbolic derived-value definitions remain legal
 during intake. The guard does not measure encoding size or prove optimal
 representation selection inside an authorized compilation scope.
-
-To exercise strict scheduling across generated models::
-
-    HERMAX_STRICT_COMPILATION=1 pytest tests/model/test_compiler_fuzz.py -q --tb=short
 
 Mutability contract
 -------------------

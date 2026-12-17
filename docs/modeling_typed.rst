@@ -68,7 +68,8 @@ Create a bounded integer in range ``[lb, ub]``:
    x = model.int("x", lb=0, ub=10)
 
 Integers use order encoding for domains with fewer than 64 values and binary
-encoding otherwise.
+encoding otherwise. Preprocessing may narrow the domain before this selection.
+
 Examples:
 
 * ``lb=0, ub=10`` -> values ``0..10``
@@ -350,8 +351,8 @@ signed domains:
 
    Products can introduce substantial circuits. MaxSAT is not the best domain to express non linearities. You are warned if you use this feature.
 
-``model.abs(expr)`` materializes the exact absolute value. Python's
-``abs(expr)`` is its lazy equivalent:
+``model.abs(expr)`` defines an exact derived integer. Python's
+``abs(expr)`` returns a lazy expression with the same value:
 
 .. code-block:: python
 
@@ -372,14 +373,12 @@ Constant division via ``//``
 ``x // d`` returns a **lazy derived integer expression** (``DivExpr``). It does
 not mutate the model immediately.
 
-If you want the explicit eager API, use:
+You can also do:
 
 .. code-block:: python
 
    q = model.floor_div(x, 10)
 
-Both forms are equivalent. The lazy form is realized when used in a constraint,
-objective, or PB expression.
 
 Why it is fast
 ^^^^^^^^^^^^^^^^
@@ -390,8 +389,7 @@ For positive ``d``, if ``q = x // d``, then for every quotient threshold ``m``:
 
    q_{\ge m} \;\leftrightarrow\; x_{\ge m \cdot d}
 
-The model uses direct threshold equivalences, without PB or cardinality
-encoders.
+The compiler can use direct threshold equivalences for order encodings.
 Divisors must be strictly positive integers.
 
 Constant remainder via ``%``

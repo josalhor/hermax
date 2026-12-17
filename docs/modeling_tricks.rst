@@ -4,7 +4,7 @@ Modelling Tricks
 Scalar and Pairwise Tricks
 ----------------------------------------
 
-These use threshold literals.
+These describe fast paths using threshold literals.
 
 * ``IntVar == IntVar``:
   threshold-wise equivalence, linear in domain width.
@@ -41,8 +41,8 @@ Aggregates and Prefix Patterns
 These avoid generic arithmetic encodings.
 
 * ``IntVector.max()`` / ``IntVector.min()`` (lazy wrappers) and
-  ``Model.max(...)`` / ``Model.min(...)`` (eager):
-  threshold-wise OR/AND.
+  ``Model.max(...)`` / ``Model.min(...)`` (explicit derived integers):
+  threshold-wise OR/AND for order encodings.
 
 * ``IntVector.upper_bound()`` / ``lower_bound()``:
   one-sided aggregate bounds, cheaper than exact ``max/min`` when only one

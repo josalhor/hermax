@@ -1,16 +1,16 @@
 from __future__ import annotations
 from bisect import bisect_left
+from itertools import chain
 import math
 import warnings
 from copy import copy
 from dataclasses import dataclass
 from operator import eq, ge, gt, le, lt, ne
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Optional, Sequence, TYPE_CHECKING, Any, cast
 from hermax.utils import batcher_odd_even_unary_add_network
 from hermax.internal._clause_storage import ClauseStorage as _ClauseStorage
 from .compilation.boundary import clause_inspection
 
-from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from .core import Model
@@ -344,7 +344,11 @@ class ClauseGroup:
             result.append((flag, *witnesses))
             return ClauseGroup._from_dimacs_trusted(self._model, result)
 
-        return _ReifiableClauseGroup(self._model, build, lambda: self.iff(~indicator)._realize())
+        result = _ReifiableClauseGroup(
+            self._model, build, lambda: source.iff(~indicator)._realize()
+        )
+        result._semantic_deferred = _requires_deferred_dependencies(source, indicator)
+        return result
 
     def __and__(self, other):
         if isinstance(other, _Reifiable):
@@ -355,8 +359,9 @@ class ClauseGroup:
             # Preserve its builder rather than merging that empty storage.
             left, right = map(_snapshot_formula, (self, other))
             return DeferredClauseGroup(
-                self._model, lambda: left & right._realize(),
-                semantic_deferred=_requires_semantic_barrier(right),
+                self._model,
+                lambda: left & right._realize(),
+                semantic_deferred=_requires_deferred_dependencies(left, right),
             )
         if isinstance(other, Literal):
             _ensure_same_model_pair_fast(self, other)
@@ -407,7 +412,8 @@ class ClauseGroup:
             _ensure_same_model_pair_fast(self, other)
             # In-place mutation has no wrapper object through which to retain
             # deferred work, so materialize the supplied constraint now.
-            other = other._realize()
+            with self._model._compilation_context():
+                other = _realized_group(other)
         if isinstance(other, Literal):
             _ensure_same_model_pair_fast(self, other)
             self._clauses.append((self._model._lit_to_dimacs(other),))
@@ -433,9 +439,9 @@ class ClauseGroup:
 class DeferredClauseGroup(ClauseGroup):
     """Clause-group shaped wrapper that compiles only when consumed.
 
-    This preserves the builder-side API boundary: constructing a derived
-    constraint should not allocate helper variables or clauses until the user
-    actually commits it to the model (for example via ``model &= ...``).
+    Constructing a derived constraint does not run its builder. Symbolic
+    integer constraints are normally lowered at a compilation boundary;
+    explicit inspection and eager mode may realize them earlier.
     """
 
     __slots__ = ("_builder", "_compiled", "_semantic_deferred")
@@ -477,8 +483,9 @@ class DeferredClauseGroup(ClauseGroup):
         _ensure_same_model_pair_fast(self, condition)
         source = _snapshot_formula(self)
         return DeferredClauseGroup(
-            self._model, lambda: source._realize().only_if(condition),
-            semantic_deferred=_requires_semantic_barrier(source),
+            self._model,
+            lambda: source._realize().only_if(condition),
+            semantic_deferred=_requires_deferred_dependencies(source, condition),
         )
 
     def implies(self, target):
@@ -493,13 +500,14 @@ class DeferredClauseGroup(ClauseGroup):
             operand = _snapshot_formula(other)
             if isinstance(operand, DeferredClauseGroup):
                 return DeferredClauseGroup(
-                    self._model, lambda: source._realize() & operand._realize(),
-                    semantic_deferred=(_requires_semantic_barrier(source)
-                                       or _requires_semantic_barrier(operand)),
+                    self._model,
+                    lambda: source._realize() & operand._realize(),
+                    semantic_deferred=_requires_deferred_dependencies(source, operand),
                 )
             return DeferredClauseGroup(
-                self._model, lambda: source._realize() & operand,
-                semantic_deferred=_requires_semantic_barrier(source),
+                self._model,
+                lambda: source._realize() & operand,
+                semantic_deferred=_requires_deferred_dependencies(source, operand),
             )
         return NotImplemented
 
@@ -512,7 +520,7 @@ class DeferredClauseGroup(ClauseGroup):
             raise TypeError(
                 "ClauseGroup.extend() requires keyword argument inplace=True to mutate."
             )
-        group = self._realize()._copy()
+        group = _realized_group(self)._copy()
         group.extend(other, inplace=True)
         self._compiled = group
         self._clauses = group._clauses
@@ -569,12 +577,15 @@ class _Reifiable:
         if not isinstance(condition, Literal):
             raise _detection_error()
         _ensure_same_model_pair_fast(self, condition)
-        # The next class in the MRO supplies the positive clause encoding.
-        positive = super().only_if(condition)  # type: ignore[misc]
+        # Both polarities must refer to the same immutable snapshot, even
+        # if the caller subsequently extends the original relation.
+        source = _snapshot_formula(self)
+        positive = super(_Reifiable, source).only_if(condition)
         return _semantic_group(
-            self,
+            source,
             lambda: positive,
-            lambda: self._negated() & condition,
+            lambda: source._negated() & condition,
+            condition,
         )
 
     def implies(self, target: "Literal") -> ClauseGroup:
@@ -583,10 +594,12 @@ class _Reifiable:
             raise _detection_error()
         _ensure_same_model_pair_fast(self, target)
         self._validate_reification()
+        source = _snapshot_formula(self)
         return _semantic_group(
-            self,
-            lambda: self._negated().only_if(~target),
-            lambda: self.only_if(~target) & ~target,
+            source,
+            lambda: source._negated().only_if(~target),
+            lambda: _realized_group(source) & ~target,
+            target,
         )
 
     def iff(self, indicator: "Literal") -> _ReifiableClauseGroup:
@@ -621,6 +634,7 @@ class _ReifiableClauseGroup(_Reifiable, DeferredClauseGroup):
             self,
             lambda: _realized_group(build(indicator)),
             lambda: _realized_group(build(~indicator)),
+            indicator,
         )
 
     def _validate_reification(self) -> None:
@@ -663,27 +677,73 @@ class _ExplicitConjoinedClauseGroup(_ConjoinedClauseGroup, _BooleanComposition):
     __slots__ = ()
 
 
+def _cached_formula(formula):
+    """Follow already-published encodings without invoking any builder."""
+    while (
+        isinstance(formula, (DeferredClauseGroup, PBConstraint)) and formula._compiled is not None
+    ):
+        formula = formula._compiled
+    return formula
+
+
 def _requires_semantic_barrier(formula):
     """A pending native descriptor can introduce integers even in a compiled model."""
+    formula = _cached_formula(formula)
     if isinstance(formula, PBConstraint):
         return formula._compiled is None and bool(formula._lhs.int_terms or formula._rhs.int_terms)
-    return (isinstance(formula, DeferredClauseGroup) and formula._compiled is None
-            and formula._semantic_deferred)
+    return (
+        isinstance(formula, DeferredClauseGroup)
+        and formula._compiled is None
+        and formula._semantic_deferred
+    )
+
+
+def _requires_deferred_dependencies(*formulas):
+    """Detect semantic work hidden behind Boolean operands of a builder.
+
+    Do not call this from the definition registry's graph walk: that walk
+    already follows raw clauses, and recursive dependency tests could cycle.
+    Raw rows are read without invoking builders or physical inspection.
+    """
+    for formula in formulas:
+        formula = _cached_formula(formula)
+        if _requires_semantic_barrier(formula):
+            return True
+        if isinstance(formula, PBConstraint):
+            ids = chain(
+                (t.literal.id for side in (formula._lhs, formula._rhs) for t in side.terms),
+                (lit.id for lit in formula._conditions),
+            )
+        elif isinstance(formula, Literal):
+            ids = (formula.id,)
+        elif isinstance(formula, Clause):
+            ids = formula.dimacs
+        elif isinstance(formula, ClauseGroup):
+            ids = (d for row in formula._clauses for d in row)
+        else:
+            continue
+        if formula._model._definitions.requires_compilation(ids):
+            return True
+    return False
 
 
 def _requires_native_reification(formula):
-    return (isinstance(formula, IntRelation)
-            or (isinstance(formula, DeferredClauseGroup) and formula._semantic_deferred)
-            or _requires_semantic_barrier(formula))
+    return (
+        isinstance(formula, IntRelation)
+        or (isinstance(formula, DeferredClauseGroup) and formula._semantic_deferred)
+        or _requires_semantic_barrier(formula)
+    )
 
 
-def _semantic_group(source, positive, negative):
+def _semantic_group(source, positive, negative, *dependencies):
     group_type = (
         _BooleanComposition if isinstance(source, _BooleanComposition) else _ReifiableClauseGroup
     )
     result = group_type(source._model, positive, negative)
     # A cached positive encoding does not imply its complement is compiled.
-    result._semantic_deferred = _requires_native_reification(source)
+    result._semantic_deferred = _requires_native_reification(
+        source
+    ) or _requires_deferred_dependencies(source, *dependencies)
     return result
 
 
@@ -769,7 +829,9 @@ def _semantic_and(left, right) -> _ReifiableClauseGroup:
         else _ConjoinedClauseGroup
     )
     result = group_type(model, operands, positive, negative)
-    result._semantic_deferred = any(map(_requires_native_reification, operands))
+    result._semantic_deferred = any(
+        map(_requires_native_reification, operands)
+    ) or _requires_deferred_dependencies(*operands)
     return result
 
 
@@ -949,8 +1011,9 @@ class Clause:
             # See ClauseGroup.__and__: retain pending deferred work.
             left, right = map(_snapshot_formula, (self, other))
             return DeferredClauseGroup(
-                self._model, lambda: left & right._realize(),
-                semantic_deferred=_requires_semantic_barrier(right),
+                self._model,
+                lambda: left & right._realize(),
+                semantic_deferred=_requires_deferred_dependencies(left, right),
             )
         if isinstance(other, Literal):
             _ensure_same_model_pair_fast(self, other)
@@ -1007,7 +1070,7 @@ class Clause:
                 return target.iff(value) & ~value & source
 
             result = _ReifiableClauseGroup(self._model, positive, negative)
-            result._semantic_deferred = _requires_semantic_barrier(target)
+            result._semantic_deferred = _requires_deferred_dependencies(source, target)
             return result
         # (a | b) -> X  == (a -> X) & (b -> X)
         parts: list[Clause] = []
@@ -2386,7 +2449,7 @@ class PBConstraint:
             ),
             lambda: self._compile_clauses() & ~target,
         )
-        result._semantic_deferred = _requires_semantic_barrier(self)
+        result._semantic_deferred = _requires_deferred_dependencies(self, target)
         return result
 
     def iff(self, indicator: Literal) -> _ReifiableClauseGroup:
@@ -2410,7 +2473,7 @@ class PBConstraint:
         ):
             from .compilation.presolve.native_metadata import SemanticReification, plain_affine
 
-            if plain_affine(self):
+            if plain_affine(self, IntVar):
                 return SemanticReification(self, indicator)
         positive = self.only_if(indicator)
         comparison = self._derive(self._op)
@@ -2423,14 +2486,19 @@ class PBConstraint:
             result = positive._compile_clauses()
             for condition in self._conditions:
                 result = result & condition.only_if(~indicator)
-            reverse = negative._compile_clauses() if isinstance(negative, PBConstraint) else negative
+            reverse = (
+                negative._compile_clauses() if isinstance(negative, PBConstraint) else negative
+            )
             return result & reverse
 
         group_type = _ReifiableClauseGroup
         if not semantic.active and (self._lhs.int_terms or self._rhs.int_terms):
             from .compilation.presolve.native_metadata import SemanticGlobal
+
             group_type = SemanticGlobal
-        return group_type(self._model, build, lambda: self.iff(~indicator)._realize())
+        result = group_type(self._model, build, lambda: self.iff(~indicator)._realize())
+        result._semantic_deferred |= _requires_deferred_dependencies(positive)
+        return result
 
     @clause_inspection
     def clauses(self) -> ClauseGroup:

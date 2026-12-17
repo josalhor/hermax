@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from pysat.solvers import Solver as PySATSolver
 
 from hermax.core.interrupt_recovery import InterruptRecovery
-from hermax.core.ipamir_solver_interface import IPAMIRSolver
+from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.incremental import CoreTrail as DefaultMaxSATSolver
 from hermax.internal.pysat_execution import solve_pysat_with_time_limit
 from .result import SolveResult
@@ -427,7 +427,6 @@ class _IncrementalCoordinator:
         time_limit: Optional[float],
     ) -> SolveResult:
         """Solve using current incremental state, binding backend if needed."""
-        from hermax.core.ipamir_solver_interface import is_feasible
 
         m = self._model
         assumptions_dimacs = m._coerce_assumptions(assumptions)
@@ -478,7 +477,6 @@ class _IncrementalCoordinator:
 def _map_ipamir_status_to_model_status(status) -> str:
     """Map Hermax/IPAMIR solver statuses to :class:`SolveResult` status strings."""
     # Local import to avoid importing the MaxSAT wrapper stack during module import.
-    from hermax.core.ipamir_solver_interface import SolveStatus
 
     if status == SolveStatus.OPTIMUM:
         return "optimum"

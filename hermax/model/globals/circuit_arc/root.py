@@ -13,6 +13,8 @@ from .linear_graph import (
     dominators_from_buckets as _strict_dominators_from_buckets,
 )
 
+from ...compilation.presolve.kernels import components as _components
+
 DEFAULT_WORK_FACTOR = 8
 
 
@@ -38,45 +40,6 @@ def _dfs(graph, root=0):
             order.append(v)
             stack.append((v, iter(graph[v])))
     return parent, order, finished
-
-
-def _components(graph, reverse, excluded=-1):
-    """Iterative Kosaraju, topological order, optionally skip a vertex."""
-    n = len(graph)
-    seen = bytearray(n)
-    if excluded >= 0:
-        seen[excluded] = 1
-    finished = []
-    for u in range(n):
-        if seen[u]:
-            continue
-        seen[u] = 1
-        stack = [(u, iter(graph[u]))]
-        while stack:
-            v, it = stack[-1]
-            w = next(it, None)
-            if w is None:
-                stack.pop()
-                finished.append(v)
-            elif not seen[w]:
-                seen[w] = 1
-                stack.append((w, iter(graph[w])))
-    seen = bytearray(n)
-    if excluded >= 0:
-        seen[excluded] = 1
-    result = []
-    for u in reversed(finished):
-        if seen[u]:
-            continue
-        group = [u]
-        seen[u] = 1
-        for v in group:
-            for w in reverse[v]:
-                if not seen[w]:
-                    seen[w] = 1
-                    group.append(w)
-        result.append(group)
-    return result
 
 
 def _tree(parent, root=0):

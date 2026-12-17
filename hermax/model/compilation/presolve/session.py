@@ -1,7 +1,7 @@
 """Single semantic posting pipeline with eager and lazy barriers.
 
-The emitter is intentionally supplied by the backend. In production, continue to
-use the existing encoder dispatcher for all retained non-order constraints.
+The planner selects sound simplifications; the emitter enforces the retained
+constraints before the session publishes committed facts.
 """
 
 from .planner import Facts, Policy
@@ -28,7 +28,19 @@ class Session:
         if self.eager and emitter is not None:
             return self.flush(emitter)
 
-    def flush(self, emitter, *, baseline_mask=None, exact_one_groups=(), guarded_rows=(), pending_distinct=()):
+    def flush(
+        self,
+        emitter,
+        *,
+        baseline_mask=None,
+        exact_one_groups=(),
+        guarded_rows=(),
+        pending_relations=(),
+        global_candidates=(),
+        families=None,
+        family_owners=None,
+        preprocess=True,
+    ):
         """emitter(plan,payloads) must finish enforcement, or raise. Never replay a
         partially emitted batch. Planning exceptions leave the original queue.
         Native caller may implement an actual transaction instead of poisoning.
@@ -39,19 +51,27 @@ class Session:
         if not self.pending:
             return None
         snapshot = tuple(self.pending)
-        plan = self.facts.plan(
-            [e for e, _ in snapshot],
-            self.policy,
-            eager=self.eager,
-            baseline_mask=baseline_mask,
-            exact_one_groups=exact_one_groups,
-            guarded_rows=guarded_rows,
-            pending_distinct=pending_distinct,
+        plan = (
+            self.facts.plan(
+                [e for e, _ in snapshot],
+                self.policy,
+                eager=self.eager,
+                baseline_mask=baseline_mask,
+                exact_one_groups=exact_one_groups,
+                guarded_rows=guarded_rows,
+                pending_relations=pending_relations,
+                global_candidates=global_candidates,
+                families=families,
+                family_owners=family_owners,
+            )
+            if preprocess
+            else None
         )
         self.active = True
         try:
             emitter(plan, tuple(p for _, p in snapshot))
-            self.facts.commit(plan)
+            if plan is not None:
+                self.facts.commit(plan)
         except BaseException:
             self.poisoned = True
             raise

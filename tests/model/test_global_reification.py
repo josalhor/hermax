@@ -328,8 +328,21 @@ def test_in_place_extension_cannot_silently_change_a_pending_reification(mode):
     g = model.table([a, b], allowed=[(True, False), (False, True)])
     connected = getattr(g, mode)(indicator)
     g.extend(Clause(model, [a]), inplace=True)
+    # Already constructed reifications retain the original XOR relation.
+    # New reifications of the mutated global remain invalid.
     with pytest.raises(TypeError):
-        model &= connected
+        g.iff(indicator)
+    model &= connected
+    try:
+        for av, bv, flag in itertools.product((False, True), repeat=3):
+            original = av != bv
+            expected = (flag == original) if mode == "iff" else (not original or flag)
+            result = model.solve(
+                assumptions=[a if av else ~a, b if bv else ~b, indicator if flag else ~indicator]
+            )
+            assert result.ok == expected
+    finally:
+        model.close_incremental()
 
 
 def test_table_reverse_direction_adds_no_row_selectors():

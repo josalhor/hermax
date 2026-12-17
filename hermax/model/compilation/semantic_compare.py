@@ -6,7 +6,7 @@ Planning allocates no SAT variables and emits no clauses.
 """
 
 from dataclasses import dataclass
-from math import gcd
+from .presolve.kernels import linear_congruence, align_interval, isolate, combine_owned
 from operator import le, lt, ge, gt, eq, ne
 
 from ..expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
@@ -180,12 +180,19 @@ class DirectLadderPlan(_ComparisonPlan):
             return ShiftedOrderPlan(x, y, self.target, op).emit(model)
         lo = max(x.lb, y.lb + self.target)
         hi = min(x.ub, y.ub + self.target)
-        return ClauseGroup._from_dimacs_trusted(model, (
-            tuple(-model._lit_to_dimacs(atom)
-                  for atom in (*x._exact_value_atoms(value),
-                               *y._exact_value_atoms(value - self.target)))
-            for value in range(lo, hi + 1)
-        ))
+        return ClauseGroup._from_dimacs_trusted(
+            model,
+            (
+                tuple(
+                    -dim
+                    for dim in (
+                        *x._exact_value_dims(value),
+                        *y._exact_value_dims(value - self.target),
+                    )
+                )
+                for value in range(lo, hi + 1)
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,17 +224,13 @@ def _ready_shifted_order(model, lhs, op, rhs):
         return None
     if len(lhs.int_terms) + len(rhs.int_terms) < 2:
         return None
-    terms = {}
+    terms = []
     for expr, sign in ((lhs, 1), (rhs, -1)):
         for coefficient, item in expr.int_terms:
-            if (
-                type(item) is not IntVar
-                or not model._is_integral_number(coefficient)
-            ):
+            if type(item) is not IntVar or not model._is_integral_number(coefficient):
                 return None
-            _, previous = terms.get(id(item), (item, 0))
-            terms[id(item)] = item, previous + sign * int(coefficient)
-    parts = [(item, coefficient) for item, coefficient in terms.values() if coefficient]
+            terms.append((item, sign * int(coefficient)))
+    parts = combine_owned(terms)
     if len(parts) != 2:
         return None
     (x, a), (y, b) = parts
@@ -407,19 +410,14 @@ def _mixed_fixed_pair(lhs, rhs):
     if not isinstance(lhs.constant, int) or not isinstance(rhs.constant, int):
         return None
     target = rhs.constant - lhs.constant
-    if a < 0:
-        a, b, target = -a, -b, -target
     yl, yh = sorted((b * y.lb, b * y.ub))
-    lo = max(x.lb, -((yh - target) // a))
-    hi = min(x.ub, (target - yl) // a)
-
-    divisor = gcd(a, b)
-    if lo > hi or target % divisor:
+    lo, hi = isolate(a, target - yh, target - yl)
+    lo, hi = max(x.lb, lo), min(x.ub, hi)
+    solution = linear_congruence(a, target, abs(b))
+    if solution is None:
         return CutPlan((), ((),), ())
-    step = abs(b) // divisor
-    if step > 1:
-        residue = (target // divisor) * pow(a // divisor, -1, step) % step
-        lo += (residue - lo) % step
+    step, residue = solution
+    lo, hi = align_interval(lo, hi, step, residue)
     if lo > hi:
         return CutPlan((), ((),), ())
     if lo + step <= hi:

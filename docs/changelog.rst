@@ -1,6 +1,12 @@
 Changelog
 =========
 
+Version 1.4.0
+-------------
+
+* Added a preprocessor to the modelling layer.
+* Switched the modelling compiler to lazy compilation by default.
+
 Version 1.3.8
 -------------
 

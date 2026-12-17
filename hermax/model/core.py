@@ -1,11 +1,10 @@
 from __future__ import annotations
 from .compilation.definitions import LiteralDefinitions
-from .compilation.boundary import compilation_entry
+from .compilation.boundary import compilation_entry, MaterializationError
 from .compilation.compiled_constraint import CompiledConstraint
 from hermax.encoder._compiled import EncodedConstraint
 from .compilation.incremental_counting import IncrementalCount
 import math
-import os
 import sys
 import time
 import warnings
@@ -47,6 +46,8 @@ from .expressions import (
     _requires_semantic_barrier,
     _ensure_model,
     _ensure_same_model,
+    _realized_group,
+    _negated_formula,
 )
 from .variables import (
     AssignmentView,
@@ -70,8 +71,11 @@ from .variables import (
     IntervalVar,
     _validate_enum_choices,
 )
-from .compilation.encoders import EncodingEvent, EncodingProfile, _EncoderDispatch, _PendingPB
 from .compilation.encoders import (
+    EncodingEvent,
+    EncodingProfile,
+    _EncoderDispatch,
+    _PendingPB,
     _canonical_pb_cache_key,
     _affine_pb_cache_key,
     _affine_pb_normalization,
@@ -89,7 +93,7 @@ from hermax.internal._clause_storage import (
 )
 from hermax.internal.operation_cache import OperationCache, _Identity, cached_operation
 from .globals import automata, circuit_arc, counting, equality, logic, nonlinear, partial_integer
-from .globals.common import _group, _integer_items, _values
+from .globals.common import _group, _integer_items, _values, _physical_value
 from .globals.cumulative import cumulative_constraint
 from .globals.reservoir import reservoir
 from .globals.table import STAR, table
@@ -108,6 +112,10 @@ from .objective.operations import (
     validate_soft_constraint,
 )
 from hermax.internal.kmerge import DEFAULT_KMERGE_CONFIG, KMergeConfig
+from .compilation.presolve.compiler import SemanticCompiler
+from .compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
+from .globals.ordering import feasible_chain
+from .compilation.presolve.hard_units import cofactor_clause
 
 
 def _resolve_maxsat_backend(name: str):
@@ -154,7 +162,6 @@ class Model:
         "_pending_integer_encodings",
         "_auto_commit_pb",
         "_compilation_depth",
-        "_strict_compilation",
         "_merge_pb_optimization_enabled",
         "_kmerge_config",
         "_allow_negative_objective_offsets",
@@ -195,14 +202,12 @@ class Model:
         self._lazy_extrema = {}
         self._structure_facts = ModelFacts()
         self._deferred_pb = DeferredPB()
-        from .compilation.presolve.compiler import SemanticCompiler
 
         self._semantic = SemanticCompiler()
         self._structure_facts._arithmetic = self._semantic.session.facts
         self._pending_integer_encodings = {}
         self._auto_commit_pb = False
         self._compilation_depth = 0
-        self._strict_compilation = os.environ.get("HERMAX_STRICT_COMPILATION") == "1"
         self._merge_pb_optimization_enabled = bool(self.MERGE_PB_OPTIMIZATION_ENABLED)
         self._kmerge_config = DEFAULT_KMERGE_CONFIG
         self._allow_negative_objective_offsets = bool(self.ALLOW_NEGATIVE_OBJECTIVE_OFFSETS)
@@ -413,15 +418,6 @@ class Model:
         """Enable or disable one-shot MaxSAT soft-weight GCD scaling."""
         self._soft_gcd_opt_enabled = bool(enabled)
 
-    def set_strict_compilation(self, enabled: bool = True) -> None:
-        """Reject implicit integer/native materialization outside compilation.
-
-        Opt in per model, or set HERMAX_STRICT_COMPILATION=1 before creating
-        models. Explicit physical inspection and eager mode remain supported.
-        Boolean descriptors and already allocated representations are allowed.
-        """
-        self._strict_compilation = bool(enabled)
-
     def physical_inspection(self):
         """Explicitly permit physical inspection, including private encoding views.
 
@@ -440,9 +436,7 @@ class Model:
             self._compilation_depth -= 1
 
     def _require_compilation(self, operation: str) -> None:
-        if self._strict_compilation and not (self._compilation_depth or self._auto_commit_pb):
-            from .compilation.boundary import MaterializationError
-
+        if not (self._compilation_depth or self._auto_commit_pb):
             raise MaterializationError(
                 f"{operation} outside compilation; use compile(), prepare(), solve(), "
                 "or explicit clause inspection"
@@ -462,6 +456,20 @@ class Model:
             with self._compilation_context():
                 self._prepare_encoding()
         self._auto_commit_pb = enabled
+
+    def set_preprocessing(self, enabled: bool) -> None:
+        """Enable semantic batch preprocessing (default True).
+
+        Independent of eager compilation. Disabling skips cross-constraint
+        inference and semantic rewrites, not normal encoder-local simplification.
+        Applies to subsequent compilation of pending work; previously emitted
+        clauses and integer representations remain unchanged. Re-enabling does
+        not reconstruct facts from batches compiled while disabled.
+        """
+        self._semantic.check()
+        if self._semantic.active:
+            raise RuntimeError("Cannot change preprocessing during compilation.")
+        self._semantic.enabled = bool(enabled)
 
     def set_auto_pb_commit(self, enabled: bool) -> None:
         """Select eager compilation (the existing PB scheduling option)."""
@@ -630,8 +638,11 @@ class Model:
         return self._tier_obj_proxy
 
     def _has_active_flat_objective(self) -> bool:
-        return (self._obj_proxy._has_pending_cost() or bool(self._objective_constant)
-                or any(w > 0 for w, _ in self._soft_store.rows))
+        return (
+            self._obj_proxy._has_pending_cost()
+            or bool(self._objective_constant)
+            or self._soft_store.has_active
+        )
 
     def _ensure_no_flat_objective_active(self) -> None:
         if self._has_active_flat_objective():
@@ -956,7 +967,6 @@ class Model:
     @cached_operation()
     def power(self, base, exponent):
         """Return a lazy integer power with a nonnegative constant exponent."""
-        from .expressions import PowerExpr
 
         if isinstance(exponent, bool) or not isinstance(exponent, Integral) or exponent < 0:
             raise ValueError("Power requires a nonnegative integer exponent.")
@@ -1005,8 +1015,12 @@ class Model:
             return x if name is None else IntVar._from_offset(x, 0, name)
         # Reuse already committed bits; never force an unselected source
         # encoding merely to create a derived view.
-        if (type(x) is IntVar and not x._encoding_pending
-                and x._compact_owner is None and x._offset_source is None):
+        if (
+            type(x) is IntVar
+            and not x._encoding_pending
+            and x._compact_owner is None
+            and x._offset_source is None
+        ):
             view = aligned_power_of_two_slice(x, divisor, remainder=False, name=name)
             if view is not None:
                 return view
@@ -1116,9 +1130,11 @@ class Model:
             raise ValueError("Scale factor must be nonzero.")
         if factor == 1:
             return x if name is None else IntVar._from_offset(x, 0, name)
-        out = self.int(self._reserve_name(name),
-                       min(x.lb * factor, x.ub * factor),
-                       max(x.lb * factor, x.ub * factor))
+        out = self.int(
+            self._reserve_name(name),
+            min(x.lb * factor, x.ub * factor),
+            max(x.lb * factor, x.ub * factor),
+        )
         self &= PBExpr.from_item(out) == factor * x
         return out
 
@@ -1143,8 +1159,12 @@ class Model:
             if offset == 0 and name is None:
                 return x
             return IntVar._from_offset(x, offset, self._reserve_name(name))
-        if (type(x) is IntVar and not x._encoding_pending
-                and x._compact_owner is None and x._offset_source is None):
+        if (
+            type(x) is IntVar
+            and not x._encoding_pending
+            and x._compact_owner is None
+            and x._offset_source is None
+        ):
             view = aligned_power_of_two_slice(x, divisor, remainder=True, name=name)
             if view is not None:
                 return view
@@ -1152,10 +1172,13 @@ class Model:
         # The direct table encoder is useful for an already committed
         # source. For a pending source retain the affine quotient/remainder
         # relation so presolve can narrow all three domains together.
-        if (type(x) is IntVar and not x._encoding_pending
-                and x._offset_source is None
-                and not x._binary_primary and not out._binary_primary):
-            from .compilation.presolve.native_metadata import SemanticGlobal
+        if (
+            type(x) is IntVar
+            and not x._encoding_pending
+            and x._offset_source is None
+            and not x._binary_primary
+            and not out._binary_primary
+        ):
 
             def lower():
                 source, result = x._lowering_integer(), out._lowering_integer()
@@ -1201,22 +1224,20 @@ class Model:
         extreme = max if is_max else min
         # Discard operands that cannot change the value, keeping one anchor.
         winner = extreme(items, key=lambda x: x.lb if is_max else x.ub)
-        items = tuple(x for x in items if x is winner or
-                      (x.ub > winner.lb if is_max else x.lb < winner.ub))
+        items = tuple(
+            x for x in items if x is winner or (x.ub > winner.lb if is_max else x.lb < winner.ub)
+        )
         if len(items) == 1:
             return winner if name is None else IntVar._from_offset(winner, 0, name)
-        out = self.int(self._reserve_name(name), extreme(x.lb for x in items),
-                       extreme(x.ub for x in items))
+        out = self.int(
+            self._reserve_name(name), extreme(x.lb for x in items), extreme(x.ub for x in items)
+        )
         # A previous sparse aggregate comparison may already expose some
         # exact ranks. Retain their identities without allocating a ladder.
         if lazy is not None and name is None and lazy._ranks:
             out._lazy_predicates = {("ge", k): lit for k, lit in lazy._ranks.items()}
         if lazy is not None and name is None:
             lazy._realized = out
-
-        from .compilation.presolve.native_metadata import SemanticAffineGlobal
-        from .expressions import _realized_group, _negated_formula
-        from .globals.common import _physical_value
 
         comparisons = tuple(
             PBExpr.from_item(out) >= item if is_max else PBExpr.from_item(out) <= item
@@ -1232,8 +1253,9 @@ class Model:
                     PBExpr.from_item(target) >= x if is_max else PBExpr.from_item(target) <= x
                     for x in sources
                 ]
-                parts.extend((PBExpr.from_item(target) == x).only_if(w)
-                             for x, w in zip(sources, witnesses))
+                parts.extend(
+                    (PBExpr.from_item(target) == x).only_if(w) for x, w in zip(sources, witnesses)
+                )
                 return _realized_group(_group(self, [*parts, Clause(self, witnesses)]))
             rows = []
             # Emit the two boundary conditions even when presolve selected
@@ -1242,22 +1264,27 @@ class Model:
                 if (is_max and wanted) or (not is_max and not wanted):
                     if any((x.lb >= k if wanted else x.ub < k) for x in sources):
                         continue
-                    rows.append(Clause(self, [
-                        x >= k if wanted else x < k
-                        for x in sources if x.lb < k <= x.ub
-                    ]))
+                    rows.append(
+                        Clause(
+                            self, [x >= k if wanted else x < k for x in sources if x.lb < k <= x.ub]
+                        )
+                    )
                 else:
                     for x in sources:
                         if x.lb < k <= x.ub:
                             rows.append(Clause(self, [x >= k if wanted else x < k]))
-                        elif (x.ub < k if wanted else x.lb >= k):
+                        elif x.ub < k if wanted else x.lb >= k:
                             rows.append(Clause(self, []))
             for k in range(target.lb + 1, target.ub + 1):
                 # Native physical rank: don't accidentally reuse a public
                 # sparse signal in place of its primary output bit.
                 z = target._threshold_lits[k - target.lb - 1]
-                if (is_max and any(x.lb >= k for x in sources)
-                        or not is_max and any(x.ub < k for x in sources)):
+                if (
+                    is_max
+                    and any(x.lb >= k for x in sources)
+                    or not is_max
+                    and any(x.ub < k for x in sources)
+                ):
                     rows.append(Clause(self, [z if is_max else ~z]))
                     continue
                 cuts = [x >= k for x in sources if x.lb < k <= x.ub]
@@ -1267,8 +1294,12 @@ class Model:
 
         # The affine consequences participate in planning, but are already
         # enforced by the retained exact native definition.
-        self &= SemanticAffineGlobal(self, lower, lambda: _realized_group(_negated_formula(lower())),
-                                     comparisons)
+        self &= SemanticGlobal(
+            self,
+            lower,
+            lambda: _realized_group(_negated_formula(lower())),
+            facts=GlobalFacts(rows=comparisons),
+        )
         return out
 
     def _build_int_aggregate_bound(
@@ -1562,7 +1593,6 @@ class Model:
 
     def nvalue(self, items, *, excluded=()):
         """Return the number of distinct values, excluding the given values."""
-        from .expressions import NValueExpr
 
         return NValueExpr(self, _integer_items(self, items), tuple(_values(excluded)))
 
@@ -1603,7 +1633,6 @@ class Model:
     def lex_chain(self, rows, *, strict=False) -> ClauseGroup:
         """Require consecutive rows to be in lexicographic order."""
         vectors = [IntVector(self, None, _integer_items(self, row)) for row in rows]
-        from .globals.ordering import feasible_chain
 
         if any(len(row) != len(vectors[0]) for row in vectors):
             raise ValueError("Vector lengths differ")
@@ -1940,13 +1969,15 @@ class Model:
         # expressions retain their symbolic descriptions until lowered.
         if not expr.int_terms:
             return expr
-        terms = [(w, x._physical_integer() if type(x) is IntVar else x)
-                 for w, x in expr.int_terms]
+        terms = [(w, x._physical_integer() if type(x) is IntVar else x) for w, x in expr.int_terms]
         if all(x is y for (_, x), (_, y) in zip(terms, expr.int_terms)):
             return expr
         return PBExpr._from_terms_trusted(
-            expr._model, expr.terms, expr.constant,
-            int_terms=terms, collapsed=expr._collapsed,
+            expr._model,
+            expr.terms,
+            expr.constant,
+            int_terms=terms,
+            collapsed=expr._collapsed,
         )
 
     def _post_hard_now(self, constraint):
@@ -2020,8 +2051,6 @@ class Model:
                 row = clauses[0]
                 facts = self._structure_facts
                 if 2 <= len(row) <= 32 and facts.hard_units:
-                    from .compilation.presolve.hard_units import cofactor_clause
-
                     reduced = cofactor_clause(row, facts.hard_units)
                     if reduced is None:
                         clauses = ()
@@ -2053,9 +2082,8 @@ class Model:
             return False
         if isinstance(constraint, DeferredClauseGroup):
             return constraint._compiled is None and (
-                _requires_semantic_barrier(constraint) or bool(
-                    self._pending_integer_encodings or self._pending_products
-                )
+                _requires_semantic_barrier(constraint)
+                or bool(self._pending_integer_encodings or self._pending_products)
             )
         if isinstance(constraint, PBConstraint):
             if constraint._compiled is not None:
@@ -2064,9 +2092,13 @@ class Model:
             self._validate_integral_pbexpr(constraint._rhs)
             pending = self._pending_literal_defs
             return bool(
-                constraint._lhs.int_terms or constraint._rhs.int_terms
-                or any(t.literal.id in pending for side in
-                       (constraint._lhs, constraint._rhs) for t in side.terms)
+                constraint._lhs.int_terms
+                or constraint._rhs.int_terms
+                or any(
+                    t.literal.id in pending
+                    for side in (constraint._lhs, constraint._rhs)
+                    for t in side.terms
+                )
                 or any(g.id in pending for g in constraint._conditions)
             )
         return False
@@ -2139,10 +2171,17 @@ class Model:
         def realize_definitions(group):
             # In lazy mode the shared barrier realizes all definitions, even
             # those referenced only by soft rows. Do not pin integer owners here.
-            if (self._auto_commit_pb or self._semantic.active or
-                    not (self._pending_integer_encodings or self._pending_products
-                         or self._definitions.requires_compilation(
-                             d for row in group._enforcement_rows() for d in row))):
+            if (
+                self._auto_commit_pb
+                or self._semantic.active
+                or not (
+                    self._pending_integer_encodings
+                    or self._pending_products
+                    or self._definitions.requires_compilation(
+                        d for row in group._enforcement_rows() for d in row
+                    )
+                )
+            ):
                 self._ensure_deferred_defs_in_group(group)
 
         def _add_soft_group_targeted(group: ClauseGroup) -> None:
@@ -2221,7 +2260,9 @@ class Model:
         # Use the same semantic plan for reification before any lowering.
         lhs, rhs = self._physical_pbexpr(constraint._lhs), self._physical_pbexpr(constraint._rhs)
         if lhs is not constraint._lhs or rhs is not constraint._rhs:
-            constraint = PBConstraint(self, lhs, constraint._op, rhs, conditions=constraint._conditions)
+            constraint = PBConstraint(
+                self, lhs, constraint._op, rhs, conditions=constraint._conditions
+            )
         plan = plan_comparison(self, constraint._lhs, constraint._op, constraint._rhs)
         if plan is not None:
             return plan.reify(self, indicator, constraint._conditions)
@@ -2596,9 +2637,13 @@ class Model:
             # Builders can introduce new symbolic rows or internal integers.
             # Do not export or load a partially compiled model.
             semantic_pending = self._semantic.session.pending
-            if not (semantic_pending or self._deferred_pb.pending
-                    or self._has_pending_objectives() or self._pending_integer_encodings
-                    or self._pending_products):
+            if not (
+                semantic_pending
+                or self._deferred_pb.pending
+                or self._has_pending_objectives()
+                or self._pending_integer_encodings
+                or self._pending_products
+            ):
                 break
         if route:
             self._inc_state.route_deltas(hard0, soft0)
@@ -2665,10 +2710,10 @@ class Model:
         """
         if self._tier_obj_proxy.is_active():
             raise ValueError("Model contains tier objectives; use to_wcnf() instead.")
-        if any(weight > 0 for weight, _ in self._soft_store.rows):
+        if self._soft_store.has_active:
             raise ValueError("Model contains soft clauses; use to_wcnf() instead.")
         self._prepare_encoding()
-        if any(weight > 0 for weight, _ in self._soft_store.rows):
+        if self._soft_store.has_active:
             raise ValueError("Model contains soft clauses; use to_wcnf() instead.")
         cnf = _hard_to_cnf(self._hard)
         cnf.nv = max(cnf.nv, self._top_id())

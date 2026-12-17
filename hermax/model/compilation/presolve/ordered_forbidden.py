@@ -8,6 +8,7 @@ No symmetry breaking, and no loss of individual variable assignments.
 from collections import defaultdict
 from dataclasses import dataclass
 from math import comb, gcd
+from ...expressions import ClauseGroup
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,8 +18,9 @@ class OrderedFamily:
     forbidden: tuple
 
 
-def recognize(strict_orders, disequalities, domains, *, max_span=128,
-              max_clauses=4096, max_groups=4):
+def recognize(
+    strict_orders, disequalities, domains, *, max_span=128, max_clauses=4096, max_groups=4
+):
     """Recognize only complete families on a proven strict total order.
 
     strict_orders: pairs (lower semantic ID, higher semantic ID).
@@ -99,8 +101,9 @@ def recognize(strict_orders, disequalities, domains, *, max_span=128,
             groups[pattern][ids].append(index)
 
         required = comb(len(order), 3)
-        values = tuple(v for v in range(lo, hi + 1)
-                       if any(domains[i].lo <= v <= domains[i].hi for i in order))
+        values = tuple(
+            v for v in range(lo, hi + 1) if any(domains[i].lo <= v <= domains[i].hi for i in order)
+        )
         value_set = set(values)
         for ((a, b, c), rhs), triples in sorted(groups.items()):
             # Since each key is a distinct ordered triple of the same owners,
@@ -111,7 +114,7 @@ def recognize(strict_orders, disequalities, domains, *, max_span=128,
             limit = min(max_clauses, 8 * required)
             for j, y in enumerate(values):
                 for x in values[:j]:
-                    z, rem = divmod(rhs - a*x - b*y, c)
+                    z, rem = divmod(rhs - a * x - b * y, c)
                     if rem == 0 and z > y and z in value_set:
                         forbidden.append((x, y, z))
                         if len(forbidden) > limit:
@@ -129,16 +132,16 @@ def recognize(strict_orders, disequalities, domains, *, max_span=128,
 
 def encode(model, owners, forbidden):
     """Exact OR of existing integer-value predicates, then sparse nogoods."""
-    from ...expressions import ClauseGroup
 
     physical = [x._physical_integer() for x in owners]
     rows = []
     occupied = {}
     for value in sorted({v for triple in forbidden for v in triple}):
-        dims = tuple(dict.fromkeys(
-            model._lit_to_dimacs(x == value)
-            for x in physical if x.lb <= value <= x.ub
-        ))
+        dims = tuple(
+            dict.fromkeys(
+                model._lit_to_dimacs(x == value) for x in physical if x.lb <= value <= x.ub
+            )
+        )
         if not dims:
             continue
         if len(dims) == 1:
@@ -148,6 +151,9 @@ def encode(model, owners, forbidden):
         occupied[value] = out
         rows.extend((-d, out) for d in dims)
         rows.append((-out, *dims))
-    rows.extend(tuple(-occupied[v] for v in triple)
-                for triple in forbidden if all(v in occupied for v in triple))
+    rows.extend(
+        tuple(-occupied[v] for v in triple)
+        for triple in forbidden
+        if all(v in occupied for v in triple)
+    )
     return ClauseGroup._from_dimacs_trusted(model, rows)

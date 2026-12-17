@@ -2,6 +2,8 @@ import itertools
 import pytest
 from hermax.model import Model, Clause, ClauseGroup
 import hermax.model.expressions as expressions
+from hermax.internal._clause_storage import ClauseStorage
+from hermax.model.globals.common import _flatten
 
 
 def test_existing_clause_tuples_are_streamed_without_copying(monkeypatch):
@@ -85,3 +87,19 @@ def test_deferred_snapshots_release_built_closures_independently():
     assert payload() is not None
     assert list(snapshot.iter_enforcement_dimacs()) == [(literal_id,)]
     assert payload() is None
+
+
+def test_global_flatten_preserves_packed_storage_without_iteration(monkeypatch):
+    m = Model()
+    first = ClauseGroup(m, [[1, -2], [3]], amo_groups=[[1, 2]])
+    second = ClauseGroup(m, [[4, 5]], eo_groups=[[4, 5]])
+
+    def no_python_rows(self):
+        raise AssertionError("materialized packed rows in Python")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ClauseStorage, "__iter__", no_python_rows)
+        merged = _flatten(m, [first, second])
+    assert list(merged.iter_enforcement_dimacs()) == [(1, -2), (3,), (4, 5)]
+    assert merged._amo_groups == [(1, 2)]
+    assert merged._eo_groups == [(4, 5)]

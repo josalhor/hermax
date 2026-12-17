@@ -1,31 +1,99 @@
 """Semantic compiler: symbolic intake, bounded planning and exact lowering."""
 
 from collections import defaultdict, Counter
-from .emitter import NativeEmitter, Entry, Row, Domain, edge, Ladder
-from .planner import Policy
-from .kernels import comparison_bounds
-from .semantic import Representations, Predicate
+from .planner import Policy, Entry, Row, Domain, edge
+from .ladder import Ladder, order_rows
+from .session import Session
+from .kernels import comparison_bounds, combine_terms, order_mask, activity, covers_bounds
+from .semantic import Representations, Predicate, equality_bounds, compact_function, forbidden_runs
+from ...expressions import (
+    PBConstraint,
+    ClauseGroup,
+    Clause,
+    Literal,
+    PBExpr,
+    Term,
+    DeferredClauseGroup,
+    _snapshot_formula,
+    _requires_semantic_barrier,
+)
+from ...variables import IntVar
+from ...integer.thresholds import ThresholdLiterals
+from ..semantic_compare import hard_ladder_order
+from .native_metadata import plain_terms, SemanticComparison, SemanticReification, SemanticGlobal
+from .guarded import graph_candidate, derive_guarded_rows, GuardedBatch
+from ...globals.nonlinear import hard_abs_upper_bound
+from .ordered_forbidden import recognize, encode
+from . import reification_sharing
+from ..circuit import ExactCircuit
+from .queries import simplify_affine, substitute_rows
+from hermax.internal.operation_cache import _Identity
 
 
 # Production policy is fixed. Eager and batch scheduling use the same passes.
 COMPILATION_POLICY = Policy(
-    algebra=True, finite=True, projection=True, guarded_partitions=True,
-    rounds=8, work=800000, prune_inequalities=True,
+    algebra=True,
+    finite=True,
+    projection=True,
+    guarded_partitions=True,
+    rounds=8,
+    work=800000,
+    prune_inequalities=True,
 )
 
 
-class SemanticCompiler(NativeEmitter):
+class SemanticCompiler:
     def __init__(self):
-        super().__init__(policy=COMPILATION_POLICY)
+        self.session = Session(policy=COMPILATION_POLICY)
+        self.enabled = True
+        self.owners = {}
+        self.objects = {}
+        self.ladders = {}
+        self.last = None
+        self.emitting = False
         self.representations = Representations(self.session.facts)
         self.pred_meta = {}
         self.families = defaultdict(dict)
+        self.family_owners = defaultdict(dict)
         self.integer_ids = set()
         self.bool_ids = {}
         self.coverage = Counter()
         self._allocation_stats = Counter()
         self.dirty_families = set()
         self._registered_encodings = set()
+
+    @property
+    def active(self):
+        return self.emitting
+
+    def check(self):
+        self.session.check()
+
+    @staticmethod
+    def bindings():
+        return PBConstraint, ClauseGroup, IntVar, ThresholdLiterals, hard_ladder_order
+
+    def _atom(self, key, obj, d):
+        if key in self.owners:
+            return self.owners[key]
+        i = self.session.facts.atom(d)
+        self.owners[key] = i
+        self.objects[i] = obj
+        return i
+
+    def _baseline_mask(self, model, identity=None):
+        """Replicate native first-eight two-hop policy without modifying it."""
+        if identity is None:
+            identity = _Identity
+
+        def native(entry):
+            if entry.order:
+                u, v, w = edge(entry.row)
+                return identity(self.objects[v]), identity(self.objects[u]), -w
+
+        return order_mask(
+            model._structure_facts._ladder_orders, (native(e) for e, _ in self.session.pending)
+        )
 
     def register_predicate(self, x, kind, value, dim):
         # Called at the exact definition producer, not at arbitrary model use.
@@ -94,37 +162,19 @@ class SemanticCompiler(NativeEmitter):
     def _terms(self, m, c, IntVar, *, allow_conditions=False, allow_disequality=False):
         # Preserve the existing operand validation boundary. Only immutable plain
         # integer and Boolean terms are accepted. Views/nonlinear objects stay old.
-        from ...expressions import PBConstraint
+
         if not isinstance(c, PBConstraint):
             return None
         if (c._conditions and not allow_conditions) or getattr(c, "_compiled", None) is not None:
             return None
-        if c._op not in ("<=", "<", ">=", ">", "==") and not (
-            allow_disequality and c._op == "!="
-        ):
+        if c._op not in ("<=", "<", ">=", ">", "==") and not (allow_disequality and c._op == "!="):
             return None
-        bt = []
-        it = []
-        constant = 0
-        for side, sgn in ((c._lhs, 1), (c._rhs, -1)):
-            if type(side.constant) is not int:
-                return None
-            constant += sgn * side.constant
-            for a, x in side.int_terms:
-                if type(a) is not int or type(x) is not IntVar or x._is_view:
-                    return None
-                if x._model is not m:
-                    raise ValueError("foreign integer owner")
-                if a:
-                    it.append((sgn * a, x))
-            for t in side.terms:
-                if type(t.coefficient) is not int:
-                    return None
-                if t.literal._model is not m:
-                    raise ValueError("foreign literal")
-                if t.coefficient:
-                    bt.append((sgn * t.coefficient, m._lit_to_dimacs(t.literal)))
-        return bt, it, constant
+
+        terms = plain_terms(c, m, IntVar, strict=True)
+        if terms is not None:
+            bt, it, constant = terms
+            return [(a, m._lit_to_dimacs(lit)) for a, lit in bt], it, constant
+        return None
 
     def _row(self, m, bt, it, c, op, IntVar, ThresholdLiterals):
         groups = defaultdict(list)
@@ -146,6 +196,22 @@ class SemanticCompiler(NativeEmitter):
                 c += w
                 w = -w
             groups[p.owner].append((w, p))
+        # Exact alternatives of one owner are mutually exclusive. Prove a
+        # locally trivial comparison before building optional virtual tables.
+        # This is linear in the input, even on domains too wide for a table.
+        if not linear and groups and sum(map(len, groups.values())) > len(groups):
+            bounds = [
+                equality_bounds(ts, self.session.facts.declared[i]) for i, ts in groups.items()
+            ]
+            if all(b is not None for b in bounds):
+                lo, hi = activity(a, self.session.facts.declared)
+                lo += sum(b[0] for b in bounds)
+                hi += sum(b[1] for b in bounds)
+                lower, upper = comparison_bounds(op, -c)
+                if covers_bounds(lo, hi, lower, upper):
+                    return Row.make(())
+                if lower is not None and hi < lower or upper is not None and lo > upper:
+                    return Row.make((), lo=1)
         for i, terms in groups.items():
             # Keep lone equality indicators explicit; across multiple rows this
             # exposes conservation identities. Group other exact unary functions.
@@ -159,6 +225,7 @@ class SemanticCompiler(NativeEmitter):
                 a.append((b, w))
                 if self.families[i].get(p.value) != (b, sign):
                     self.families[i][p.value] = (b, sign)
+                    self.family_owners[b][i] = None
                     self.dirty_families.add(i)
                 d = self.session.facts.domains[i]
                 v = 0 if not d.contains(p.value) else (1 if d.lo == d.hi == p.value else None)
@@ -186,13 +253,17 @@ class SemanticCompiler(NativeEmitter):
 
     def _guarded_entry(self, m, c, bindings, terms=None):
         """Capture a positive hard implication without learning its consequent."""
-        from ...expressions import Clause
+
         PBConstraint, _, IntVar, ThresholdLiterals, _ = bindings
 
         def plain(x):
             return type(x) is IntVar and not x._is_view and x._model is m
 
-        if isinstance(c, PBConstraint) and len(c._conditions) == 1 and c._op == "==":
+        if (
+            isinstance(c, PBConstraint)
+            and len(c._conditions) == 1
+            and c._op in ("==", "<=", ">=", "<", ">")
+        ):
             if terms is None:
                 terms = self._terms(m, c, IntVar, allow_conditions=True)
             if terms is None:
@@ -224,7 +295,8 @@ class SemanticCompiler(NativeEmitter):
                 return None
         else:
             return None
-        if not row.eq or not 1 <= len(row.a) <= 2:
+
+        if not (row.eq and 1 <= len(row.a) <= 2 or graph_candidate(row)):
             return None
         guard = (self._bool(dim), int(dim > 0))
         return Entry(row, hard=False, label="guarded_affine", guard=guard)
@@ -236,7 +308,6 @@ class SemanticCompiler(NativeEmitter):
         Plain integer operands retain their symbolic owners. A posted guard or
         term must not change meaning if the caller later mutates a Literal.
         """
-        from ...expressions import Literal, PBConstraint, PBExpr, Term
 
         if not (c._conditions or c._lhs.terms or c._rhs.terms):
             return c
@@ -246,12 +317,18 @@ class SemanticCompiler(NativeEmitter):
 
         def operand(side):
             return PBExpr._from_terms_trusted(
-                c._model, [Term._unsafe_new(t.coefficient, literal(t.literal)) for t in side.terms],
-                side.constant, int_terms=side.int_terms, collapsed=side._collapsed,
+                c._model,
+                [Term._unsafe_new(t.coefficient, literal(t.literal)) for t in side.terms],
+                side.constant,
+                int_terms=side.int_terms,
+                collapsed=side._collapsed,
             )
 
         return PBConstraint(
-            c._model, operand(c._lhs), c._op, operand(c._rhs),
+            c._model,
+            operand(c._lhs),
+            c._op,
+            operand(c._rhs),
             conditions=tuple(literal(g) for g in c._conditions),
         )
 
@@ -272,10 +349,11 @@ class SemanticCompiler(NativeEmitter):
 
     def _capture_opaque(self, m, c):
         """Schedule exact native lowering without claiming arithmetic facts."""
-        from ...expressions import (
-            Clause, ClauseGroup, DeferredClauseGroup, Literal, PBConstraint,
-            _snapshot_formula, _requires_semantic_barrier,
-        )
+
+        # A cached CNF fragment may still reference unresolved integer
+        # predicates. Inspect its actual rows, not its original descriptor.
+        while isinstance(c, (PBConstraint, DeferredClauseGroup)) and c._compiled is not None:
+            c = c._compiled
 
         # A packed Boolean definition already has a physical encoding. Do
         # not move its enforcement out of the transactional native PB path.
@@ -284,21 +362,22 @@ class SemanticCompiler(NativeEmitter):
         if not (m._pending_integer_encodings or m._pending_products):
             # A derived expression may itself introduce a new integer owner,
             # even if every existing primary integer is already compiled.
-            arithmetic = isinstance(c, PBConstraint) and (
-                c._lhs.int_terms or c._rhs.int_terms
-            )
+            arithmetic = isinstance(c, PBConstraint) and (c._lhs.int_terms or c._rhs.int_terms)
             if not arithmetic and not _requires_semantic_barrier(c):
                 if isinstance(c, Literal):
                     ids = (c.id,)
                 elif type(c) is Clause:
                     ids = c.dimacs
-                elif type(c) is ClauseGroup:
+                elif isinstance(c, ClauseGroup) and not isinstance(c, DeferredClauseGroup):
                     ids = (d for row in c._clauses for d in row)
                 elif isinstance(c, PBConstraint):
-                    ids = (lit.id for lit in (
-                        *(t.literal for side in (c._lhs, c._rhs) for t in side.terms),
-                        *c._conditions,
-                    ))
+                    ids = (
+                        lit.id
+                        for lit in (
+                            *(t.literal for side in (c._lhs, c._rhs) for t in side.terms),
+                            *c._conditions,
+                        )
+                    )
                 else:
                     return False
                 # A Boolean wrapper may hide a deferred integer definition,
@@ -306,8 +385,9 @@ class SemanticCompiler(NativeEmitter):
                 if not m._definitions.requires_compilation(ids):
                     if not isinstance(c, Literal) or c.id in m._realized_literal_defs:
                         return False
-                    if not any((d, kind) in self.pred_meta
-                               for d in (c.id, -c.id) for kind in ("ge", "eq")):
+                    if not any(
+                        (d, kind) in self.pred_meta for d in (c.id, -c.id) for kind in ("ge", "eq")
+                    ):
                         return False
 
         if isinstance(c, PBConstraint):
@@ -316,10 +396,16 @@ class SemanticCompiler(NativeEmitter):
             # Keep validation at posting, even for opaque arithmetic.
             m._validate_integral_pbexpr(c._lhs)
             m._validate_integral_pbexpr(c._rhs)
-            if not (c._lhs.int_terms or c._rhs.int_terms or any(
-                t.literal.id in m._pending_literal_defs
-                for side in (c._lhs, c._rhs) for t in side.terms
-            ) or any(g.id in m._pending_literal_defs for g in c._conditions)):
+            if not (
+                c._lhs.int_terms
+                or c._rhs.int_terms
+                or any(
+                    t.literal.id in m._pending_literal_defs
+                    for side in (c._lhs, c._rhs)
+                    for t in side.terms
+                )
+                or any(g.id in m._pending_literal_defs for g in c._conditions)
+            ):
                 return False
             payload = self._snapshot_pb(c)
         elif isinstance(c, Literal):
@@ -330,8 +416,8 @@ class SemanticCompiler(NativeEmitter):
             if c._compiled is not None:
                 return False
             payload = _snapshot_formula(c)
-        elif type(c) is Clause or type(c) is ClauseGroup:
-            rows = (c.dimacs,) if type(c) is Clause else c._enforcement_rows()
+        elif isinstance(c, (Clause, ClauseGroup)):
+            rows = (c.dimacs,) if isinstance(c, Clause) else c._enforcement_rows()
             if not any(abs(d) in m._pending_literal_defs for row in rows for d in row):
                 return False
             payload = _snapshot_formula(c)
@@ -349,34 +435,51 @@ class SemanticCompiler(NativeEmitter):
         self.check()
         if self.active:
             return False
-        from ...expressions import Clause, Literal, _snapshot_formula
-        from .native_metadata import (
-            SemanticComparison, SemanticReification, SemanticGlobal,
-            SemanticAffineGlobal, SemanticDistinct,
-        )
 
         b = bindings or self.bindings()
         PBConstraint, _, IntVar, ThresholdLiterals, hard_order = b
+        if isinstance(c, (PBConstraint, DeferredClauseGroup)) and c._compiled is not None:
+            return self._capture_opaque(m, c)
+        if not self.enabled:
+            # Keep the ordinary posting-time snapshots of affine wrappers.
+            if type(c) is SemanticComparison:
+                c = c._pending_comparison()
+                return c is not None and self._capture_opaque(m, c)
+            if type(c) is SemanticReification:
+                parts = c._pending_parts()
+                if parts is None:
+                    return False
+                for part in parts:
+                    self._post(
+                        m,
+                        Entry(Row.make(()), hard=False, label="native_opaque"),
+                        self._snapshot_pb(part),
+                    )
+                return True
+            return self._capture_opaque(m, c)
         if isinstance(c, Literal):
-            if not m._pending_integer_encodings:
+            deferred = c.id in m._pending_literal_defs
+            if not (m._pending_integer_encodings or deferred):
                 return self._capture_opaque(m, c)
             dim = m._lit_to_dimacs(c)
-            if not any((sd, kind) in self.pred_meta
-                       for sd in (dim, -dim) for kind in ("ge", "eq")):
+            if not any((sd, kind) in self.pred_meta for sd in (dim, -dim) for kind in ("ge", "eq")):
                 return self._capture_opaque(m, c)
             info = self._pred(m, dim, IntVar, ThresholdLiterals)
             if info is not None:
                 p, sign = info
                 x = self.objects[p.owner]
-                if x._encoding_pending:
+                if x._encoding_pending or deferred:
                     if p.kind == "ge":
-                        row = Row.make([(p.owner, 1)],
-                                       p.value if sign > 0 else None,
-                                       p.value - 1 if sign < 0 else None)
+                        row = Row.make(
+                            [(p.owner, 1)],
+                            p.value if sign > 0 else None,
+                            p.value - 1 if sign < 0 else None,
+                        )
                         entry = Entry(row, label="lazy_scalar")
                     elif sign > 0:
-                        entry = Entry(Row.make([(p.owner, 1)], p.value, p.value),
-                                      label="lazy_scalar")
+                        entry = Entry(
+                            Row.make([(p.owner, 1)], p.value, p.value), label="lazy_scalar"
+                        )
                     else:
                         entry = Entry(Row.make(()), hard=False, label="lazy_scalar")
                     self._post(m, entry, Clause._from_dimacs_trusted(m, (dim,)))
@@ -404,26 +507,15 @@ class SemanticCompiler(NativeEmitter):
             return True
 
         if not isinstance(c, PBConstraint):
-            if (
-                type(c) in (SemanticGlobal, SemanticAffineGlobal, SemanticDistinct)
-                and c._compiled is None
-                and c._negative is not None
-                and (type(c) is not SemanticDistinct or c._arithmetic_valid())
-            ):
-                if type(c) is SemanticAffineGlobal:
-                    # These rows are enforced by the retained global payload.
-                    # They participate in the same bound propagation as
-                    # independently posted arithmetic, without duplicate CNF.
-                    for comparison in c._arithmetic_rows:
-                        terms = self._terms(m, comparison, IntVar)
-                        if terms is None:
-                            continue
-                        bt, it, constant = terms
-                        row = self._row(m, bt, it, constant, comparison._op,
-                                           IntVar, ThresholdLiterals)
-                        self._post(m, Entry(row, label="native_global_affine"), None)
-                self._post(m, Entry(Row.make(()), hard=False, label="native_global"),
-                                  _snapshot_formula(c))
+            if type(c) is SemanticGlobal and c._compiled is None and c._negative is not None:
+                rows = tuple(self._global_rows(m, c, b))
+                for row in rows:
+                    self._post(m, Entry(row, label="native_global_affine"), None)
+                self._post(
+                    m,
+                    Entry(Row.make(()), hard=False, label="native_global", global_rows=rows),
+                    _snapshot_formula(c),
+                )
                 self.coverage["deferred_globals"] += 1
                 return True
             if self.session.policy.guarded_partitions:
@@ -437,15 +529,14 @@ class SemanticCompiler(NativeEmitter):
         if getattr(c, "_compiled", None) is not None:
             return False
         if not c._conditions:
-            from ...globals.nonlinear import hard_abs_upper_bound
-
             bound = hard_abs_upper_bound(c)
             if bound is not None:
                 source, limit = bound
                 if not source._is_view:
                     i = self._integer(source, ThresholdLiterals)
-                    self._post(m, Entry(Row.make([(i, 1)], -limit, limit),
-                                            label="absolute_upper"), c)
+                    self._post(
+                        m, Entry(Row.make([(i, 1)], -limit, limit), label="absolute_upper"), c
+                    )
                     m._structure_facts.record_abs_upper(source, limit)
                     return True
         # Validate before snapshotting unsupported operands. The ordinary
@@ -486,10 +577,10 @@ class SemanticCompiler(NativeEmitter):
         return True
 
     def observe_unit(self, m, c, bindings=None, literal_type=None):
-        if self.active:
+        if self.active or not self.enabled:
             return
         if literal_type is None:
-            from ...expressions import Literal as literal_type
+            literal_type = Literal
         if not isinstance(c, literal_type):
             return
         _, _, IntVar, ThresholdLiterals, _ = bindings or self.bindings()
@@ -514,23 +605,44 @@ class SemanticCompiler(NativeEmitter):
                 keep = [x for x in vals if x != p.value]
                 f.record_domain(p.owner, Domain.finite(keep) if keep else None)
 
-    def _distinct_atoms(self, m, c, bindings, distinct_type=None):
-        if distinct_type is None:
-            from .native_metadata import SemanticDistinct as distinct_type
-        _, _, IntVar, ThresholdLiterals, _ = bindings
-        if type(c) is distinct_type and c._negative is not None and c._arithmetic_valid():
-            xs = c._arithmetic_items
-            if all(type(x) is IntVar and not x._is_view and x._model is m for x in xs):
-                return tuple(self._integer(x, ThresholdLiterals) for x in xs)
-        return ()
-
-    def observe_post(self, m, c, bindings=None, relation_type=None, distinct_type=None):
-        if self.active:
+    def _global_rows(self, m, c, bindings):
+        if type(c) is not SemanticGlobal:
             return
-        atoms = self._distinct_atoms(m, c, bindings or self.bindings(), distinct_type)
-        if atoms:
-            self.session.facts.record_distinct(atoms)
-            self.coverage["committed_distinct"] += 1
+        _, _, IntVar, ThresholdLiterals, _ = bindings
+        for comparison in c.facts().rows:
+            terms = self._terms(m, comparison, IntVar)
+            if terms is not None:
+                yield self._row(m, *terms, comparison._op, IntVar, ThresholdLiterals)
+
+    def _global_relations(self, m, c, bindings):
+        if type(c) is not SemanticGlobal:
+            return
+        _, _, IntVar, ThresholdLiterals, _ = bindings
+        for items, tuples in c.facts().relations:
+            if items and all(type(x) is IntVar and not x._is_view and x._model is m for x in items):
+                yield tuple(self._integer(x, ThresholdLiterals) for x in items), tuples
+
+    def _count_relations(self, relations):
+        for _, tuples in relations:
+            kind = (
+                "distinct"
+                if tuples is None
+                else "tables"
+                if isinstance(tuples, tuple)
+                else type(tuples).__name__.lower()
+            )
+            self.coverage["committed_" + kind] += 1
+
+    def observe_post(self, m, c, bindings=None):
+        if self.enabled and not self.active:
+            bindings = bindings or self.bindings()
+            facts = self.session.facts
+            for row in self._global_rows(m, c, bindings):
+                facts.record_committed(row)
+            relations = tuple(self._global_relations(m, c, bindings))
+            for members, tuples in relations:
+                facts.record_relation(members, tuples)
+            self._count_relations(relations)
 
     def _shadow_pending(self, m, bindings):
         _, _, IntVar, ThresholdLiterals, _ = bindings
@@ -567,8 +679,6 @@ class SemanticCompiler(NativeEmitter):
 
     def _factor_ordered_exclusions(self, m, bindings):
         """Recognize complete families before native disequality lowering."""
-        from ...expressions import DeferredClauseGroup
-        from .ordered_forbidden import recognize, encode
 
         pending = self.session.pending
         if len(pending) < 25 or len(pending) > 10000:
@@ -583,8 +693,12 @@ class SemanticCompiler(NativeEmitter):
                     if w < 0 and u in self.integer_ids and v in self.integer_ids:
                         orders.append((v, u))
                 continue
-            if (not isinstance(payload, PBConstraint) or payload._op != "!="
-                    or payload._conditions or payload._compiled is not None):
+            if (
+                not isinstance(payload, PBConstraint)
+                or payload._op != "!="
+                or payload._conditions
+                or payload._compiled is not None
+            ):
                 continue
             terms = self._terms(m, payload, IntVar, allow_disequality=True)
             if terms is None:
@@ -608,7 +722,8 @@ class SemanticCompiler(NativeEmitter):
         for family in families:
             owners = tuple(self.objects[i] for i in family.owners)
             payload = DeferredClauseGroup(
-                m, lambda xs=owners, rows=family.forbidden: encode(m, xs, rows),
+                m,
+                lambda xs=owners, rows=family.forbidden: encode(m, xs, rows),
                 semantic_deferred=True,
             )
             # Preserve the entry indices and keep masks. The replacement is
@@ -628,8 +743,6 @@ class SemanticCompiler(NativeEmitter):
         equivalence enforce their original implications. Never mutate the
         literal identity or the native definition caches.
         """
-        from ...expressions import ClauseGroup
-        from .reification_sharing import equality_key, plan_reification_sharing
 
         pending = self.session.pending
         if not 4 <= len(pending) <= 10000:
@@ -639,16 +752,19 @@ class SemanticCompiler(NativeEmitter):
         def descriptors():
             for entry, payload in pending:
                 if (
-                    entry.hard or not isinstance(payload, PBConstraint)
+                    entry.hard
+                    or not isinstance(payload, PBConstraint)
                     or payload._op not in ("==", "!=")
                     or len(payload._conditions) != 1
-                    or payload._lhs.terms or payload._rhs.terms
+                    or payload._lhs.terms
+                    or payload._rhs.terms
                     or len(payload._lhs.int_terms) + len(payload._rhs.int_terms) > 8
                 ):
                     yield None
                     continue
-                terms = self._terms(m, payload, IntVar, allow_conditions=True,
-                                    allow_disequality=True)
+                terms = self._terms(
+                    m, payload, IntVar, allow_conditions=True, allow_disequality=True
+                )
                 if terms is None:
                     yield None
                     continue
@@ -656,13 +772,13 @@ class SemanticCompiler(NativeEmitter):
                 if bt:
                     yield None
                     continue
-                key = equality_key(((id(x), a) for a, x in it), -constant)
+                key = reification_sharing.equality_key(((id(x), a) for a, x in it), -constant)
                 if key is None:
                     yield None
                     continue
                 yield key, payload._op, m._lit_to_dimacs(payload._conditions[0])
 
-        plan = plan_reification_sharing(descriptors())
+        plan = reification_sharing.plan_reification_sharing(descriptors())
         for pos, rows in plan:
             payload = ClauseGroup._from_dimacs_trusted(m, rows) if rows else None
             for index, replacement in ((pos, payload), (pos + 1, None)):
@@ -677,6 +793,13 @@ class SemanticCompiler(NativeEmitter):
             return
         b = bindings or self.bindings()
         n = len(self.session.pending)
+        if not self.enabled:
+            try:
+                self._flush_native(m, route=route, bindings=b, identity=identity)
+            finally:
+                self.representations.reset_budget()
+            self.last = {"preprocessing_disabled": 1}
+            return None
         if not n:
             # There is no symbolic payload to emit. The native PB stage owns
             # its rollback and retry contract. Publish shadow facts only after
@@ -684,14 +807,17 @@ class SemanticCompiler(NativeEmitter):
             # which has not emitted anything.
             try:
                 shadows = self._shadow_pending(m, b)
-                super().flush(m, route=route, bindings=b, identity=identity)
+                self._flush_native(m, route=route, bindings=b, identity=identity)
                 for entry, _ in shadows:
                     self.session.facts.record_committed(entry.row)
             finally:
                 self.representations.reset_budget()
             return None
-        committed_globals = tuple(c for entry, c in self.session.pending
-                                  if entry.label == "native_global")
+        globals_at = tuple(
+            (k, c)
+            for k, (entry, c) in enumerate(self.session.pending)
+            if entry.label == "native_global"
+        )
         self.session.eager = bool(m._auto_commit_pb)
         replaced = []
         factored = shared = 0
@@ -701,27 +827,33 @@ class SemanticCompiler(NativeEmitter):
                 shared = self._share_affine_reifications(m, b, replaced)
             self.session.pending.extend(self._shadow_pending(m, b))
             guarded_stats = dict(
-                affine_batch_work=0, conservation_rows=0, conservation_work=0,
-                demand_projection_work=0, gated_product_work=0,
+                affine_batch_work=0,
+                conservation_rows=0,
+                conservation_work=0,
+                demand_projection_work=0,
+                gated_product_work=0,
                 conditional_product_work=0,
             )
             demand_counts = Counter()
             pending_intake = None
             if not self.session.eager and self.session.policy.guarded_partitions:
-                from .affine_batch import derive_guarded_rows
-                from .guarded import PendingGuarded
-                from ...expressions import DeferredClauseGroup
-
-                pending_intake = PendingGuarded()
+                pending_intake = GuardedBatch()
                 rows, scopes, guarded_stats, demand_counts = derive_guarded_rows(
                     (entry for entry, _ in self.session.pending),
-                    self.session.facts.declared, self.integer_ids, self.bool_ids,
-                    self.session.facts.ranges, work=self.session.policy.work, pending=pending_intake,
+                    self.session.facts.declared,
+                    self.integer_ids,
+                    self.bool_ids,
+                    self.session.facts.ranges,
+                    work=self.session.policy.work,
+                    pending=pending_intake,
                 )
                 for row, kind in rows:
-                    self.session.pending.append((
-                        Entry(row, label=kind), self._arithmetic_payload(m, row),
-                    ))
+                    self.session.pending.append(
+                        (
+                            Entry(row, label=kind),
+                            self._arithmetic_payload(m, row),
+                        )
+                    )
 
                 # Scoped deductions are implications, never permanent facts.
                 for cutoff, cuts in scopes:
@@ -736,9 +868,12 @@ class SemanticCompiler(NativeEmitter):
                         return result
 
                     payload = DeferredClauseGroup(m, build, semantic_deferred=True)
-                    self.session.pending.append((
-                        Entry(Row.make(()), hard=False, label="conditional_product"), payload,
-                    ))
+                    self.session.pending.append(
+                        (
+                            Entry(Row.make(()), hard=False, label="conditional_product"),
+                            payload,
+                        )
+                    )
             # Every predicate here was supplied by an existing exact definition.
             # Complete families yield two algebraic facts; incomplete ones do not.
             for i in sorted(self.dirty_families):
@@ -748,6 +883,7 @@ class SemanticCompiler(NativeEmitter):
             guarded = ()
             selection = None
             if self.session.policy.guarded_partitions:
+
                 def groups_for(guard):
                     i, active = guard
                     bit = self.bool_ids.get(i)
@@ -763,19 +899,32 @@ class SemanticCompiler(NativeEmitter):
                 work = policy.eager_work if self.session.eager else policy.work
                 selection = self.session.facts.guarded.select(
                     (entry for entry, _ in self.session.pending),
-                    groups_for, resolve, work=min(work // 8, 50_000), pending=pending_intake,
+                    groups_for,
+                    resolve,
+                    work=min(work // 8, 50_000),
+                    pending=pending_intake,
                 )
                 eos, guarded = selection.groups, selection.rows
-            p = super().flush(
+            candidates = []
+            for k, c in globals_at:
+                rows = self.session.pending[k][0].global_rows
+                rs = tuple(self._global_relations(m, c, b))
+                facts = c.facts()
+                if rows or rs:
+                    exact = (
+                        facts.exact
+                        and len(rows) == len(facts.rows)
+                        and len(rs) == len(facts.relations)
+                    )
+                    candidates.append((k, exact, rows, rs))
+            p = self._flush_native(
                 m,
                 route=route,
                 bindings=b,
                 identity=identity,
                 exact_one_groups=eos,
                 guarded_rows=guarded,
-                pending_distinct=tuple(
-                    v for c in committed_globals if (v := self._distinct_atoms(m, c, b))
-                ),
+                global_candidates=candidates,
             )
         except BaseException:
             if not self.session.poisoned:
@@ -787,8 +936,7 @@ class SemanticCompiler(NativeEmitter):
             self.representations.reset_budget()
         if p is not None:
             if not p.conflict:
-                for c in committed_globals:
-                    self.observe_post(m, c, bindings=b)
+                self._count_relations(p.relations)
             if selection is not None:
                 self.last.update(
                     guarded_selection_work=selection.work,
@@ -797,8 +945,9 @@ class SemanticCompiler(NativeEmitter):
                     guarded_rows=len(selection.rows),
                 )
             self.last.update(guarded_stats)
-            self.last.update(ordered_exclusions_factored=factored,
-                             affine_reifications_shared=shared)
+            self.last.update(
+                ordered_exclusions_factored=factored, affine_reifications_shared=shared
+            )
             self.coverage.update(demand_counts)
             self.last.update(demand_counts)
             self.coverage["ordered_exclusions_factored"] += factored
@@ -807,9 +956,150 @@ class SemanticCompiler(NativeEmitter):
             self._allocation_stats.clear()
         return p
 
+    def _factor_guarded_equalities(self, m, plan, payloads, bindings):
+        """Factor repeated exact consequences after planning, before encoding.
+
+        Keep original semantic premises. The OR definition is emitted only
+        inside the enforcement transaction, never during speculative planning.
+        """
+
+        PBConstraint, _, _, _, _ = bindings
+        if self.session.eager or len(payloads) < 16:
+            return payloads
+        rows = defaultdict(dict)
+        for k, (take, e, p) in enumerate(zip(plan.keep, plan.entries, payloads)):
+            if k >= self.session.policy.max_terms:
+                break
+            if (
+                take
+                and e.guard is not None
+                and e.row.eq
+                and len(e.row.a) == 2
+                and isinstance(p, PBConstraint)
+                and p._op == "=="
+                and p._compiled is None
+                and len(p._conditions) == 1
+                and not (p._lhs.terms or p._rhs.terms)
+                and all(i in self.integer_ids for i, _ in e.row.a)
+            ):
+                dim = m._lit_to_dimacs(p._conditions[0])
+                rows[e.row].setdefault(dim, []).append(k)
+        groups = defaultdict(list)
+        for guards in rows.values():
+            if len(guards) == 2:
+                groups[tuple(sorted(guards))].append(
+                    tuple(k for ids in guards.values() for k in ids)
+                )
+        if not any(len(rs) >= 8 for rs in groups.values()):
+            return payloads
+        count = 0
+        out = list(payloads)
+        with ExactCircuit(m, shared=True) as circuit:
+            for guards, consequences in groups.items():
+                if len(consequences) < 8:
+                    continue
+                gate = circuit.or_many(m._dimacs_to_lit(g) for g in guards)
+                for ids in consequences:
+                    for j, k in enumerate(ids):
+                        p = out[k]
+                        out[k] = None if j else p._derive(p._op, () if gate is True else (gate,))
+                    count += len(ids) - 1
+        self.coverage["guarded_equalities_factored"] += count
+        return out
+
+    def _flush_native(
+        self,
+        model,
+        *,
+        route=True,
+        bindings=None,
+        identity=None,
+        exact_one_groups=(),
+        guarded_rows=(),
+        global_candidates=(),
+    ):
+        self.check()
+        if self.active:
+            return
+        if not self.session.pending:
+            model._deferred_pb.commit(model, route=route)
+            return
+        bindings = bindings or self.bindings()
+        _, ClauseGroup, _, _, _ = bindings
+        hard0, soft0 = len(model._hard), len(model._soft_store.rows)
+
+        def raw(rows):
+            # Keep existing ClauseGroup realization and posting bookkeeping.
+            group = ClauseGroup._from_dimacs_trusted(model, rows)
+            model._post_hard_now(group)
+
+        def emit(plan, payloads):
+            self.emitting = True
+            try:
+                if plan is None:
+                    # No inference, compaction, or cross-row rewrites. The
+                    # symbolic queue still owns exact deferred enforcement.
+                    for c in payloads:
+                        if c is not None:
+                            model._post_hard_now(c)
+                elif plan.conflict:
+                    raw(((),))
+                else:
+                    self._select_integer_encodings(model, plan)
+                    payloads = self._factor_guarded_equalities(model, plan, payloads, bindings)
+                    payloads = self._compact_payloads(model, plan, payloads, bindings)
+                    for i, d in sorted(plan.clipped.items()):
+                        raw(tuple(self.ladders[i].bounds(d)))
+                    for take, e, c in zip(plan.keep, plan.entries, payloads):
+                        if c is None:
+                            continue
+                        if not take:
+                            if not e.order:
+                                self._realize_dropped(model, c, bindings)
+                            continue
+                        if e.order and plan.clipped:
+                            raw(order_rows(e.row, self.ladders, plan.clipped))
+                        else:
+                            self._post_payload(model, e, c, bindings)
+                # Existing normalized PB queue retains sorting, structural fact
+                # handling, and encoding caches. It must commit before publishing
+                # semantic facts, even if a retained row entered that queue.
+                model._deferred_pb.commit(model, route=False)
+                if plan is not None and not plan.conflict:
+                    # Publishing original orders is sound even if reduced: all
+                    # witnesses now exist. No self-use during lowering.
+                    for e in plan.entries:
+                        if e.order and e.hard:
+                            u, v, w = edge(e.row)
+                            model._structure_facts.record_ladder_order(
+                                self.objects[v], self.objects[u], -w
+                            )
+            finally:
+                self.emitting = False
+
+        plan = self.session.flush(
+            emit,
+            baseline_mask=self._baseline_mask(model, identity) if self.enabled else None,
+            preprocess=self.enabled,
+            exact_one_groups=exact_one_groups,
+            guarded_rows=guarded_rows,
+            global_candidates=global_candidates,
+            families=self.families,
+            family_owners=self.family_owners,
+        )
+        self.last = plan.stats if plan is not None else {"preprocessing_disabled": 1}
+        # Routing happens once, after all clauses exist. If backend routing fails,
+        # caller must use the existing recovery path; never replay emitted rows.
+        if route:
+            try:
+                model._inc_state.route_deltas(hard0, soft0)
+            except BaseException:
+                self.session.poisoned = True
+                raise
+        return plan
+
     def _arithmetic_payload(self, m, row):
         """Translate a certified physical-owner row into a native comparison."""
-        from ...expressions import PBExpr, Term
 
         terms, integers = [], []
         for i, a in row.a:
@@ -833,31 +1123,30 @@ class SemanticCompiler(NativeEmitter):
         being rewritten. The semantic entry retains the original meaning.
         Soft/inspected formulas, Boolean terms and derived views stay native.
         """
-        from ...expressions import PBExpr
-        from .queries import simplify_affine
 
         PBConstraint, ClauseGroup, IntVar, _, _ = bindings
         if (
-            entry.order or not isinstance(payload, PBConstraint)
-            or payload._lhs.terms or payload._rhs.terms
+            entry.order
+            or not isinstance(payload, PBConstraint)
+            or payload._lhs.terms
+            or payload._rhs.terms
             or not 1 <= len(payload._lhs.int_terms) + len(payload._rhs.int_terms) <= 32
         ):
-            return super()._post_payload(m, entry, payload, bindings)
+            return m._post_hard_now(payload)
         terms = self._terms(m, payload, IntVar, allow_conditions=True, allow_disequality=True)
         if terms is None:
-            return super()._post_payload(m, entry, payload, bindings)
+            return m._post_hard_now(payload)
         _, integers, constant = terms
-        merged = {}
-        for a, x in integers:
-            i = id(x)
-            merged[i] = (x, a + (merged[i][1] if i in merged else 0))
+        owners = {id(x): x for _, x in integers}
+        merged = combine_terms((id(x), a) for a, x in integers)
         result = simplify_affine(
-            tuple((i, a) for i, (x, a) in merged.items() if a),
-            {i: Domain(x.lb, x.ub) for i, (x, a) in merged.items() if a},
-            payload._op, -constant,
+            tuple(merged.items()),
+            {i: Domain(owners[i].lb, owners[i].ub) for i in merged},
+            payload._op,
+            -constant,
         )
         if result is None:
-            return super()._post_payload(m, entry, payload, bindings)
+            return m._post_hard_now(payload)
         if isinstance(result, bool):
             if not result:
                 row = tuple(-m._lit_to_dimacs(g) for g in payload._conditions)
@@ -865,32 +1154,43 @@ class SemanticCompiler(NativeEmitter):
             self.coverage["local_affine_constants"] += 1
             return
         coefficients, op, rhs = result
-        lhs = PBExpr(m, [], 0, int_terms=[(a, merged[i][0]) for i, a in coefficients])
+        lhs = PBExpr(m, [], 0, int_terms=[(a, owners[i]) for i, a in coefficients])
         reduced = PBConstraint(m, lhs, op, PBExpr(m, [], rhs), conditions=payload._conditions)
         m._post_hard_now(reduced)
         self.coverage["local_affine_clipped"] += 1
 
     def _substitute_payloads(self, m, plan, payloads, bindings):
         """Keep exact equality witnesses; replace only pure integer assertions."""
-        from .queries import substitute_rows
 
         PBConstraint, _, _, _, _ = bindings
         if self.session.eager:
             return payloads
-        rows = [e.row if take and e.hard and not e.label and not e.order
-                and 1 <= len(e.row.a) <= 32
-                and isinstance(p, PBConstraint) and p._compiled is None
-                and not (p._conditions or p._lhs.terms or p._rhs.terms)
-                and all(i in self.integer_ids for i, _ in e.row.a) else None
-                for take, e, p in zip(plan.keep, plan.entries, payloads)]
+        rows = [
+            e.row
+            if take
+            and e.hard
+            and not e.label
+            and not e.order
+            and 1 <= len(e.row.a) <= 32
+            and isinstance(p, PBConstraint)
+            and p._compiled is None
+            and not (p._conditions or p._lhs.terms or p._rhs.terms)
+            and all(i in self.integer_ids for i, _ in e.row.a)
+            else None
+            for take, e, p in zip(plan.keep, plan.entries, payloads)
+        ]
         if not any(r is not None and len(r.a) >= 3 for r in rows):
             return payloads
-        widths = {i: max(1, x.ub-x.lb) for i in
-                  {i for r in rows if r is not None for i, _ in r.a}
-                  for x in (self.objects[i]._physical_integer(),)}
+        widths = {
+            i: max(1, x.ub - x.lb)
+            for i in {i for r in rows if r is not None for i, _ in r.a}
+            for x in (self.objects[i]._physical_integer(),)
+        }
         facts = self.session.facts
+
         def history(i):
             return (facts.rows[k].row for k in reversed(facts.incidence.get(i, ())[-8:]))
+
         out = list(payloads)
         for k, r in substitute_rows(rows, history, widths):
             out[k] = self._arithmetic_payload(m, r)
@@ -904,8 +1204,6 @@ class SemanticCompiler(NativeEmitter):
         Replacing its functions under that restriction preserves the conjunction,
         unlike using inferred bounds to delete the premises themselves.
         """
-        from ...expressions import PBExpr, Term
-        from .semantic import compact_function, forbidden_runs
 
         PBConstraint, _, _, _, _ = bindings
         payloads = self._substitute_payloads(m, plan, payloads, bindings)
@@ -951,8 +1249,7 @@ class SemanticCompiler(NativeEmitter):
                 if len(terms) <= 2 * (d.size + len(gaps)):
                     rest.extend(t for t, _, _ in terms)
                     continue
-                coeffs = [(t.coefficient if dim > 0 else -t.coefficient, p)
-                          for t, p, dim in terms]
+                coeffs = [(t.coefficient if dim > 0 else -t.coefficient, p) for t, p, dim in terms]
                 compact = compact_function(d.vals, coeffs)
                 if compact is None:
                     rest.extend(t for t, _, _ in terms)
@@ -975,8 +1272,13 @@ class SemanticCompiler(NativeEmitter):
         out = list(payloads)
         left = self.session.policy.max_terms
         for k, (take, entry, p) in enumerate(zip(plan.keep, plan.entries, payloads)):
-            if (not take or not entry.hard or not isinstance(p, PBConstraint)
-                    or p._conditions or p._compiled is not None):
+            if (
+                not take
+                or not entry.hard
+                or not isinstance(p, PBConstraint)
+                or p._conditions
+                or p._compiled is not None
+            ):
                 continue
             left -= len(p._lhs.terms) + len(p._rhs.terms) + 1
             if left < 0:
@@ -1012,7 +1314,6 @@ class SemanticCompiler(NativeEmitter):
             self._allocation_stats.update(compact_integers=selected, compact_span_removed=removed)
 
     def _realize_dropped(self, m, c, bindings):
-        from ...expressions import Clause
         if isinstance(c, Clause):
             m._ensure_deferred_defs_in_group((c.dimacs,))
             return

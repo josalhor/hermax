@@ -156,3 +156,17 @@ def test_tree_allocations_avoid_incremental_backend_ids():
     assert cnf.nv > 500
     assert all(not before < abs(lit) <= 500 for row in m._hard[hard:] for lit in row)
     m.close_incremental()
+
+
+def test_small_boundary_counts_match_enumeration_and_saturation(monkeypatch):
+    monkeypatch.setattr(choices.limits, "STATE_LIMIT", 0)
+    for size in (2, 3):
+        for widths in itertools.product(range(6), repeat=size):
+            counts = [0] * (sum(widths) + 1)
+            for values in itertools.product(*(range(w + 1) for w in widths)):
+                counts[sum(values)] += 1
+            for target, expected in enumerate(counts):
+                for cap in (0, 3, 10, 100000):
+                    assert choices._coefficient(widths, target, cap) == min(expected, cap + 1)
+    monkeypatch.setattr(choices.limits, "STATE_LIMIT", 10)
+    assert choices._coefficient([20, 20, 20], 20, 100) == 101

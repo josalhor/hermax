@@ -38,7 +38,6 @@ def test_copy_of_deferred_group_realizes_and_preserves_rows():
 def test_relation_copy_preserves_reification_and_does_not_mutate_source(threshold):
     m = Model()
     m.set_integer_binary_threshold(threshold)
-    m.set_strict_compilation(True)
     x, y = m.int("x", -2, 3), m.int("y", 1, 6)
     flag = m.bool()
     with m.physical_inspection():

@@ -7,6 +7,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from sphinx.errors import SphinxError
+
 sys.path.insert(0, os.path.abspath(".."))
 
 
@@ -151,8 +153,6 @@ ogp_use_first_image = True
 
 def setup(app):
     """Keep the solver catalogue in sync with the public namespaces."""
-    from sphinx.errors import SphinxError
-
     root = Path(__file__).resolve().parents[1]
     catalogue = (root / "docs" / "solvers.rst").read_text(encoding="utf-8")
     documented = set(re.findall(r"^\.\. autoclass:: (hermax\.\S+)$", catalogue, re.M))

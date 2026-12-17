@@ -93,11 +93,13 @@ PB comparisons produce a lazy descriptor:
 
    pb = (2 * a + b <= 2)
 
-When added to a model, the constraint is compiled by the model compiler before
-export/solve as needed.
+When posted to a model, the comparison is normally queued for lazy compilation.
+The compiler preprocesses pending work before encoding it at a compilation
+boundary such as ``compile()``, ``prepare()``, export or solve.
 
 ``pb.clauses()`` returns a :class:`hermax.model.ClauseGroup` and caches the
-compiled result.
+compiled result. Explicit inspection can select a physical encoding before
+preprocessing; avoid it when you want to preserve batching opportunities.
 
 .. _boolean-objective-penalties:
 
