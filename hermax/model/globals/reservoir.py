@@ -6,9 +6,10 @@ from itertools import accumulate
 from numbers import Integral
 
 from ..compilation.circuit import ExactCircuit
-from ..expressions import PBExpr, sum_expr
+from ..expressions import Literal, PBExpr, sum_expr
 from .common import _boolean_inputs, _group, _integer_items, _physical_value, _defer_global
 from .cumulative import _order_indicator
+from ..compilation.presolve.native_metadata import GlobalFacts
 
 
 def _jump_bounds(model, events):
@@ -151,8 +152,21 @@ def reservoir(model, times, demands, minimum, maximum, presence):
     ]
     if not events:
         return _group(model, ())
-    events = tuple(events)
-    return _defer_global(model, lambda: _lower_reservoir(model, events, minimum, maximum))
+    events = tuple(
+        (t, d, Literal(p._model, p.id, p.name, p.polarity) if isinstance(p, Literal) else p)
+        for t, d, p in events
+    )
+
+    level = _final_level(model, events)
+    return _defer_global(
+        model,
+        lambda: _lower_reservoir(model, events, minimum, maximum),
+        facts=GlobalFacts(rows=(level >= int(minimum), level <= int(maximum))),
+    )
+
+
+def _final_level(model, events):
+    return sum_expr((d * p for _, d, p in events), PBExpr(model, []))
 
 
 def _lower_reservoir(model, events, minimum, maximum):
@@ -162,7 +176,7 @@ def _lower_reservoir(model, events, minimum, maximum):
         return level >= int(minimum), level <= int(maximum)
 
     if all(d > 0 for _, d, _ in events) or all(d < 0 for _, d, _ in events):
-        level = sum_expr((d * present for _, d, present in events), PBExpr(model, []))
+        level = _final_level(model, events)
         return _group(model, bounds(level))
 
     groups, checks = _checks(model, events, int(minimum), int(maximum))

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from ..expressions import PBExpr, Term
+from ..variables import IntVar
 
 if TYPE_CHECKING:
     from ..core import Model
@@ -20,8 +21,6 @@ def _binary_terms(owner: "IntVar", coefficient) -> list[Term]:
 
 def lower_integer_objective(expr: "PBExpr | IntVar", model: "Model") -> PBExpr:
     if not isinstance(expr, PBExpr):
-        from ..variables import IntVar
-
         if type(expr) is IntVar:
             expr = expr._physical_integer()
         if _uses_binary_objective(expr):

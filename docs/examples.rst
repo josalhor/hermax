@@ -150,22 +150,6 @@ Output
 .. literalinclude:: _generated/example_outputs/load_wcnf_formula.txt
    :language: console
 
-OptiLog Compatibility
-------------------------------
-
-Use this when a pipeline produces OptiLog formulas and you want to solve them
-in Hermax without converting them to PySAT. This example covers OptiLog
-interoperability [4]_.
-
-Related API: :class:`hermax.incremental.UWrMaxSAT`.
-External docs: `OptiLog documentation <https://hardlog.udl.cat/static/doc/optilog/html/index.html>`_.
-
-OptiLog has **its own licensing model** and is an optional dependency of Hermax.
-
-.. literalinclude:: ../examples/optilog_formula_compat.py
-   :language: python
-   :caption: examples/optilog_formula_compat.py
-
 Output
 ^^^^^^^^^^^^^^^^^^^^
 

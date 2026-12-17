@@ -36,6 +36,10 @@ def test_shared_events_match_time_loads(mode, durations, demands, capacity):
     if mode == "gated_iff":
         condition = condition.only_if(gate)
     m &= condition if mode == "post" else condition.iff(indicator)
+    # Compilation may compact a start domain. Thresholds outside that
+    # domain become lazy constant literals: define them before the CNF snapshot.
+    m.compile()
+    thresholds = [[m._lit_to_dimacs(s >= k) for k in range(s.lb + 1, s.ub + 1)] for s in starts]
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for values, gv, rv in itertools.product(
             itertools.product(range(3), repeat=3), (False, True), (False, True)
@@ -54,10 +58,9 @@ def test_shared_events_match_time_loads(mode, durations, demands, capacity):
                 else rv == ((not gv or valid) if mode == "gated_iff" else valid)
             )
             assumptions = []
-            for s, value in zip(starts, actual):
+            for s, value, lits in zip(starts, actual, thresholds):
                 assumptions.extend(
-                    m._lit_to_dimacs(s >= k) if value >= k else -m._lit_to_dimacs(s >= k)
-                    for k in range(s.lb + 1, s.ub + 1)
+                    lit if value >= k else -lit for k, lit in enumerate(lits, s.lb + 1)
                 )
             assumptions.extend([gate.id if gv else -gate.id, indicator.id if rv else -indicator.id])
             assert solver.solve(assumptions=assumptions) == expected
@@ -73,3 +76,42 @@ def test_shared_overload_events_propagate_reified_result():
         ok, forced = solver.propagate(assumptions=assumptions)
         assert ok
         assert -indicator.id in forced
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+def test_variable_duration_pairwise_definitions_shared_across_resources(threshold):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    starts = list(m.int_vector("start", 2, 0, 3))
+    durations = list(m.int_vector("duration", 2, 0, 2))
+    a, b, c, d = [m.bool(k) for k in ("a", "b", "c", "d")]
+    first = m.no_overlap(starts, durations, presence=[a, b], backend="pairwise")
+    m &= first
+    m.compile()
+    keys = {
+        k for k in m._definitions.canonical if isinstance(k, tuple) and k[0] == "task_end_order"
+    }
+    assert len(keys) == 2
+    flag = m.bool("r")
+    second = m.no_overlap(starts, durations, presence=[c, d], backend="pairwise")
+    m &= second.iff(flag)
+    m.compile()
+    assert {
+        k for k in m._definitions.canonical if isinstance(k, tuple) and k[0] == "task_end_order"
+    } == keys
+    variables = starts + durations
+    atoms = [
+        {v: [m._lit_to_dimacs(p) for p in x._exact_value_atoms(v)] for v in range(x.lb, x.ub + 1)}
+        for x in variables
+    ]
+    flags = [a, b, c, d, flag]
+    with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
+        for s, t, w, z in itertools.product(range(4), range(4), range(3), range(3)):
+            valid = not w or not z or s + w <= t or t + z <= s
+            for av, bv, cv, dv, rv in itertools.product((False, True), repeat=5):
+                expected = (not (av and bv) or valid) and rv == (not (cv and dv) or valid)
+                assumptions = [p for lookup, v in zip(atoms, (s, t, w, z)) for p in lookup[v]]
+                assumptions.extend(
+                    f.id if v else -f.id for f, v in zip(flags, (av, bv, cv, dv, rv))
+                )
+                assert solver.solve(assumptions=assumptions) == expected

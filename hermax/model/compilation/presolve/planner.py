@@ -6,12 +6,33 @@ all retained rows and any selected domain units before calling commit().
 
 from dataclasses import dataclass
 from collections import defaultdict, deque, Counter
-from heapq import heappush, heappop
 from itertools import chain
+from types import MappingProxyType
+from collections.abc import Mapping
 from .engine import Engine, Row, Domain, merge_row
-from .queries import interval_bounds, classify, project_equalities, prune_affine, prune_inequalities
-from .guarded import GuardedIndex, GuardedRow
-from .kernels import order_mask, record_order
+from .queries import (
+    interval_bounds,
+    classify,
+    project_equalities,
+    prune_affine,
+    prune_inequalities,
+    subsume_globals,
+)
+from .guarded import GuardedIndex, GuardedRow, AnalysisPolicy, infer as infer_advanced
+from .kernels import (
+    Incidence,
+    Budget,
+    order_mask,
+    record_order,
+    difference_edges,
+    order_window,
+    topo_order,
+    DifferenceGraph,
+    dag_distances,
+    Exhausted,
+    Cardinality,
+)
+from .semantic import occurrence_activity
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +68,7 @@ class Entry:
     label: str = ""
     # A conditional hard assertion: guard -> row, never row by itself.
     guard: tuple | None = None
+    global_rows: tuple = ()  # normalized consequences owned by a global payload
 
     def __post_init__(self):
         if self.guard is not None and (self.hard or self.order or self.guard[1] not in (0, 1)):
@@ -76,64 +98,42 @@ class Cost:
 
 @dataclass(frozen=True, slots=True)
 class Plan:
+    scope: object
     epoch: int
     entries: tuple
     keep: tuple
     # Sound domains after this batch; metadata only, not automatically CNF units.
-    narrowed: dict
+    narrowed: Mapping
     # Explicitly enforced contiguous subdomains, only for selected order endpoints.
-    clipped: dict
+    clipped: Mapping
     conflict: bool
     stats: dict
     # Capped exact projected rows, valid only once the entire batch is enforced.
     derived: tuple = ()
+    relations: tuple = ()  # original relation conjunction, committed with the rows
 
 
 def edge(row):
     """One-sided x-y<=c as y->x with cost c. Equality is not a single edge."""
-    if len(row.a) != 2 or tuple(a for _, a in row.a) != (1, -1):
-        return None
-    (x, _), (y, _) = row.a
-    if row.lo is None and row.hi is not None:
-        return y, x, row.hi
-    if row.hi is None and row.lo is not None:
-        return x, y, -row.lo
-    return None
+    if (row.lo is None) != (row.hi is None):
+        return next(difference_edges(row), None)
 
 
 def ladder_cost(row, domains):
-    u, v, w = edge(row)  # v <= u + w
+    u, v, w = edge(row)
     x, y = domains[v], domains[u]
-    if x.hi <= y.lo + w:
-        return Cost()
-    if x.lo > y.hi + w:
+    bad, lower, common, upper = order_window(x.lo, x.hi, y.lo, y.hi, w)
+    if bad:
         return Cost(1, 0, 0)
-    units = int(x.lo > y.lo + w) + int(x.hi > y.hi + w)
-    binary = max(0, min(x.hi, y.hi + w) - max(x.lo, y.lo + w))
+    units = int(lower is not None) + int(upper is not None)
+    # range length must not be restricted to Py_ssize_t for symbolic spans.
+    binary = max(0, common.stop - common.start)
     return Cost(units + binary, units + 2 * binary, 2 if binary else int(bool(units)))
 
 
 def unit_cost(declared, clipped):
     n = sum(int(d.lo > declared[i].lo) + int(d.hi < declared[i].hi) for i, d in clipped.items())
     return Cost(n, n, int(bool(n)))
-
-
-def topo_order(edges, vertices):
-    out = defaultdict(list)
-    deg = {i: 0 for i in vertices}
-    for u, v, w in edges:
-        out[u].append((v, w))
-        deg[v] += 1
-    q = deque(sorted(i for i, d in deg.items() if not d))
-    top = []
-    while q:
-        u = q.popleft()
-        top.append(u)
-        for v, _ in out[u]:
-            deg[v] -= 1
-            if not deg[v]:
-                q.append(v)
-    return (top, out) if len(top) == len(deg) else (None, out)
 
 
 def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
@@ -184,26 +184,19 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
             return True
         if top is None or not adj[u]:
             return False
-        d = {u: 0}
-        heap = [(rank[u], u)]
-        while heap:
-            _, a = heappop(heap)
-            if a == v:
-                return d[a] <= w
-            for b, c in adj[a].items():
-                work += 1
-                if work > budget:
-                    exhausted = True
-                    return False
-                if rank[b] > rank[v]:
-                    continue
-                val = d[a] + c
-                if b not in d:
-                    heappush(heap, (rank[b], b))
-                    d[b] = val
-                elif val < d[b]:
-                    d[b] = val
-        return False
+
+        def tick():
+            nonlocal work
+            work += 1
+            if work > budget:
+                raise Exhausted
+
+        try:
+            d = dag_distances(lambda a: adj[a].items(), {u: 0}, (u,), tick, rank=rank, target=v)
+            return v in d and d[v] <= w
+        except Exhausted:
+            exhausted = True
+            return False
 
     for u, v, w, k in pairs:
         if not exhausted and implies(u, v, w):
@@ -215,6 +208,7 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
 
 def legacy_selection(entries, prior=()):
     """Native two-hop cost baseline, expressed in the same offset coordinates."""
+
     def native(e):
         if e.hard and e.order and (ed := edge(e.row)) is not None:
             u, v, w = ed
@@ -227,37 +221,6 @@ def legacy_selection(entries, prior=()):
     return order_mask(orders, map(native, entries))
 
 
-def dag_tighten(domains, edges, budget):
-    """Exact extrema for a DAG of differences on contiguous intervals.
-    Sparse domains use sound interval outer bounds here; Engine handles holes.
-    """
-    if not edges:
-        return None, False, 0
-    if len(domains) + 3 * len(edges) > budget:
-        return None, False, 0
-    top, out = topo_order(edges, range(len(domains)))
-    if top is None:
-        return None, False, 0
-    lo = [d.lo for d in domains]
-    hi = [d.hi for d in domains]
-    for u in top:
-        for v, w in out[u]:
-            hi[v] = min(hi[v], hi[u] + w)
-    for u in reversed(top):
-        for v, w in out[u]:
-            lo[u] = max(lo[u], lo[v] - w)
-    work = len(domains) + 3 * len(edges)
-    if any(a > b for a, b in zip(lo, hi)):
-        return None, True, work
-    result = []
-    for d, a, b in zip(domains, lo, hi):
-        narrowed = d.intersect(a, b)
-        if narrowed is None:
-            return None, True, work
-        result.append(narrowed)
-    return result, False, work
-
-
 class Facts:
     """Private extension of ModelFacts. No inference can publish pending knowledge.
     IDs are dense semantic atom IDs; never DIMACS IDs. All scopes are model-local.
@@ -267,13 +230,12 @@ class Facts:
     def __init__(self):
         self.declared = []
         self.domains = []
-        self.rows = []
-        self._row_keys = set()
-        self.incidence = defaultdict(list)
-        # A finite relation is (members, pairs); None denotes AllDifferent.
-        self.relations = []
-        self._relation_incidence = defaultdict(list)
+        self._rows, self._relations = Incidence(), Incidence()
+        self._has_counted_relations = False
+        self.rows, self.incidence = self._rows.items, self._rows.by_atom
+        self.relations, self._relation_incidence = self._relations.items, self._relations.by_atom
         self.internal = set()
+        self._scope = object()
         self.epoch = 0
         self.inconsistent = False
         self.ranges = {}
@@ -296,18 +258,12 @@ class Facts:
             return
         # Identical committed entries have the same enforcement semantics.
         # Keep distinct labels/order classifications: other passes use them.
-        if e in self._row_keys:
-            return
-        self._row_keys.add(e)
-        k = len(self.rows)
-        self.rows.append(e)
-        r = e.row
-        merged = merge_row(self.ranges.get(r.a), r)
-        self.ranges[r.a] = merged
-        if merged.lo is not None and merged.hi is not None and merged.lo > merged.hi:
-            self.inconsistent = True
-        for i, _ in e.row.a:
-            self.incidence[i].append(k)
+        if self._rows.add(e, (i for i, _ in e.row.a)):
+            r = e.row
+            merged = merge_row(self.ranges.get(r.a), r)
+            self.ranges[r.a] = merged
+            if merged.impossible:
+                self.inconsistent = True
 
     def record_committed(self, row, *, order=False):
         # External caller must have enforced this row or proved it from enforced facts.
@@ -316,6 +272,8 @@ class Facts:
 
     def record_domain(self, i, nd):
         """Publish an independently enforced restriction of the current domain."""
+        if nd is not None:
+            nd = self.domains[i].intersect(nd.lo, nd.hi, nd.vals, step=nd.step, residue=nd.residue)
         if nd is None:
             self.inconsistent = True
             self.epoch += 1
@@ -326,153 +284,271 @@ class Facts:
     def record_bound(self, i, lo=None, hi=None):
         self.record_domain(i, self.domains[i].intersect(lo, hi))
 
-    def _record_relation(self, members, pairs):
-        k = len(self.relations)
-        self.relations.append((members, pairs))
-        for i in dict.fromkeys(members):
-            self._relation_incidence[i].append(k)
-        self.epoch += 1
+    def record_relation(self, members, pairs):
+        if self._relations.add((members, pairs), members):
+            self._has_counted_relations |= isinstance(pairs, Cardinality) and pairs.counted
+            self.epoch += 1
 
     def record_table(self, x, y, pairs):
-        self._record_relation((x, y), tuple(pairs))
+        self.record_relation((x, y), tuple(pairs))
 
     def record_distinct(self, variables):
-        self._record_relation(tuple(variables), None)
-
-    def _select_relations(self, atoms, limit, pending_distinct=()):
-        """Bounded incident-only selection of trusted relations.
-
-        An entire relation is selected or omitted. Three frontier layers
-        preserve a small locality radius without scanning unrelated history.
-        """
-        relations = []
-        seen = set()
-        frontier = sorted(atoms)
-        work = 0
-        # Pending relations participate in the same bounded incidence walk.
-        # They are not installed into the committed database during planning.
-        pending_index = defaultdict(list)
-        base = len(self.relations)
-        for k, members in enumerate(pending_distinct, base):
-            if work + len(members) + 1 > limit // 2:
-                break
-            work += len(members) + 1
-            for i in dict.fromkeys(members):
-                pending_index[i].append(k)
-        for _ in range(3):
-            next_atoms = set()
-            for i in frontier:
-                for key in chain(self._relation_incidence.get(i, ()), pending_index.get(i, ())):
-                    if work >= limit:
-                        return relations, work
-                    work += 1
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    members, pairs = (self.relations[key] if key < base
-                                      else (pending_distinct[key-base], None))
-                    cost = len(members) + (0 if pairs is None else len(pairs))
-                    if work + cost > limit:
-                        return relations, work
-                    work += cost
-                    relations.append((members, pairs))
-                    for j in members:
-                        if j not in atoms:
-                            next_atoms.add(j)
-                            atoms.add(j)
-            if not next_atoms:
-                break
-            frontier = sorted(next_atoms)
-        return relations, work
+        self.record_relation(tuple(variables), None)
 
     def record_internal(self, i):
         self.internal.add(i)
         self.epoch += 1
 
-    def _history(self, atoms, limit, term_limit):
-        # Bounded deterministic incidence walk, never materialize an entire large list.
-        q = deque(sorted(atoms))
-        visited = set(atoms)
-        seen = set()
-        out = []
-        work = 0
-        terms = 0
-        cap = max(1, term_limit)
-        while q and len(out) < limit and work < cap:
-            i = q.popleft()
-            for k in reversed(self.incidence.get(i, ())):
-                work += 1
-                if work >= cap or len(out) >= limit:
-                    break
-                if k in seen:
-                    continue
-                seen.add(k)
-                e = self.rows[k]
-                terms += len(e.row.a) + 1
-                if terms > term_limit:
-                    return out, visited, work
-                out.append(e)
-                for j, _ in e.row.a:
-                    if j not in visited:
-                        visited.add(j)
-                        q.append(j)
-        return out, visited, work
+    def _connected(self, seeds, row_limit, term_limit, relation_limit=0, pending=()):
+        """Select whole facts through one bounded incidence traversal.
+
+        Preserve arithmetic-first priority and the three relation-hop cap.
+        Every newly reached column can expose both kinds of fact. Independent
+        quotas allow either family to finish even if the other is exhausted.
+        No temporary premise is installed in the committed index.
+        """
+        atoms = set(seeds)
+        rows, relations = [], []
+        row_seen, rel_seen = set(), set()
+        row_work, terms, rel_work = 0, 0, 0
+        pending_index = defaultdict(list)
+        base = len(self.relations)
+        for k, (members, spec) in enumerate(pending, base):
+            cost = len(members) + 1 + (0 if spec is None else len(spec))
+            if rel_work + cost > relation_limit // 2:
+                break
+            rel_work += cost
+            Incidence.index(pending_index, members, k)
+
+        def close_rows(frontier):
+            nonlocal row_work, terms, row_limit
+            q = deque(sorted(frontier))
+            added = set()
+            while q and len(rows) < row_limit and row_work < term_limit:
+                for k in reversed(self.incidence.get(q.popleft(), ())):
+                    if row_work >= term_limit or len(rows) >= row_limit:
+                        return added
+                    row_work += 1
+                    if k in row_seen:
+                        continue
+                    row_seen.add(k)
+                    e = self.rows[k]
+                    terms += 1 + len(e.row.a)
+                    if terms > term_limit:
+                        row_limit = len(rows)
+                        return added
+                    rows.append(e)
+                    for i, _ in e.row.a:
+                        if i not in atoms:
+                            atoms.add(i)
+                            added.add(i)
+                            q.append(i)
+            return added
+
+        def follow_relations(frontier):
+            nonlocal rel_work
+            new = set()
+            for i in sorted(frontier):
+                for k in chain(self._relation_incidence.get(i, ()), pending_index.get(i, ())):
+                    if rel_work >= relation_limit:
+                        return new
+                    rel_work += 1
+                    if k in rel_seen:
+                        continue
+                    rel_seen.add(k)
+                    members, spec = self.relations[k] if k < base else pending[k - base]
+                    cost = len(members) + (0 if spec is None else len(spec))
+                    if rel_work + cost > relation_limit:
+                        # Preserve the old bounded-prefix selection.
+                        return new
+                    rel_work += cost
+                    relations.append((members, spec))
+                    new.update(i for i in members if i not in atoms)
+                    atoms.update(members)
+            return new
+
+        close_rows(atoms)
+        frontier = atoms.copy()
+        for _ in range(3):
+            if not frontier or rel_work >= relation_limit:
+                break
+            new = follow_relations(frontier)
+            if not new:
+                break
+            frontier = new | close_rows(new)
+        return rows, relations, atoms, row_work, rel_work
+
+    def _committed_occurrences(self, entries, pending, owners, meter):
+        """Find relevant committed GCCs by exact predicate owner, not a history scan."""
+
+        seen = set(pending)
+        visited = set()
+        for e in entries:
+            if not meter.charge(1 + len(e.row.a)):
+                return
+            if not e.hard or not e.row.eq:
+                continue
+            for i, _ in e.row.a:
+                for owner in owners.get(i, ()):
+                    if not meter.charge(1):
+                        return
+                    if owner in visited:
+                        continue
+                    visited.add(owner)
+                    for k in self._relation_incidence.get(owner, ()):
+                        if not meter.charge(1):
+                            return
+                        relation = self.relations[k]
+                        if (
+                            isinstance(relation[1], Cardinality)
+                            and relation[1].counted
+                            and relation not in seen
+                        ):
+                            seen.add(relation)
+                            yield relation
 
     def plan(
-        self, entries, policy=Policy(), *, eager=False, baseline_mask=None, exact_one_groups=(), guarded_rows=(), pending_distinct=()
+        self,
+        entries,
+        policy=Policy(),
+        *,
+        eager=False,
+        baseline_mask=None,
+        exact_one_groups=(),
+        guarded_rows=(),
+        pending_relations=(),
+        global_candidates=(),
+        families=None,
+        family_owners=None,
     ):
         es = tuple(entries)
+        global_candidates = tuple(global_candidates)
+        pending_relations = tuple(
+            dict.fromkeys(
+                chain(pending_relations, (r for _, _, _, rs in global_candidates for r in rs))
+            )
+        )
+
+        def finish(keep, narrowed, clipped, conflict, stats, derived=()):
+            return Plan(
+                self._scope,
+                self.epoch,
+                es,
+                keep,
+                MappingProxyType(narrowed),
+                MappingProxyType(clipped),
+                conflict,
+                stats,
+                derived,
+                pending_relations,
+            )
+
         stats = Counter()
         keep = tuple(True for _ in es)
         # Unsupported or scoped rows cannot be learned. They are always retained.
         hard = [e for e in es if e.hard]
         if self.inconsistent:
-            return Plan(self.epoch, es, keep, {}, {}, True, {"prior_conflict": 1})
+            return finish(keep, {}, {}, True, {"prior_conflict": 1})
         work = policy.eager_work if eager else policy.work
-        has_guarded = bool(policy.guarded_partitions and exact_one_groups and guarded_rows)
+        has_guarded = bool(policy.guarded_partitions and guarded_rows)
         terms = sum(len(e.row.a) + 1 for e in hard)
         if has_guarded:
             terms += sum(len(g.row.a) + len(g.guards) + 1 for g in guarded_rows)
             terms += sum(len(group) for group in exact_one_groups)
-        if (not hard and not has_guarded) or terms > policy.max_terms:
-            return Plan(self.epoch, es, keep, {}, {}, False, {"skipped_large": int(terms > policy.max_terms)})
+        if terms > policy.max_terms:
+            # A large connected batch can still contain locally redundant rows.
+            # Only committed bounds and declared-domain activity are premises.
+            meter = Budget(work // 4)
+            if policy.prune_inequalities and not eager:
+                mask = list(keep)
+                for k, e in enumerate(es):
+                    if not meter.charge(1 + len(e.row.a)):
+                        break
+                    if e.hard and not (e.order or e.label):
+                        r = e.row
+                        answer = classify(
+                            r, *interval_bounds(r.a, self.declared, self.ranges.get(r.a))
+                        )
+                        if answer == "TRUE":
+                            mask[k] = False
+                        elif answer in ("FALSE", "INCONSISTENT"):
+                            return finish(
+                                keep,
+                                {},
+                                {},
+                                True,
+                                dict(skipped_large=1, inequality_work=meter.work),
+                            )
+                keep = tuple(mask)
+            return finish(
+                keep,
+                {},
+                {},
+                False,
+                dict(skipped_large=1, removed=len(es) - sum(keep), inequality_work=meter.work),
+            )
+        removed = set()
+        if global_candidates and not eager and work:
+            cp, arithmetic, used = subsume_globals(
+                global_candidates,
+                self._relations,
+                min(work // 8, 20000),
+                prior_ranges=self.ranges,
+                entries=es,
+            )
+            removed.update(cp)
+            removed.update(arithmetic)
+            keep = tuple(k not in removed for k in range(len(es)))
+            stats.update(
+                global_subsumed=len(cp), global_affine_removed=len(arithmetic), structural_work=used
+            )
         atoms = {i for e in hard for i, _ in e.row.a}
         if has_guarded:
             atoms.update(i for g in guarded_rows for i, _ in g.row.a)
             atoms.update(i for g in guarded_rows for i, _ in g.guards)
             atoms.update(i for group in exact_one_groups for i, _ in group)
-        hist, atoms, hwork = self._history(
+        # Standalone globals retain their native filtering. Connected
+        # relations, however, can benefit from joint inference even
+        # in models without any explicitly posted arithmetic.
+        if not atoms and policy.finite and pending_relations:
+            seen = set()
+            budget = Budget(min(policy.max_terms, work // 8))
+            for members, tuples in pending_relations:
+                if not budget.charge(len(members) + 1):
+                    break
+                atoms.update(
+                    i
+                    for i in members
+                    if i in seen or i in self._relation_incidence or i in self.incidence
+                )
+                seen.update(members)
+            stats["relation_seed_work"] = budget.work
+        if not atoms and not hard and not has_guarded:
+            return finish(keep, {}, {}, False, dict(stats, skipped_large=0))
+        hist, relations, atoms, hwork, relwork = self._connected(
             atoms,
             policy.eager_history_rows if eager else policy.history_rows,
             min(policy.max_terms - terms, policy.eager_work if eager else policy.max_terms),
+            min(policy.max_terms, work // 4) if policy.finite else 0,
+            pending_relations if policy.finite else (),
         )
-        stats["history_rows"] = len(hist)
-        stats["history_work"] = hwork
-        # Optional definition graph: only explicit registered relations.
-        # Eager uses the same passes, with a much smaller budget.
-        # No guessing of nonlinear definitions from SAT clauses.
-        relations = ()
+        stats.update(history_rows=len(hist), history_work=hwork)
         if policy.finite and work:
-            relations, relwork = self._select_relations(
-                atoms, min(policy.max_terms, work // 4), pending_distinct,
-            )
             stats["relation_work"] = relwork
         ids = sorted(atoms)
         ren = {v: i for i, v in enumerate(ids)}
         if len(ids) > policy.max_terms:
-            return Plan(self.epoch, es, keep, {}, {}, False, {"skipped_large": 1})
-
-        def local(r):
-            return Row.make([(ren[i], a) for i, a in r.a], r.lo, r.hi)
+            return finish(keep, {}, {}, False, {"skipped_large": 1})
 
         ds = [self.domains[i] for i in ids]
-        rows = [local(e.row) for e in hist + hard]
+        rows = [e.row.remap(ren) for e in hist + hard]
         graph = [ed for r in rows if (ed := edge(r)) is not None]
         # DAG closure avoids slow repeated tightening. General cyclic closure is bounded.
-        gd, bad, gw = dag_tighten(ds, graph, work)
-        stats["dag_work"] = gw
+        meter = Budget(work)
+        gd, bad = DifferenceGraph(ds, graph, meter).bounds(dag_only=True)
+        gw = stats["dag_work"] = meter.work
         if bad:
-            return Plan(self.epoch, es, keep, {}, {}, True, dict(stats))
+            return finish(keep, {}, {}, True, dict(stats))
         if gd is not None:
             ds = gd
         en = Engine(
@@ -491,11 +567,11 @@ class Facts:
         derived = []
         if policy.projection and work:
             p, ps = project_equalities(
-                rows, (ren[i] for i in self.internal if i in ren), work_limit=work // 2
+                rows, (ren[i] for i in ids if i in self.internal), work_limit=work // 2
             )
             for r, _ in p:
                 en.learn(r)
-                derived.append(Row.make([(ids[i], a) for i, a in r.a], r.lo, r.hi))
+                derived.append(r.remap(ids))
             if p:
                 # Analyze only projected rows on their compact semantic support.
                 pi = sorted({i for r, _ in p for i, _ in r.a})
@@ -511,11 +587,11 @@ class Facts:
                     eq_support=128,
                 )
                 for r, _ in p:
-                    pe.learn(Row.make([(pm[i], a) for i, a in r.a], r.lo, r.hi))
+                    pe.learn(r.remap(pm))
                 pe.saturate()
                 stats["projection_inference_work"] = pe.work
                 if pe.conflict:
-                    return Plan(self.epoch, es, keep, {}, {}, True, dict(stats))
+                    return finish(keep, {}, {}, True, dict(stats))
                 for i, d in zip(pi, pe.d):
                     en.set_domain(i, d.lo, d.hi, d.vals, why="projected equality")
             stats["projection_rows"] = len(p)
@@ -524,16 +600,14 @@ class Facts:
         stats["inference_work"] = en.work
         stats["budget_exhausted"] = int(en.exhausted)
         if en.conflict:
-            return Plan(self.epoch, es, keep, {}, {}, True, dict(stats))
+            return finish(keep, {}, {}, True, dict(stats))
         narrowed = {i: d for i, d in zip(ids, en.d) if d != self.domains[i]}
         if has_guarded and work:
-            from .partition import AnalysisPolicy, infer as infer_advanced
-
             # All selected guard and row IDs are in the compact batch support.
             # Do not copy every integer in the model for a small eager posting.
             eos = tuple(tuple((ren[i], v) for i, v in group) for group in exact_one_groups)
             guarded = tuple(
-                GuardedRow(tuple((ren[i], v) for i, v in g.guards), local(g.row))
+                GuardedRow(tuple((ren[i], v) for i, v in g.guards), g.row.remap(ren))
                 for g in guarded_rows
             )
             # Reuse the ordinary engine and its selected exact relations.
@@ -546,14 +620,12 @@ class Facts:
                 or any(d.vals is not None and len(d.vals) > 1 for d in en.d)
             )
             analysis = infer_advanced(
-                en.d,
-                analysis_rows,
+                en,
                 eos=eos,
                 guarded=guarded,
                 policy=AnalysisPolicy(
                     work=min(work // 2, 100_000), partitions=True, cover=False, lattice=lattice
                 ),
-                engine=en,
             )
             stats.update({"analysis_" + k: v for k, v in analysis.stats.items()})
             stats["analysis_conflict"] = int(analysis.conflict)
@@ -564,6 +636,31 @@ class Facts:
                     d = exact.small_domain(en.domain_cap)
                     if d != self.domains[i]:
                         narrowed[i] = d
+        if families and not eager and policy.finite:
+            # Preserve the original pending-batch allowance. Optional history
+            # discovery must never starve this pass of its own work budget.
+            if pending_relations:
+                meter = Budget(min(work // 8, 100000))
+                ok = occurrence_activity(
+                    es, pending_relations, families, self.declared, self.domains, narrowed, meter
+                )
+                stats["occurrence_activity_work"] = meter.work
+                if not ok:
+                    return finish(keep, {}, {}, True, dict(stats))
+            if family_owners and self._has_counted_relations:
+                lookup = Budget(min(work // 32, 5000))
+                historical = tuple(
+                    self._committed_occurrences(es, pending_relations, family_owners, lookup)
+                )
+                stats["occurrence_lookup_work"] = lookup.work
+                if historical:
+                    meter = Budget(min(work // 16, 30000))
+                    ok = occurrence_activity(
+                        es, historical, families, self.declared, self.domains, narrowed, meter
+                    )
+                    stats["occurrence_history_work"] = meter.work
+                    if not ok:
+                        return finish(keep, {}, {}, True, dict(stats))
         stats["values_removed"] = sum(self.domains[i].size - d.size for i, d in narrowed.items())
         # Baseline direct + two-hop order pruning is already in Hermax. We report
         # a legacy cost-control for the order fragment, not just naive all-row cost.
@@ -603,10 +700,22 @@ class Facts:
             stats.update(info)
         if policy.prune_inequalities and not eager and work:
             keep, info = prune_inequalities(
-                es, keep, hist, self.declared,
+                es,
+                keep,
+                hist,
+                self.declared,
                 budget=min(work // 4, policy.graph_work, 20000),
             )
             stats.update(info)
+        if removed:
+            keep = tuple(take and k not in removed for k, take in enumerate(keep))
+            reduced = costs(keep, self.declared)
+        if policy.prune_inequalities and not eager and work:
+            keep = tuple(
+                take
+                and not (e.hard and not (e.order or e.label) and not e.row.a and e.row.holds(()))
+                for take, e in zip(keep, es)
+            )
         clipped = {}
         if policy.clip_orders:
             affected = {i for take, e in zip(keep, es) if take and is_order(e) for i, _ in e.row.a}
@@ -638,10 +747,10 @@ class Facts:
                 "clipped_atoms": len(clipped),
             }
         )
-        return Plan(self.epoch, es, keep, narrowed, clipped, False, dict(stats), tuple(derived))
+        return finish(keep, narrowed, clipped, False, dict(stats), tuple(derived))
 
     def commit(self, plan):
-        if plan.epoch != self.epoch:
+        if plan.scope is not self._scope or plan.epoch != self.epoch:
             raise RuntimeError("stale or already committed plan")
         # Must only be called after backend enforcement is successful. Record the
         # ORIGINAL semantic conjunction; deletion certificates establish it.
@@ -654,7 +763,9 @@ class Facts:
                 if self.ranges.get(r.a) != r:
                     self._record(Entry(r, label="projected_equality"))
             for i, d in plan.narrowed.items():
-                self.domains[i] = d
+                self.record_domain(i, d)
+            for members, spec in plan.relations:
+                self.record_relation(members, spec)
         self.epoch += 1
 
     def ask(self, row):

@@ -178,29 +178,43 @@ Backend transition rules:
 * use ``sat_upgrade="error"`` to make SAT->MaxSAT upgrade fail explicitly
 * MaxSAT-bound model cannot switch to SAT backend
 
-Performance testing
--------------------
+.. _model-compilation-lifecycle:
 
-By default, the compiler batches symbolic integer constraints and selects
-integer representations after bounded arithmetic preprocessing. Declared
-integer bounds and indexing origins remain unchanged even when a smaller
-physical encoding is selected. Export, preparation, and solving finish
-pending compilation automatically.
+Compilation, preparation and solving
+------------------------------------
+
+The model compiler is lazy by default. Post the complete formulation before
+compiling when possible, so preprocessing can reason across constraints.
+There are three options for measuring compilation and search time:
+
+* ``model.compile()``: preprocess and encode pending work into the model's
+  formula, without binding or loading a solver or starting search.
+* ``model.prepare(...)``: compile pending work, bind or reuse an incremental
+  backend, synchronize the formula and flush the backend, without search.
+* ``model.solve(...)``: finish pending compilation and synchronization as
+  necessary, then search and return a result.
+
+``compile()`` and ``prepare()`` are optional. Calling ``solve()`` directly is sufficient. Exporting with ``to_cnf()`` or ``to_wcnf()`` also finishes
+pending compilation. Formula exports are snapshots: if you subsequently create constraints, export again or synchronize your external solver yourself.
+
+.. code-block:: python
+
+   m = Model()
+   x = m.int("x", 0, 100)
+   m &= x >= 20
+   m.obj += x
+   m.compile()                 # preprocessing and encoding only
+   m.prepare()                 # load the compiled model without search
+   r = m.solve()               # reuse the prepared solver
+   m &= x >= 40               # append a permanent constraint
+   r = m.solve()               # compile and route the delta, then search
+
+To measure compilation, start timing before creating the model and stop after
+``compile()``.
 
 Use ``model.set_eager_compilation(True)`` to allocate integers at declaration
-and commit after each posting, or ``model.set_eager_compilation(False)`` for batching. Both schedules use the same
-compiler; eager mode has fewer opportunities for cross-constraint reasoning.
-Explicit clause inspection can materialize a representation earlier.
-
-To measure compilation, start timing before creating the model and stop
-after ``model.compile()``. To exclude formula loading and solver
-initialization from the solving time, call ``model.prepare(solver=...)``
-before timing ``model.solve()``.
-
-Both calls are optional; ``model.solve(solver=...)`` still works directly.
-Use a fresh model for each independent run. Replay-based solvers may
-still initialize their underlying engine during solving, and
-``prepare()`` currently supports incremental, non-tiered solving only.
+and commit after each posting, or ``False`` (the default) to batch.
+See :doc:`modeling_internal_overview` for details.
 
 Assumptions
 -----------

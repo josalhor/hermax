@@ -8,8 +8,9 @@ from hermax.internal.operation_cache import _Identity
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, sum_expr
 from ..variables import IntVar, _integer_runs
-from .all_different import _matching_filter
+from ..compilation.presolve.kernels import allocation_support, occurrence_limits, Cardinality
 from .common import _defined, _group, _integer_items, _values, _physical_value, _defer_global
+from ..compilation.presolve.native_metadata import GlobalFacts
 
 
 def count_equal(model, items, value):
@@ -18,7 +19,9 @@ def count_equal(model, items, value):
     # Range predicates can cost more than existing equality channels.
     # This heuristic must not observe representation bits or resolve aliases.
     group_fixed = type(target) is IntVar and not (
-        target._binary_primary or target._eq_lits or target._lazy_predicates
+        target._binary_primary
+        or target._eq_lits
+        or target._lazy_predicates
         or target._offset_source is not None
     )
     fixed = Counter()
@@ -100,9 +103,53 @@ def gcc(model, items, values, occurrences, *, closed):
     occurrences = _integer_items(model, occurrences)
     if len(occurrences) != len(values):
         raise ValueError("GCC requires one occurrence per value.")
-    return _defer_global(model, lambda: _lower_gcc(
-        model, items, values, domain, occurrences, closed
-    ))
+
+    # Open GCC is closed whenever the declared assignment domains
+    # already cover only counted columns. No escape can be selected.
+    def choices(x):
+        return domain[bisect_left(domain, x.lb) : bisect_right(domain, x.ub)]
+
+    mandatory = sum(len(choices(x)) == x.ub - x.lb + 1 for x in items)
+    closed = closed or mandatory == len(items)
+
+    columns = {}
+    rows = []
+    size = len(items)
+    for value, count in zip(values, occurrences):
+        c = PBExpr.from_item(count)
+        if value in columns:
+            rows.append(c == columns[value])
+            continue
+        columns[value] = count
+        if count.lb < 0:
+            rows.append(c >= 0)
+        if count.ub > size:
+            rows.append(c <= size)
+    total = sum_expr(columns.values(), PBExpr(model, []))
+    rows.append(total == size if closed else total <= size)
+    if not closed and mandatory:
+        rows.append(total >= mandatory)
+
+    relations = ()
+    if items and len(items) <= 64 and len(columns) <= 256:
+        relations = ((items + tuple(columns.values()), Cardinality(tuple(columns), closed=closed)),)
+    if closed:
+        # Count conservation also preserves every weighted moment of the items.
+        rows.append(
+            sum_expr(items, PBExpr(model, []))
+            == sum_expr((v * c for v, c in columns.items()), PBExpr(model, []))
+        )
+    if closed and len(domain) <= 256:
+        relations += tuple(
+            ((x,), tuple((v,) for v in allowed))
+            for x in items
+            if type(x) is IntVar and not x._is_view and len(allowed := choices(x)) < x.ub - x.lb + 1
+        )
+    return _defer_global(
+        model,
+        lambda: _lower_gcc(model, items, values, domain, occurrences, closed),
+        facts=GlobalFacts(tuple(rows), relations),
+    )
 
 
 def _lower_gcc(model, items, values, domain, occurrences, closed):
@@ -119,13 +166,11 @@ def _lower_gcc(model, items, values, domain, occurrences, closed):
             columns[value] = count
     occurrences = columns.values()
     size = len(items)
-    if any(count.ub < 0 or count.lb > size for count in occurrences):
+    limits = occurrence_limits(columns, ((c.lb, c.ub) for c in occurrences), size)
+    if limits is None:
         return _group(model, [False])
-    if closed and not (
-        sum(max(0, count.lb) for count in occurrences)
-        <= size
-        <= sum(min(size, count.ub) for count in occurrences)
-    ):
+    lower, upper = limits
+    if closed and not sum(lower.values()) <= size <= sum(upper.values()) - upper[None]:
         return _group(model, [False])
     # An unrestricted escape column represents all uncounted values in open GCC.
     rows = []
@@ -134,15 +179,12 @@ def _lower_gcc(model, items, values, domain, occurrences, closed):
         if not closed and len(row) < x.ub - x.lb + 1:
             row.append(None)
         rows.append(row)
-    upper = {v: min(size, count.ub) for v, count in columns.items()}
-    lower = {v: max(0, count.lb) for v, count in columns.items()}
-    upper[None], lower[None] = size, 0
-    analysis = _matching_filter(rows, upper, lower if any(lower.values()) else None)
-    if analysis is None:
+    supported = allocation_support(rows, lower, upper)
+    if supported is None:
         return _group(model, [False])
 
     terms = {v: [] for v in columns}
-    for x, row, kept in zip(items, rows, analysis[0]):
+    for x, row, kept in zip(items, rows, supported):
         if None not in kept:
             if len(kept) < x.ub - x.lb + 1:
                 parts.append(x._allowed_values(kept))

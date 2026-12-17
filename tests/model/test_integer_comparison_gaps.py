@@ -6,6 +6,7 @@ from pysat.solvers import Solver
 
 from hermax.model import Model
 from hermax.model import variables
+from hermax.model.compilation.presolve import kernels
 
 
 @pytest.mark.parametrize("op", ["<=", "<", ">=", ">", "==", "distance"])
@@ -20,6 +21,7 @@ def test_narrow_domains_do_not_scan_numeric_gap(monkeypatch, op):
         return result
 
     monkeypatch.setattr(variables, "range", bounded_range, raising=False)
+    monkeypatch.setattr(kernels, "range", bounded_range, raising=False)
     relation = (
         x.distance_at_most(y, 20)
         if op == "distance"
@@ -87,6 +89,7 @@ def test_large_shift_with_overlapping_effective_domains(monkeypatch):
         return result
 
     monkeypatch.setattr(variables, "range", bounded_range, raising=False)
+    monkeypatch.setattr(kernels, "range", bounded_range, raising=False)
     relation = x._relop_intvar(y, "<=", 10**9)
     # This test explicitly observes the physical comparison encoder.
     # Inspect before posting; posting a pending descriptor would instead

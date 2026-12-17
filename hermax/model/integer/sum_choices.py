@@ -4,6 +4,13 @@ from dataclasses import dataclass
 
 from hermax.internal import _encoding_policy as limits
 from ..expressions import ClauseGroup, PBExpr
+from hermax.utils import _unary_merge_comparator_count
+
+
+def _merge_clause_upper(left: int, right: int, *, equality: bool) -> int:
+    comparisons = _unary_merge_comparator_count(left, right)
+    links = 2 * (left + right + 2) if equality else left + right + 1
+    return 6 * comparisons + links
 
 
 def _coefficient(widths, target, cap):
@@ -14,6 +21,28 @@ def _coefficient(widths, target, cap):
     target = min(target, total - target)
     if limits.STATE_LIMIT and len(widths) * (target + 1) > limits.STATE_LIMIT:
         return cap + 1
+    # The tree selector asks thousands of two/three-factor questions. For
+    # these sizes count bounded compositions exactly, without a DP array.
+    if len(widths) == 2:
+        a, b = widths
+        return min(cap + 1, min(a, target) - max(0, target - b) + 1)
+    if len(widths) == 3:
+        a, b, c = (width + 1 for width in widths)
+
+        def triangular(t):
+            return (t + 1) * (t + 2) // 2 if t >= 0 else 0
+
+        count = (
+            triangular(target)
+            - triangular(target - a)
+            - triangular(target - b)
+            - triangular(target - c)
+            + triangular(target - a - b)
+            + triangular(target - a - c)
+            + triangular(target - b - c)
+            - triangular(target - a - b - c)
+        )
+        return min(cap + 1, count)
     counts = [1]
     for width in widths:
         previous = counts
@@ -82,9 +111,6 @@ class _Tree:
 
 
 def _tree_plan(widths, bound, comparator, cap):
-    from .sum import _merge_clause_upper
-    from hermax.utils import _unary_merge_comparator_count
-
     total = sum(widths)
 
     def node(begin, end, root=False):
@@ -161,10 +187,10 @@ def encode_tree(model, items, orientations, bound, comparator, tree):
         left, right = build(node.left), build(node.right)
         if root:
             condition = left + right == bound if comparator == "==" else left + right <= bound
-            groups.append(condition.clauses())
+            groups.append(condition._compile_clauses())
             return None
         out = model.int(model._reserve_name(None), node.lower, node.upper)
-        groups.append((left + right == out).clauses())
+        groups.append((left + right == out)._compile_clauses())
         return PBExpr.from_item(out)
 
     build(tree, root=True)

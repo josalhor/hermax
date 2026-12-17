@@ -290,7 +290,7 @@ def _affine_pb_cache_key(affine, op):
 
 
 class _EncoderDispatch:
-    """Internal dispatch for eager PB/cardinality comparator compilation."""
+    """Internal dispatch for lowering PB/cardinality comparisons."""
 
     @staticmethod
     def _normalize_pb(lhs: PBExpr, rhs: PBExpr) -> tuple[list[tuple[int, Literal]], int]:

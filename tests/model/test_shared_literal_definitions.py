@@ -20,6 +20,31 @@ def test_enum_domain_definition_is_posted_once(choices, nullable):
     assert not m.solve().ok
 
 
+def test_shared_enum_dependencies_are_visited_once(monkeypatch):
+    m = Model()
+    x = m.int("x", 0, 4)
+    predicate = x == 2
+    enum = m.enum("choice", list(range(1000)))
+    ids = [lit.id for lit in enum._choice_lits.values()]
+    group = m._definitions.pending[ids[0]]
+    visits = 0
+    original = type(group._clauses).__iter__
+
+    def count(rows):
+        nonlocal visits
+        if rows is group._clauses:
+            visits += 1
+        return original(rows)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(group._clauses), "__iter__", count)
+        assert not m._definitions.requires_compilation(ids)
+        assert visits == 1
+        assert m._definitions.requires_compilation([*ids, predicate.id])
+    assert m.solve(assumptions=[enum == 42, predicate])[enum] == 42
+    m.close_incremental()
+
+
 def test_posting_an_enum_choice_realizes_its_shared_domain_once():
     m = Model()
     value = m.enum("value", choices=list(range(500)))
@@ -57,3 +82,53 @@ def test_cyclic_shared_definitions_are_each_posted_once():
     m &= a
     m &= ~b
     assert not m.solve().ok
+
+
+def test_incremental_definition_barrier_does_not_scan_history():
+    class NoHistoryScan(dict):
+        def __iter__(self):
+            raise AssertionError("scanned historical definitions")
+
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 7) for i in range(100)]
+    predicates = [x == 2 for x in xs]
+    m.prepare()
+    registry = m._definitions
+    assert all(p.id in registry.realized for p in predicates)
+    registry.pending = NoHistoryScan(registry.pending)
+    try:
+        for x in xs[:10]:
+            pred = x == 3
+            assert m.solve(assumptions=[pred]).ok
+            assert not m.solve(assumptions=[pred, x == 2]).ok
+            assert m.solve(assumptions=[x == 2]).ok
+        assert not registry._new_ids
+        assert len(registry.realized) == len(registry.pending)
+    finally:
+        m.close_incremental()
+
+
+def test_definition_barrier_retries_and_handles_new_definitions(monkeypatch):
+    from hermax.model.expressions import DeferredClauseGroup
+
+    m = Model()
+    a, b = m.bool("a"), m.bool("b")
+    calls = 0
+
+    def build():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("test definition builder failure")
+        m._register_literal_definition(b, ClauseGroup(m, [Clause(m, [b])]))
+        return ClauseGroup(m, [Clause(m, [a])])
+
+    m._register_literal_definition(a, DeferredClauseGroup(m, build, semantic_deferred=True))
+    with pytest.raises(RuntimeError, match="test definition builder failure"):
+        m.compile()
+    assert a.id not in m._realized_literal_defs
+    m.compile()
+    assert calls == 2
+    assert {a.id, b.id} <= m._realized_literal_defs
+    assert not m._definitions._new_ids
+    assert len(m.to_cnf().clauses) == 2

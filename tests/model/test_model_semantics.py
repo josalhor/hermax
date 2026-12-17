@@ -224,10 +224,10 @@ def test_guarded_affine_progression_compacts_downstream_integer():
     y, z = (model.int(name, 0, 22) for name in ("y", "z"))
     b, c, g = (model.bool(name) for name in ("b", "c", "g"))
 
-    model &= (y == 2*x).only_if(~b)
-    model &= (y == 2*x + 2).only_if(b)
-    model &= (z == 2*w).only_if(~c)
-    model &= (z == 2*w + 2).only_if(c)
+    model &= (y == 2 * x).only_if(~b)
+    model &= (y == 2 * x + 2).only_if(b)
+    model &= (z == 2 * w).only_if(~c)
+    model &= (z == 2 * w + 2).only_if(c)
     model &= (y == z).only_if(~g)
     model &= (y == z + 1).only_if(g)
     model &= (p == 0).only_if(~g)
@@ -255,12 +255,12 @@ def test_rational_affine_partitions_compact_downstream_integer():
     w, p = (model.int(name, 0, 10) for name in ("w", "p"))
     b, c, g = (model.bool(name) for name in ("b", "c", "g"))
 
-    model &= (2*x == 3*y).only_if(~b)
-    model &= (2*x == 3*y+6).only_if(b)
-    model &= (z == 3*w).only_if(~c)
-    model &= (z == 3*w+3).only_if(c)
+    model &= (2 * x == 3 * y).only_if(~b)
+    model &= (2 * x == 3 * y + 6).only_if(b)
+    model &= (z == 3 * w).only_if(~c)
+    model &= (z == 3 * w + 3).only_if(c)
     model &= (x == z).only_if(~g)
-    model &= (x == z+1).only_if(g)
+    model &= (x == z + 1).only_if(g)
     model &= (p == 0).only_if(~g)
     model &= (p == w).only_if(g)
     model.compile()
@@ -353,6 +353,7 @@ def test_guarded_clause_is_snapshotted_on_post():
     model.compile()
     assert model.solve(assumptions=[x == 1]).status == "unsat"
 
+
 def test_eager_compilation_option_flushes_existing_batch():
     model = Model()
     x = model.int("x", 0, 5)
@@ -430,3 +431,38 @@ def test_scoped_posting_snapshots_signed_guards():
     model &= g
     model.compile()
     assert model.solve(assumptions=[x == 0, y == 1]).status == "unsat"
+
+
+def test_mixed_guarded_assignment_activity_compacts_downstream_integer():
+    for threshold in (None, 2):
+        m = Model()
+        m.set_integer_binary_threshold(threshold)
+        x, y = (m.int(n, 0, 11) for n in ("x", "y"))
+        a, b, c = (m.int(n, 0, 3) for n in ("a", "b", "c"))
+        p, q = m.int("p", 0, 100), m.int("q", 99, 100)
+        g = m.bool()
+        m &= (x + y == 10).only_if(~g)
+        m &= (x + y == 11).only_if(g)
+        m &= (p == 0).only_if(~g)
+        m &= (p == q).only_if(g)
+        m &= m.vector([a, b, c]).all_different()
+        m &= x + y + a + b + c == 17
+        m.compile()
+        facts = m._semantic.session.facts
+        guard = facts.domains[m._semantic.owners["bool", g.id]]
+        domain = facts.domains[m._semantic.owners["int", id(p)]]
+        assert guard.lo == guard.hi == 1
+        assert (domain.lo, domain.hi) == (99, 100)
+        cnf = m.to_cnf()
+        assert cnf.nv <= (59 if threshold is None else 99)
+        assert len(cnf.clauses) <= (393 if threshold is None else 230)
+        try:
+            assert not m.solve(assumptions=[~g]).ok
+            for value in (99, 100):
+                r = m.solve(assumptions=[p == value])
+                assert r.ok and r[p] == r[q] == value
+                assert r[x] + r[y] == 11
+                assert {r[a], r[b], r[c]} == {1, 2, 3}
+            assert not m.solve(assumptions=[p == 98]).ok
+        finally:
+            m.close_incremental()

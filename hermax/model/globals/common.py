@@ -2,6 +2,8 @@
 
 from numbers import Integral
 
+from hermax.internal._clause_storage import ClauseStorage
+
 from ..compilation.circuit import ExactCircuit
 from ..expressions import (
     Clause,
@@ -10,12 +12,15 @@ from ..expressions import (
     Literal,
     _BooleanComposition,
     _ensure_model,
-    _requires_semantic_barrier,
+    _requires_deferred_dependencies,
+    PBExpr,
 )
+from ..variables import IntVar
+from ..compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
 
 
 def _flatten(model, parts):
-    clauses, amo, eo = [], [], []
+    clauses, amo, eo = ClauseStorage(), [], []
     for part in parts:
         group = model._as_clausegroup(part)
         while isinstance(group, DeferredClauseGroup):
@@ -51,11 +56,7 @@ def _group(model, parts):
         lambda: model._as_clausegroup(violation()),
         iff_builder=lambda flag: violation().iff(~flag),
     )
-    result._semantic_deferred = (
-        any(map(_requires_semantic_barrier, parts))
-        or model._definitions.requires_compilation(
-            part.id for part in parts if isinstance(part, Literal))
-    )
+    result._semantic_deferred = _requires_deferred_dependencies(*parts)
     return result
 
 
@@ -94,19 +95,35 @@ def _boolean_inputs(model, inputs):
 
 def _physical_value(value):
     """Use a committed compact owner only in the lowering layer."""
-    from ..variables import IntVar
 
     return value._lowering_integer() if type(value) is IntVar else value
 
 
-def _defer_global(model, factory):
-    """Schedule an opaque exact relation without exposing a second compiler.
+def _defer_global(model, factory, *, facts=None):
+    """Schedule exact native enforcement and optional trusted facts.
 
     Validation and input snapshots belong to the public entry point.
     The factory chooses its native encoding using committed physical domains.
     """
     if not model._semantic.active:
-        from ..compilation.presolve.native_metadata import SemanticGlobal
-
-        return SemanticGlobal.from_factory(model, factory)
+        return SemanticGlobal.from_factory(model, factory, facts=facts)
     return factory()
+
+
+def _permutation_facts(items, *, exclude_diagonal=False):
+    """Range and injectivity laws shared by inverse and successor circuits."""
+
+    size = len(items)
+    rows = []
+    relations = [(items, None)] if items else []
+    for i, x in enumerate(items):
+        expr = PBExpr.from_item(x)
+        if x.lb < 0:
+            rows.append(expr >= 0)
+        if x.ub >= size:
+            rows.append(expr < size)
+        if exclude_diagonal and size <= 256 and x.lb <= i <= x.ub:
+            relations.append(
+                ((x,), tuple((v,) for v in range(max(0, x.lb), min(size, x.ub + 1)) if v != i))
+            )
+    return GlobalFacts(tuple(rows), tuple(relations))

@@ -13,6 +13,11 @@ from ..expressions import (
 )
 from ..variables import IntVar
 from .integer import lower_integer_objective
+from .reduction import (
+    reduce_integer_objective,
+    reduce_fixed_predicate_objective,
+    reduce_boolean_objective,
+)
 
 if TYPE_CHECKING:
     from ..core import Model
@@ -101,13 +106,17 @@ def normalize_objective(model: "Model", constraint, *, weight):
     return normalize_prepared_objective(model, prepare_objective(model, constraint), weight=weight)
 
 
-def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weight,
-                                 committed_equalities=False):
-    if (committed_equalities and model._objective_precision_decimals is None
-            and type(weight) is int):
-        from .reduction import reduce_integer_objective
-
-        expr = reduce_integer_objective(model, expr)
+def normalize_prepared_objective(
+    model: "Model", expr: PBExpr | IntVar, *, weight, committed_equalities=False
+):
+    if (
+        model._semantic.enabled
+        and model._objective_precision_decimals is None
+        and type(weight) is int
+    ):
+        if committed_equalities:
+            expr = reduce_integer_objective(model, expr)
+        expr = reduce_fixed_predicate_objective(model, expr)
     if model._objective_precision_decimals is not None:
 
         def quantize(coefficient):
@@ -136,8 +145,6 @@ def normalize_prepared_objective(model: "Model", expr: PBExpr | IntVar, *, weigh
     else:
         lowered = lower_integer_objective(expr, model)
         if type(weight) is int and weight > 0 and model._structure_facts.eo:
-            from .reduction import reduce_boolean_objective
-
             lowered = reduce_boolean_objective(model, lowered)
 
     lit_weights: dict[int, int | float] = {}
@@ -190,28 +197,41 @@ def _defer_numeric(model, expression):
     if isinstance(expression, PBExpr):
         if not expression.int_terms and not any(t.coefficient for t in expression.terms):
             return False
-        return bool(expression.int_terms or (
-            (model._pending_integer_encodings or model._pending_products)
-            and any(t.literal.id in model._pending_literal_defs
+        return bool(
+            expression.int_terms
+            or (
+                (model._pending_integer_encodings or model._pending_products)
+                and any(
+                    t.literal.id in model._pending_literal_defs
                     and t.literal.id not in model._realized_literal_defs
-                    for t in expression.terms))
+                    for t in expression.terms
+                )
+            )
             or model._definitions.requires_compilation(t.literal.id for t in expression.terms)
             # Even already physical threshold terms can select a new binary
             # channel during objective normalization. Keep that decision at
             # the compilation barrier rather than inspecting/allocating it here.
-            or any(t.coefficient and (
-                (info := model._intvar_threshold_owner_by_litid.get(t.literal.id)) is not None
-                and info[0].ub - info[0].lb >= 16
-            ) for t in expression.terms))
+            or any(
+                t.coefficient
+                and (
+                    (info := model._intvar_threshold_owner_by_litid.get(t.literal.id)) is not None
+                    and info[0].ub - info[0].lb >= 16
+                )
+                for t in expression.terms
+            )
+        )
     if isinstance(expression, Term):
         if not expression.coefficient:
             return False
         expression = expression.literal
-    return (isinstance(expression, Literal)
-            and ((bool(model._pending_integer_encodings or model._pending_products)
-                  and expression.id in model._pending_literal_defs
-                  and expression.id not in model._realized_literal_defs)
-                 or model._definitions.requires_compilation((expression.id,))))
+    return isinstance(expression, Literal) and (
+        (
+            bool(model._pending_integer_encodings or model._pending_products)
+            and expression.id in model._pending_literal_defs
+            and expression.id not in model._realized_literal_defs
+        )
+        or model._definitions.requires_compilation((expression.id,))
+    )
 
 
 def _deferred_term(objective, expression, weight, *, tier=None):
@@ -316,8 +336,14 @@ class SoftRef:
 
 
 class _ObjectiveProxy:
-    __slots__ = ("_model", "_lit_to_sid", "_has_numeric_weights", "_offset", "_generation",
-                 "_pending_terms")
+    __slots__ = (
+        "_model",
+        "_lit_to_sid",
+        "_has_numeric_weights",
+        "_offset",
+        "_generation",
+        "_pending_terms",
+    )
 
     def __init__(self, model: "Model"):
         self._model = model
@@ -329,8 +355,7 @@ class _ObjectiveProxy:
         self._pending_terms = []
 
     def _has_pending_cost(self):
-        return any(term._weight or term._weights or term._offset
-                   for term in self._pending_terms)
+        return any(term._weight or term._weights or term._offset for term in self._pending_terms)
 
     def _commit_pending(self):
         # Normalize the entire batch before modifying objective weights.
@@ -339,19 +364,28 @@ class _ObjectiveProxy:
         if not pending:
             return
         prepared = [
-            (term, *normalize_prepared_objective(
-                self._model, term._expression, weight=term._weight, committed_equalities=True
-            ))
-            if term._weight else (term, {}, 0)
+            (
+                term,
+                *normalize_prepared_objective(
+                    self._model, term._expression, weight=term._weight, committed_equalities=True
+                ),
+            )
+            if term._weight
+            else (term, {}, 0)
             for term in pending
         ]
-        for term, weights, offset in prepared:
-            self._change_lit_weights(
-                weights, offset, old_weights=term._weights, old_offset=term._offset
-            )
-            term._weights, term._offset, term._pending = weights, offset, False
-            # A backend failure must not replay already-applied contributions.
-            pending.remove(term)
+        committed = 0
+        try:
+            for term, weights, offset in prepared:
+                self._change_lit_weights(
+                    weights, offset, old_weights=term._weights, old_offset=term._offset
+                )
+                term._weights, term._offset, term._pending = weights, offset, False
+                committed += 1
+        finally:
+            # Drop the successful prefix once, including on failure.
+            # Repeated front removals are quadratic for large lazy batches.
+            del pending[:committed]
 
     def __getitem__(self, weight):
         raise TypeError(
@@ -586,29 +620,39 @@ class _TierObjectiveProxy:
         self._pending_terms = []
 
     def _has_pending_cost(self):
-        return any(term._weight or term._weights or term._offset
-                   for term in self._pending_terms)
+        return any(term._weight or term._weights or term._offset for term in self._pending_terms)
 
     def _commit_pending(self):
         pending = self._pending_terms
         prepared = [
-            (term, *normalize_prepared_objective(
-                self._model, term._expression, weight=term._weight, committed_equalities=True
-            ))
-            if term._weight else (term, {}, 0)
+            (
+                term,
+                *normalize_prepared_objective(
+                    self._model, term._expression, weight=term._weight, committed_equalities=True
+                ),
+            )
+            if term._weight
+            else (term, {}, 0)
             for term in pending
         ]
-        for term, weights, offset in prepared:
-            if term._weight or term._weights or term._offset:
-                entry = self._ensure_tier(term._tier)
-                for dim in term._weights.keys() | weights.keys():
-                    entry["lit_weights"][dim] = (
-                        entry["lit_weights"].get(dim, 0)
-                        + weights.get(dim, 0) - term._weights.get(dim, 0)
-                    )
-                entry["offset"] += offset - term._offset
-            term._weights, term._offset, term._pending = weights, offset, False
-            pending.remove(term)
+        committed = 0
+        try:
+            for term, weights, offset in prepared:
+                if term._weight or term._weights or term._offset:
+                    entry = self._ensure_tier(term._tier)
+                    for dim in term._weights.keys() | weights.keys():
+                        entry["lit_weights"][dim] = (
+                            entry["lit_weights"].get(dim, 0)
+                            + weights.get(dim, 0)
+                            - term._weights.get(dim, 0)
+                        )
+                    entry["offset"] += offset - term._offset
+                term._weights, term._offset, term._pending = weights, offset, False
+                committed += 1
+        finally:
+            # Drop the successful prefix once, including on failure.
+            # Repeated front removals are quadratic for large lazy batches.
+            del pending[:committed]
 
     def _normalize_expr(self, constraint, *, weight):
         return normalize_objective(self._model, constraint, weight=weight)
@@ -715,10 +759,17 @@ class _TierObjectiveProxy:
             return self.add(0, weight=weight, tier=tier)
         # In lazy mode the compilation barrier realizes these definitions
         # after selecting the primary integer representations.
-        if (self._model._auto_commit_pb or self._model._semantic.active or
-                not (self._model._pending_integer_encodings or self._model._pending_products
-                     or self._model._definitions.requires_compilation(
-                         d for row in group._enforcement_rows() for d in row))):
+        if (
+            self._model._auto_commit_pb
+            or self._model._semantic.active
+            or not (
+                self._model._pending_integer_encodings
+                or self._model._pending_products
+                or self._model._definitions.requires_compilation(
+                    d for row in group._enforcement_rows() for d in row
+                )
+            )
+        ):
             self._model._ensure_deferred_defs_in_group(group)
         clause = group.single_clause_or_none()
         if clause is not None and not clause:

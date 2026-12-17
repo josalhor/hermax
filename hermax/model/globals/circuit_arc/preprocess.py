@@ -1,4 +1,4 @@
-"""Optional eager CircuitArcs preprocessing. All implied units stay local.
+"""Optional CircuitArcs preprocessing during lowering. All implied units stay local.
 
 Input selectors are signed DIMACS integers or Python bools. Output contains
 simplified selectors and the implied original-literal units. None = impossible.

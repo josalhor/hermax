@@ -6,9 +6,16 @@ from numbers import Integral
 from ..all_different import filter_domains
 from ...expressions import ClauseGroup, Literal, _BooleanComposition, _ensure_model, sum_expr
 from .preprocess import prepare_circuit
-from .root import choose_root as _choose_root
-from .root import components_without_root, rank_budget
+from .root import choose_root as _choose_root, components_without_root, rank_budget
 from .subtours import append_component_rows
+from ..common import (
+    _defer_global,
+    _physical_value,
+    _permutation_facts,
+    _flatten,
+    _defined,
+    _or_indicator,
+)
 
 
 def _reverse_graph(outgoing):
@@ -107,11 +114,12 @@ def circuit_successors(model, successors):
     size = len(successors)
     if size < 2:
         raise ValueError("Circuit requires at least two successors.")
-    from ..common import _defer_global, _physical_value
 
-    return _defer_global(model, lambda: _lower_successors(
-        model, tuple(map(_physical_value, successors))
-    ))
+    return _defer_global(
+        model,
+        lambda: _lower_successors(model, tuple(map(_physical_value, successors))),
+        facts=_permutation_facts(successors, exclude_diagonal=True),
+    )
 
 
 def _lower_successors(model, successors):
@@ -124,8 +132,6 @@ def _lower_successors(model, successors):
     }
 
     def positive():
-        from ..common import _flatten
-
         tour = _encode(model, size, edges)
         # The projection omits loops. Exclude them directly on order bits
         # so propagation need not reconstruct the outgoing disjunction.
@@ -143,7 +149,6 @@ def _lower_successors(model, successors):
 
 def _invalid_circuit(model, size, edges, *, functional=False):
     """Witness an invalid degree or a nonempty outgoing-closed set avoiding node 0."""
-    from ..common import _defined, _or_indicator
 
     incoming = [[] for _ in range(size)]
     outgoing = [[] for _ in range(size)]
@@ -351,7 +356,7 @@ def _encode(
         elif len(literals) == 1:
             units[dims[0]] = None
         else:
-            rows.extend((sum_expr(literals) == 1).clauses()._enforcement_rows())
+            rows.extend((sum_expr(literals) == 1)._compile_clauses()._enforcement_rows())
             if len({abs(dim) for dim in dims}) == len(dims):
                 exactly_one.append(dims)
 

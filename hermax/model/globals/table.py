@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from numbers import Integral
+from itertools import product
 from typing import TYPE_CHECKING, Iterable, Sequence
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -13,6 +14,7 @@ from .table_mdd import _Diagram, build_diagram
 from .common import _or_indicator
 from ..expressions import Clause, ClauseGroup, Literal, _PredicateLiteral, _ReifiableClauseGroup
 from ..variables import EnumVar, IntVar
+from ..compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
 
 if TYPE_CHECKING:
     from ..core import Model
@@ -331,15 +333,18 @@ def _independent_columns(table: _TableRows) -> bool:
                 return False
             literals.add(item.id)
         else:
-            if id(item) in owners or (isinstance(item, IntVar) and (
-                getattr(item, "_ready", True) is False or item._is_view
-            )):
+            if id(item) in owners or (
+                isinstance(item, IntVar)
+                and (getattr(item, "_ready", True) is False or item._is_view)
+            ):
                 return False
             owners.add(id(item))
     if literals:
         for item in table.items:
             if isinstance(item, IntVar):
-                if type(item) is IntVar and (item._encoding_pending or item._compact_owner is not None):
+                if type(item) is IntVar and (
+                    item._encoding_pending or item._compact_owner is not None
+                ):
                     # Independence is an optimization, not a reason to allocate.
                     return False
                 ids = item._binary_view if item._binary_primary else item._threshold_ids()
@@ -544,13 +549,46 @@ def table(model, items, allowed, *, wildcards=False, supports=False) -> ClauseGr
 
     table = _TableRows(model, items, allowed, wildcards=wildcards)
     atoms = _ValueAtoms(table)
-    from ..compilation.presolve.native_metadata import SemanticGlobal
 
     # Mixed columns and views can also require physical integer lowering.
     # Do not lose the native deferred marker just because other columns
     # are Boolean/enum or the integer owners have already been compiled.
-    group_type = (SemanticGlobal if any(isinstance(item, IntVar) for item in items)
-                  else _ReifiableClauseGroup)
+    group_type = (
+        SemanticGlobal if any(isinstance(item, IntVar) for item in items) else _ReifiableClauseGroup
+    )
+    if (
+        group_type is SemanticGlobal
+        and 1 <= table.width <= 16
+        and len(table.rows) <= 256
+        and all(type(x) is IntVar and not x._is_view for x in items)
+    ):
+        rows = [
+            tuple(col.decode(table.digit(code, i)) for i, col in enumerate(table.columns))
+            for code in table.rows
+        ]
+        complete = True
+        for pattern in table.patterns:
+            choices = []
+            size = 1
+            for col, digit in zip(table.columns, pattern):
+                size *= col.size if digit is STAR else 1
+                if size + len(rows) > 256:
+                    complete = False
+                    break
+                choices.append(
+                    range(col.lower, col.lower + col.size)
+                    if digit is STAR
+                    else (col.decode(digit),)
+                )
+            if not complete:
+                break
+            rows.extend(product(*choices))
+        if complete:
+            facts = GlobalFacts(relations=((tuple(items), tuple(dict.fromkeys(rows))),), exact=True)
+
+            def group_type(model, positive, negative, **kwargs):
+                return SemanticGlobal(model, positive, negative, facts=facts, **kwargs)
+
     if table.patterns:
         # Share partial paths with the decision diagram, without expanding STAR.
         rows = list(table.patterns)

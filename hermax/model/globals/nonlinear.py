@@ -11,9 +11,15 @@ from ..expressions import (
     ClauseGroup,
     _LazyIntExpr,
     _ensure_model,
+    sum_expr,
+    _realized_group,
+    _negated_formula,
 )
 from ..variables import IntVar
 from ..integer.binary import compile_pb
+from ..compilation.circuit import ExactCircuit
+from .common import _defer_global, _group, _and_indicator
+from ..compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
 
 
 _PRODUCT_TABLE_PAIRS = 64
@@ -84,8 +90,9 @@ def _canonical(model, value):
         old = integers.get(key)
         integers[key] = (owner, c + (0 if old is None else old[1]))
     int_terms = tuple((c, owner) for _, (owner, c) in sorted(integers.items()) if c)
-    normalized = PBExpr(model, [Term(c, model._dimacs_to_lit(i)) for i, c in terms],
-                        constant, int_terms=int_terms)
+    normalized = PBExpr(
+        model, [Term(c, model._dimacs_to_lit(i)) for i, c in terms], constant, int_terms=int_terms
+    )
     return normalized, (terms, constant, tuple((c, _Identity(owner)) for c, owner in int_terms))
 
 
@@ -114,8 +121,6 @@ def _named(result, name):
 
 
 def _and(model, a, b):
-    from ..compilation.circuit import ExactCircuit
-
     with ExactCircuit(model, shared=True) as circuit:
         result = circuit.and2(model._dimacs_to_lit(a), model._dimacs_to_lit(b))
     return None if result is False else result
@@ -123,10 +128,15 @@ def _and(model, a, b):
 
 def _mask(model, control, source):
     out = model.int(model._reserve_name(None), min(0, source.lb), max(0, source.ub))
-    if (type(source) is IntVar and source.lb == 0 and source._binary_primary
-            and not source._encoding_pending and source._compact_owner is None
-            and source._offset_source is None and out._binary_primary):
-        from .common import _defer_global, _group
+    if (
+        type(source) is IntVar
+        and source.lb == 0
+        and source._binary_primary
+        and not source._encoding_pending
+        and source._compact_owner is None
+        and source._offset_source is None
+        and out._binary_primary
+    ):
 
         def lower():
             target = out._lowering_integer()
@@ -136,10 +146,13 @@ def _mask(model, control, source):
                 for x, z in zip(source._binary_view, target._binary_view):
                     rows.extend(((-z, c), (-z, x), (z, -c, -x)))
                 return ClauseGroup._from_dimacs_trusted(model, rows)
-            return _group(model, (
-                (PBExpr.from_item(target) == source).only_if(control),
-                (PBExpr.from_item(target) == 0).only_if(~control),
-            ))
+            return _group(
+                model,
+                (
+                    (PBExpr.from_item(target) == source).only_if(control),
+                    (PBExpr.from_item(target) == 0).only_if(~control),
+                ),
+            )
 
         model.__iand__(_defer_global(model, lower))
         return out
@@ -164,11 +177,20 @@ def product(model, left, right, name=None):
             return model.as_int(0) if constant == 0 else model.scale(other, constant)
         if a is b and a.lb == 0 and a.ub == 1:
             return a
-        if (type(a) is IntVar and type(b) is IntVar and a._is_view and b._is_view
-                and a.lb == b.lb == 0 and a.ub == b.ub == 1
-                and not a._binary_primary and not b._binary_primary
-                and a._compact_owner is None and b._compact_owner is None
-                and a._offset_source is None and b._offset_source is None):
+        if (
+            type(a) is IntVar
+            and type(b) is IntVar
+            and a._is_view
+            and b._is_view
+            and a.lb == b.lb == 0
+            and a.ub == b.ub == 1
+            and not a._binary_primary
+            and not b._binary_primary
+            and a._compact_owner is None
+            and b._compact_owner is None
+            and a._offset_source is None
+            and b._offset_source is None
+        ):
             abit, bbit = a._threshold_lits[0], b._threshold_lits[0]
             if abit.id == bbit.id:
                 return a if abit.polarity == bbit.polarity else model.as_int(0)
@@ -197,8 +219,6 @@ def _define_product(model, out, a, b, square=False):
             allowed=[(x, y, x * y) for x in range(a.lb, a.ub + 1) for y in range(b.lb, b.ub + 1)],
         )
     else:
-        from ..expressions import sum_expr
-
         ax, by = a._get_binary_view(), b._get_binary_view()
         terms = [a.lb * b.lb]
         terms.extend((b.lb << i) * model._dimacs_to_lit(bit) for i, bit in enumerate(ax) if b.lb)
@@ -258,8 +278,9 @@ class _Product(IntVar):
         self._initialize(self._model, self.name, self.lb, self.ub, [], is_view=False)
         self._allocate_encoding(self._model, self.name, self.lb, self.ub, self._binary)
         self._ready = True
-        _define_product(self._model, self, self._left, self._right,
-                        square=self._left is self._right)
+        _define_product(
+            self._model, self, self._left, self._right, square=self._left is self._right
+        )
 
     def _compile_product(self):
         self._model._require_compilation("product compilation")
@@ -280,9 +301,12 @@ class _Product(IntVar):
             if i < self._compiled:
                 continue
             if k < lo or k >= hi:
-                model._register_literal_definition(signal, ClauseGroup._from_dimacs_trusted(
-                    model, [(signal.id if k >= hi else -signal.id,)]
-                ))
+                model._register_literal_definition(
+                    signal,
+                    ClauseGroup._from_dimacs_trusted(
+                        model, [(signal.id if k >= hi else -signal.id,)]
+                    ),
+                )
             elif self._ready or not _project_le(self, k, signal):
                 self._materialize()
                 above = super()._cmp_lit(">=", k + 1)
@@ -346,7 +370,6 @@ class _Product(IntVar):
             return self <= hi
         if hi == self.ub:
             return self >= lo
-        from .common import _and_indicator
 
         return _and_indicator(self._model, self >= lo, self <= hi)
 
@@ -355,8 +378,6 @@ class _Product(IntVar):
             if self._source is not None:
                 return self._source == value
             if not self._ready:
-                from .common import _and_indicator
-
                 return _and_indicator(self._model, self >= value, self <= value)
         return super().__eq__(value)
 
@@ -518,9 +539,6 @@ def absolute(model, source, name=None):
         else:
             lower_bounds = (PBExpr.from_item(out) >= expr, PBExpr.from_item(out) >= -expr)
             if type(source) is IntVar and not source._binary_primary and not out._binary_primary:
-                from ..compilation.presolve.native_metadata import SemanticAffineGlobal
-                from ..expressions import _realized_group, _negated_formula
-                from .common import _group
 
                 def lower_order():
                     x, z = source._lowering_integer(), out._lowering_integer()
@@ -529,16 +547,27 @@ def absolute(model, source, name=None):
                     # A policy change can choose a different encoding for
                     # the compact owner. Keep the general exact fallback.
                     s = x >= 0
-                    return _realized_group(_group(model, (
-                        (PBExpr.from_item(z) == x).only_if(s),
-                        (PBExpr.from_item(z) == -x).only_if(~s),
-                    )))
+                    return _realized_group(
+                        _group(
+                            model,
+                            (
+                                (PBExpr.from_item(z) == x).only_if(s),
+                                (PBExpr.from_item(z) == -x).only_if(~s),
+                            ),
+                        )
+                    )
 
-                model.__iand__(SemanticAffineGlobal(
-                    model, lower_order,
-                    lambda: _realized_group(_negated_formula(lower_order())),
-                    lower_bounds,
-                ))
+                relations = ()
+                if type(source) is IntVar and not source._is_view and hi - lo + 1 <= 256:
+                    relations = (((source, out), tuple((v, abs(v)) for v in range(lo, hi + 1))),)
+                model.__iand__(
+                    SemanticGlobal(
+                        model,
+                        lower_order,
+                        lambda: _realized_group(_negated_formula(lower_order())),
+                        facts=GlobalFacts(rows=lower_bounds, relations=relations),
+                    )
+                )
             else:
                 sign = source >= 0 if isinstance(source, IntVar) else model.bool()
                 if not isinstance(source, IntVar):
@@ -550,4 +579,3 @@ def absolute(model, source, name=None):
         return out
 
     return _named(model._operation_cache.get_or_create(anchor, build), name)
-

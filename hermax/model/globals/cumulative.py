@@ -11,6 +11,7 @@ from ..expressions import (
     _deferred_constant_constraint,
     Literal,
     PBConstraint,
+    PBExpr,
     sum_expr,
     _BooleanComposition,
     _detection_error,
@@ -20,6 +21,7 @@ from ..variables import IntVar
 from ..compilation.circuit import ExactCircuit
 from ..integer.binary import reify_order
 from .common import _defined, _flatten, _group, _integer_items, _physical_value, _defer_global
+from ..compilation.presolve.native_metadata import GlobalFacts
 
 
 def _order_indicator(model, left, right, offset=0):
@@ -558,7 +560,14 @@ def cumulative_constraint(
         if any(isinstance(v, int) and v < 0 for v in (*durations, *demands)):
             return _deferred_constant_constraint(model, False)
         presence = None
-    flags = (True,) * len(starts) if presence is None else presence
+    flags = (
+        (True,) * len(starts)
+        if presence is None
+        else tuple(
+            Literal(model, p.id, p.name, p.polarity) if isinstance(p, Literal) else p
+            for p in presence
+        )
+    )
     finishes = (None,) * len(starts) if ends is None else ends
     active = [
         (s, d, r, flag, end)
@@ -568,17 +577,71 @@ def cumulative_constraint(
     # Do not choose time/event encoding or construct end definitions before
     # the arithmetic planner has selected the physical intervals.
     active = tuple(active)
-    return _defer_global(model, lambda: _lower_cumulative(
-        model, active, capacity, backend, presence, no_overlap, ends is not None
-    ))
+
+    rows = []
+    if isinstance(capacity, IntVar) and capacity.lb < 0:
+        rows.append(PBExpr.from_item(capacity) >= 0)
+    for start, duration, demand, flag, end in active:
+        if flag is not True:
+            continue
+        for value in (duration, demand):
+            if isinstance(value, IntVar) and value.lb < 0:
+                rows.append(PBExpr.from_item(value) >= 0)
+        if end is not None:
+            rows.append(PBExpr.from_item(start) + duration == end)
+        # A compulsory job of positive duration must fit by itself.
+        if (duration if isinstance(duration, int) else duration.lb) > 0:
+            if isinstance(demand, IntVar) or isinstance(capacity, IntVar):
+                rows.append(
+                    (
+                        PBExpr.from_item(demand)
+                        if isinstance(demand, IntVar)
+                        else PBExpr(model, [], demand)
+                    )
+                    <= capacity
+                )
+    if len(active) <= 64:
+        # Minimum-duration prefixes lie entirely in their enclosing window.
+        positive = [
+            (s, d, dl, rl, flag)
+            for s, d, r, flag, _ in active
+            if (dl := d if isinstance(d, int) else d.lb) > 0
+            and (rl := r if isinstance(r, int) else r.lb) > 0
+        ]
+        if positive:
+            width = max(s.ub + dl for s, _, dl, _, _ in positive) - min(s.lb for s, *_ in positive)
+            cap_lo = capacity if isinstance(capacity, int) else max(0, capacity.lb)
+            if sum(dl * rl for _, _, dl, rl, _ in positive) > width * cap_lo:
+                total = sum_expr(
+                    (dl * rl * flag for _, _, dl, rl, flag in positive), PBExpr(model, [], 0)
+                )
+                rows.append(total <= width * capacity)
+        # Mandatory pairs that overload must be ordered.
+        bound = capacity if isinstance(capacity, int) else capacity.ub
+        mandatory = [(s, d, dl, rl) for s, d, dl, rl, flag in positive if flag is True]
+        for (s, d, dl, rl), (t, e, el, ql) in combinations(mandatory, 2):
+            if rl + ql <= bound:
+                continue
+            if s.lb + dl > t.ub:
+                rows.append(PBExpr.from_item(t) + e <= s)
+            elif t.lb + el > s.ub:
+                rows.append(PBExpr.from_item(s) + d <= t)
+    return _defer_global(
+        model,
+        lambda: _lower_cumulative(
+            model, active, capacity, backend, presence, no_overlap, ends is not None
+        ),
+        facts=GlobalFacts(rows=tuple(rows)),
+    )
 
 
 def _lower_cumulative(model, active, capacity, backend, presence, no_overlap, supplied_ends):
-    active = tuple((_physical_value(s), _physical_value(d), _physical_value(r), flag,
-                    _physical_value(end)) for s, d, r, flag, end in active)
+    active = tuple(
+        (_physical_value(s), _physical_value(d), _physical_value(r), flag, _physical_value(end))
+        for s, d, r, flag, end in active
+    )
     capacity = _physical_value(capacity)
-    parameters = (*[d for _, d, _, _, _ in active],
-                  *[r for _, _, r, _, _ in active], capacity)
+    parameters = (*[d for _, d, _, _, _ in active], *[r for _, _, r, _, _ in active], capacity)
     jobs = tuple((s, d, r) for s, d, r, _, _ in active)
     present = tuple(flag for _, _, _, flag, _ in active)
     finishes = tuple(end for _, _, _, _, end in active)
@@ -661,7 +724,12 @@ def _pairwise_no_overlap(model, tasks):
                 elif stop is not None:
                     direction = _order_indicator(model, stop, right)
                 else:
-                    direction = _defined(model, left + length <= right)
+                    # The exact precedence is independent of the resource or
+                    # presence guard that consumes it.
+                    key = ("task_end_order", _Identity(left), _Identity(length), _Identity(right))
+                    direction = model.canonical_internal_bool(
+                        key, definition=lambda flag: (left + length <= right).iff(flag)
+                    )
                 if direction is True:
                     break
                 if direction is not False:

@@ -9,17 +9,32 @@ from typing import Iterable, Sequence
 
 from hermax.internal._clause_storage import ClauseStorage
 
-from ..expressions import ClauseGroup, Literal, _ensure_model, _requires_semantic_barrier
+from ..expressions import (
+    ClauseGroup,
+    Literal,
+    _ensure_model,
+    _requires_semantic_barrier,
+    _cached_formula,
+)
 
 
 class LiteralDefinitions:
-    __slots__ = ("canonical", "pending", "realized", "posted", "active", "explicit",
-                 "has_semantic_definitions")
+    __slots__ = (
+        "canonical",
+        "pending",
+        "realized",
+        "posted",
+        "active",
+        "explicit",
+        "has_semantic_definitions",
+        "_new_ids",
+    )
 
     def __init__(self) -> None:
         self.canonical: dict[object, Literal] = {}
         self.pending: dict[int, ClauseGroup] = {}
         self.realized: set[int] = set()
+        self._new_ids: list[int] = []
         self.posted: set[int] = set()
         self.active: set[int] = set()
         self.explicit: dict[int, tuple[tuple[int, ...], range]] = {}
@@ -73,6 +88,7 @@ class LiteralDefinitions:
         try:
             self.explicit[key] = (tuple(dependencies), ids)
             self.pending.update(dict.fromkeys(ids, group))
+            self._new_ids.extend(ids)
         except BaseException:
             self.explicit.pop(key, None)
             for i in ids:
@@ -90,6 +106,7 @@ class LiteralDefinitions:
         if _requires_semantic_barrier(group):
             self.has_semantic_definitions = True
         if existing is None:
+            self._new_ids.append(lit.id)
             self.pending[lit.id] = group
             return
         if existing is group:
@@ -109,6 +126,7 @@ class LiteralDefinitions:
         if not self.has_semantic_definitions or not pending or len(pending) == len(realized):
             return False
         seen = set()
+        seen_groups = set()
         stack = list(literal_ids)
         while stack:
             lit_id = abs(stack.pop())
@@ -116,16 +134,23 @@ class LiteralDefinitions:
                 continue
             seen.add(lit_id)
             group = pending.get(lit_id)
-            if group is None or id(group) in self.posted:
+            if group is None:
                 continue
+            key = id(group)
+            if key in self.posted or key in seen_groups:
+                continue
+            # Many output IDs can own the very same definition (e.g. an
+            # enum or a packed circuit). Its dependencies are identical for
+            # every output, so inspect the group only once per traversal.
+            seen_groups.add(key)
             if _requires_semantic_barrier(group):
                 return True
-            explicit = self.explicit.get(id(group))
+            explicit = self.explicit.get(key)
             if explicit is not None:
                 stack.extend(explicit[0])
             else:
                 # Read only existing rows, never _enforcement_rows() here.
-                stack.extend(d for row in group._clauses for d in row)
+                stack.extend(d for row in _cached_formula(group)._clauses for d in row)
         return False
 
     def realize(self, model, lit: Literal) -> None:
@@ -181,18 +206,21 @@ class LiteralDefinitions:
             active.difference_update(lit_id for lit_id, _, _ in stack)
 
     def realize_all(self, model) -> None:
+        # Keep the historical map for dependency lookup, but visit only IDs
+        # registered since the previous successful barrier. Builders can append
+        # new IDs; a failed realization leaves the current batch available.
         if len(self.realized) == len(self.pending):
+            self._new_ids.clear()
             return
-        # Deferred builders may publish further independent definitions.
-        # Iterate to a fixed point, not just the first dictionary snapshot.
-        while True:
-            unresolved = [lit_id for lit_id in self.pending if lit_id not in self.realized]
-            if not unresolved:
-                return
-            for lit_id in unresolved:
-                self.realize_id(model, lit_id)
-            if all(lit_id not in self.realized for lit_id in unresolved):
-                raise RuntimeError("Literal definitions failed to make progress.")
+        while self._new_ids:
+            end = len(self._new_ids)
+            for i in range(end):
+                lit_id = self._new_ids[i]
+                if lit_id not in self.realized and lit_id in self.pending:
+                    self.realize_id(model, lit_id)
+                    if lit_id not in self.realized:
+                        raise RuntimeError("Literal definitions failed to make progress.")
+            del self._new_ids[:end]
 
     def realize_in(self, model, group: Iterable[Sequence[int]]) -> None:
         pending_defs = self.pending

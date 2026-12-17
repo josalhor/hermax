@@ -90,10 +90,15 @@ Typical modelling workflow:
 
 Core calls:
 
+* ``model.compile()`` (optional preprocessing and encoding)
+* ``model.prepare()`` (optional incremental solver loading)
 * ``model.solve()``
 * ``model.to_cnf()``
 * ``model.to_wcnf()``
 * decode via returned assignment/solve result objects
+
+The compiler uses lazy batching by default. See :ref:`model-compilation-lifecycle` for
+compilation, preparation and incremental solving.
 
 Modelling References
 -----------------------------

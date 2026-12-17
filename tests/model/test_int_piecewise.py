@@ -311,3 +311,21 @@ def test_piecewise_respects_model_ownership():
 
     with pytest.raises(ValueError):
         m2 &= e1 == y2
+
+
+def test_piecewise_does_not_merge_growing_expressions(monkeypatch):
+    m = Model()
+    x = m.int("x", 0, 1000)
+
+    def no_merge(*args, **kwargs):
+        raise AssertionError("copied a growing piecewise expression")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PBExpr, "_merge", no_merge)
+        expr = x.piecewise(base_value=0, steps={k: k * k for k in range(1, 1001)})
+    assert len(expr.terms) == 1000
+    assert x._encoding_pending
+    m &= x == 31
+    result = m.solve()
+    assert result[expr] == 961
+    m.close_incremental()

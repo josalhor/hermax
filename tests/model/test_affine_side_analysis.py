@@ -42,7 +42,6 @@ def test_partial_threshold_does_not_become_independent_boolean():
 
 def test_full_semantic_owner_and_offset_are_preserved():
     m = Model()
-    m.set_strict_compilation(True)
     x = m.int("x", -2, 4)
     a = m.bool()
     before = m._top_id(), len(m._hard)
@@ -88,7 +87,6 @@ def test_weighted_equality_queries_only_relevant_eo_groups(monkeypatch):
 
 def test_affine_analysis_does_not_materialize_nonlinear_operand():
     m = Model()
-    m.set_strict_compilation(True)
     x, y = m.int("x", -2, 4), m.int("y", 0, 4)
     p = m.product(x, y)
     before = m._top_id(), len(m._hard)

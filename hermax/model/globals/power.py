@@ -5,6 +5,7 @@ from math import isqrt
 from operator import eq, ge, gt, le, lt, ne
 
 from ..expressions import ClauseGroup, _deferred_constant_constraint
+from .common import _defer_global, _physical_value
 
 
 _COMPARISONS = {"==": eq, "!=": ne, ">=": ge, ">": gt, "<=": le, "<": lt}
@@ -24,8 +25,6 @@ def materialize_power(source, exponent, lo, hi):
     ):
         return None
 
-    from .common import _defer_global, _physical_value
-
     out = model.int(model._reserve_name(None), lo, hi)
 
     def definition():
@@ -33,8 +32,11 @@ def materialize_power(source, exponent, lo, hi):
         values = [value**exponent for value in range(x.lb, x.ub + 1)]
         # A hard constraint may have narrowed the result. Exclude inputs
         # whose exact power cannot be represented, even for a fixed result.
-        rows = [x.forbid_value(v).dimacs for v, power in zip(range(x.lb, x.ub + 1), values)
-                if not y.lb <= power <= y.ub]
+        rows = [
+            x.forbid_value(v).dimacs
+            for v, power in zip(range(x.lb, x.ub + 1), values)
+            if not y.lb <= power <= y.ub
+        ]
         offsets = [power - y.lb for power in values]
         cuts = {}
         for j, bit in enumerate(y._get_binary_view()):

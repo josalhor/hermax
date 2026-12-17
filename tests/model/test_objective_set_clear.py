@@ -5,7 +5,49 @@ from typing import Optional
 import pytest
 
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus
-from hermax.model import Model
+from hermax.model import Model, sum_expr
+from hermax.model.objective.soft_store import SoftConstraintStore
+
+
+def test_soft_activity_count_tracks_weight_transitions():
+    store = SoftConstraintStore()
+    a = store.append(0, [1])
+    b = store.append(2, [-1])
+    assert store.has_active
+    store.set_weight(b, 0)
+    assert not store.has_active
+    store.set_weight(a, 0.25)
+    assert store.has_active
+    store.set_weight(a, 3)
+    store.set_weight(b, 7)
+    store.set_weight(a, 0)
+    assert store.has_active
+    store.set_weight(b, 0)
+    assert not store.has_active
+    store.check_invariants()
+
+
+def test_tier_add_after_clear_does_not_scan_disabled_soft_history():
+    class NoIteration(list):
+        def __iter__(self):
+            raise AssertionError("scanned disabled soft rows")
+
+    m = Model()
+    flags = m.bool_vector("f", 1000)
+    m.obj.set(sum_expr(flags))
+    m.obj.clear()
+    m._soft_store.check_invariants()
+    m._soft_store.rows = NoIteration(m._soft_store.rows)
+    try:
+        m.tier_obj.add(flags[0], weight=3)
+        m.tier_obj.add(flags[1], weight=2)
+    finally:
+        m._soft_store.rows = m._soft_store.rows[:]
+    m &= flags[0]
+    m &= flags[1]
+    result = m.solve()
+    assert result.tier_costs == [5]
+    m.close_incremental()
 
 
 class _FakeIP(IPAMIRSolver):

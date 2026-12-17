@@ -1,4 +1,5 @@
 """Posting-time unit simplification preserves observable flags and assumptions."""
+
 from itertools import product
 
 import pytest
@@ -64,7 +65,6 @@ def test_enforced_units_survive_incremental_routing():
 
 def test_deferred_predicate_remains_defined_when_clause_is_satisfied():
     m = Model()
-    m.set_strict_compilation(True)
     x = m.int("x", 0, 3)
     a = m.bool("a")
     predicate = x == 2

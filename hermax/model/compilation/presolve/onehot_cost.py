@@ -1,5 +1,7 @@
 """Exact objective reduction from already asserted signed exactly-one groups."""
 
+from .kernels import subtract_terms
+
 
 def shift_onehot_cost(coefficients, offset, containing, *, work=30000):
     """Shift nonnegative integer costs, visiting each incident group once.
@@ -25,8 +27,7 @@ def shift_onehot_cost(coefficients, offset, containing, *, work=30000):
             k = min(costs.get(i, 0) for i in group)
             if k <= 0:
                 continue
-            for i in group:
-                costs[i] -= k
+            subtract_terms(costs, ((i, 1) for i in group), k)
             offset += k
             shifts += 1
     return {i: c for i, c in costs.items() if c}, offset, shifts

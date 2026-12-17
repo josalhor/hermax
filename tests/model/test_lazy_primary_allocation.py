@@ -168,6 +168,7 @@ def test_compact_offset_alias_shares_physical_bits(threshold):
     assert x._compact_owner is not None
     top = m._top_id()
     from hermax.model.variables import IntVar
+
     view = IntVar._from_offset(x, 10, "shifted")
     assert (view.lb, view.ub) == (5, 19)
     assert m._top_id() == top
@@ -666,12 +667,15 @@ def test_new_deferred_definition_after_compile_is_not_realized_by_posting():
     assert m.solve()[x] == 3
 
 
-@pytest.mark.parametrize("kind", ["affine", "table", "distinct", "cumulative",
-                                  "product", "soft_pb", "soft_global", "tier_soft"])
+@pytest.mark.parametrize(
+    "kind",
+    ["affine", "table", "distinct", "cumulative", "product", "soft_pb", "soft_global", "tier_soft"],
+)
 def test_public_intake_never_allocates_primary_bits(monkeypatch, kind):
     from hermax.model.variables import IntVar
 
     m = lazy_model(None)
+
     def unexpected(*args, **kwargs):
         raise AssertionError("primary bits allocated before compilation")
 
@@ -833,6 +837,7 @@ def test_new_derived_expression_after_compile_remains_deferred(monkeypatch, reif
         else:
             assert m.solve(assumptions=fixed).ok is (value // 3 == 2)
 
+
 @pytest.mark.parametrize("threshold", [None, 2])
 @pytest.mark.parametrize("conjunction", [False, True])
 def test_tier_soft_clauses_do_not_pin_primary_encodings(monkeypatch, threshold, conjunction):
@@ -993,3 +998,65 @@ def test_derived_objective_definitions_are_presolved(threshold, tiered):
     assert owner is not None and (owner.lb, owner.ub) == (2, 2)
     result = m.solve()
     assert result.ok and result.cost == 2
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("precompiled", [False, True])
+def test_long_named_alias_chains_are_flat_and_incremental(threshold, precompiled):
+    from hermax.model.variables import IntVar
+
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("root", -2, 4)
+    if precompiled:
+        m &= x >= 0
+        m.prepare()
+    current = x
+    aliases = []
+    for i in range(1500):
+        current = m.scale(current, 1, name=f"alias{i}")
+        aliases.append(current)
+    shifted = current
+    for i in range(1500):
+        shifted = IntVar._from_offset(shifted, 1 if i % 2 == 0 else -1, f"shift{i}")
+    assert (shifted.lb, shifted.ub) == (x.lb, x.ub)
+    m &= shifted >= 1
+    try:
+        r = m.solve(assumptions=[current == 3])
+        assert r.ok and all(r[a] == 3 for a in (x, shifted, *aliases[::100]))
+        assert not m.solve(assumptions=[x == 0]).ok
+        assert m.solve(assumptions=[shifted == 2]).ok
+    finally:
+        m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("compact", [False, True])
+def test_exact_value_dims_match_literal_patterns(threshold, compact):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", -3, 5)
+    p = [x == k for k in range(-3, 6)]
+    if compact:
+        m &= x >= -1
+        m &= x <= 3
+    m.compile()
+    for k in range(-3, 6):
+        assert x._exact_value_dims(k) == tuple(m._lit_to_dimacs(a) for a in x._exact_value_atoms(k))
+    for k, lit in zip(range(-3, 6), p):
+        r = m.solve(assumptions=[lit])
+        assert r.ok == (not compact or -1 <= k <= 3)
+        if r.ok:
+            assert r[x] == k
+    m.close_incremental()
+
+
+def test_order_predicate_lowering_does_not_instantiate_threshold_wrappers():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x = m.int("x", 0, 50)
+    predicates = [x == v for v in range(51)]
+    m.compile()
+    assert not x._threshold_lits._cache
+    assert m.solve(assumptions=[predicates[31]])[x] == 31
+    m.close_incremental()

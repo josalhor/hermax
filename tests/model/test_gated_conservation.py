@@ -9,7 +9,6 @@ from hermax.model import Model
 @pytest.mark.parametrize("active", [False, True])
 def test_gated_copy_sum_is_enforced_and_preserves_models(threshold, active):
     m = Model()
-    m.set_strict_compilation(True)
     m.set_integer_binary_threshold(threshold)
     x, y = m.int("x", 0, 3), m.int("y", 0, 3)
     p, q = m.int("p", 0, 3), m.int("q", 0, 3)
@@ -23,8 +22,10 @@ def test_gated_copy_sum_is_enforced_and_preserves_models(threshold, active):
     m.compile()
     assert any(e.label == "gated_conservation" for e in m._semantic.session.facts.rows)
     try:
-        for a, b, c, d, on in itertools.product(range(4), range(4), range(4), range(4), (False, True)):
-            expected = a + 2*b == 3 and (c, d) == ((a, b) if on == active else (0, 0))
+        for a, b, c, d, on in itertools.product(
+            range(4), range(4), range(4), range(4), (False, True)
+        ):
+            expected = a + 2 * b == 3 and (c, d) == ((a, b) if on == active else (0, 0))
             result = m.solve(assumptions=[x == a, y == b, p == c, q == d, gate if on else ~gate])
             assert result.ok is expected
     finally:

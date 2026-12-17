@@ -6,8 +6,9 @@ from operator import eq, ge, gt, le, lt, ne
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, PBExpr, _deferred_constant_constraint, _ensure_model
 from ..variables import IntVar
-from .common import _group, _integer_items
+from .common import _group, _integer_items, _defer_global
 from .table import table
+from ..compilation.presolve.native_metadata import GlobalFacts
 
 
 _DIVISOR_CASE_LIMIT = 16
@@ -357,8 +358,39 @@ def nd_element(model, array, indices):
             # One selected entry must match. A disabled lookup needs no
             # unconditional equality or extra integer for the selected value.
             (index,) = indices
-            return _group(
-                model, [defined, *((entry_at((i,)) == rhs).only_if(index == i) for i in ranges[0])]
+
+            entries = tuple((i, entry_at((i,))) for i in ranges[0])
+            rows = (
+                PBExpr.from_item(index) >= ranges[0].start,
+                PBExpr.from_item(index) < ranges[0].stop,
+                PBExpr.from_item(rhs) >= min(v.lb for _, v in entries),
+                PBExpr.from_item(rhs) <= max(v.ub for _, v in entries),
+            )
+            relations = ()
+            if (
+                sum(
+                    min(v.ub, rhs.ub) - max(v.lb, rhs.lb) + 1
+                    for _, v in entries
+                    if v.lb <= rhs.ub and rhs.lb <= v.ub
+                )
+                <= 256
+            ):
+                relations = (
+                    (
+                        (index, rhs),
+                        tuple(
+                            (i, k)
+                            for i, v in entries
+                            for k in range(max(v.lb, rhs.lb), min(v.ub, rhs.ub) + 1)
+                        ),
+                    ),
+                )
+            return _defer_global(
+                model,
+                lambda: _group(
+                    model, [defined, *((v == rhs).only_if(index == i) for i, v in entries)]
+                ),
+                facts=GlobalFacts(rows, relations),
             )
 
         # A constant lookup is an extensional relation. The coordinate

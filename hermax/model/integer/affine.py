@@ -2,6 +2,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from .thresholds import ThresholdLiterals
+from ..compilation.presolve.kernels import combine_owned
 from ..variables import IntVar
 
 if TYPE_CHECKING:
@@ -104,11 +105,13 @@ def _semantic_affine_side(expr):
         ):
             return None
     offset = expr.constant
-    items = {}
+    items = []
     for coefficient, variable in expr.int_terms:
-        if (not isinstance(variable, IntVar)
-                or getattr(variable, "_ready", True) is False
-                or variable.encoding != "order"):
+        if (
+            not isinstance(variable, IntVar)
+            or getattr(variable, "_ready", True) is False
+            or variable.encoding != "order"
+        ):
             return None
         if variable.lb == variable.ub:
             offset += coefficient * variable.lb
@@ -130,10 +133,9 @@ def _semantic_affine_side(expr):
             owner = variable._encoding_owner()
             if owner._encoding_pending or owner._stored_threshold_lits is not bits:
                 return None
-        previous = items.get(id(owner), (owner, 0))[1]
-        items[id(owner)] = owner, previous + coefficient
+        items.append((owner, coefficient))
         offset += coefficient * (variable.lb - owner.lb)
-    integers = [(owner, c) for owner, c in items.values() if c]
+    integers = combine_owned(items)
     # The specialized Boolean-only routes consume ordinary Boolean PBExprs.
     # Retain their exact behavior for a canceled integer side by lowering.
     if expr.int_terms and any(t.coefficient for t in expr.terms) and not integers:
@@ -165,12 +167,9 @@ def semantic_affine_pair(lhs, rhs):
     left, right = _semantic_affine_side(lhs), _semantic_affine_side(rhs)
     if left is None or right is None:
         return None
-    items = {}
-    for (side, _), sign in ((left, 1), (right, -1)):
-        for owner, coefficient in side:
-            previous = items.get(id(owner), (owner, 0))[1]
-            items[id(owner)] = owner, previous + sign * coefficient
-    items = [(owner, c) for owner, c in items.values() if c]
+    items = combine_owned(
+        (owner, sign * c) for (side, _), sign in ((left, 1), (right, -1)) for owner, c in side
+    )
     if not items:
         return None  # Preserve legacy constant-only route and sentinel.
     diff = lhs - rhs if lhs.terms or rhs.terms else None
@@ -202,12 +201,7 @@ class AffineSide:
             if any(c != 1 for _, c in booleans):
                 return None
         elif not self.expr.int_terms:
-            combined = {}
-            for literal, coefficient in booleans:
-                key = literal.id, literal.polarity
-                previous = combined.get(key, (literal, 0))[1]
-                combined[key] = literal, previous + coefficient
-            booleans = [(lit, c) for lit, c in combined.values() if c]
+            booleans = combine_owned(booleans, key=lambda lit: (lit.id, lit.polarity))
         return self.integers, booleans, self.offset
 
     def pure(self):

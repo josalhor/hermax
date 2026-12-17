@@ -1,13 +1,18 @@
 """Regression tests for shared batch intake and inference storage."""
+
 from itertools import product
 from random import Random
 import unittest
 
 from test_arithmetic import Domain, Row, Engine, eq
-from _presolve_test_target.affine_batch import (
-    prepare_batch, derive_guarded_rows, gated_conservation, ProjectionIndex, product_bounds,
+from _presolve_test_target.guarded import (
+    prepare_batch,
+    derive_guarded_rows,
+    gated_conservation,
+    ProjectionIndex,
+    product_bounds,
 )
-from _presolve_test_target.guarded import GuardedIndex, PendingGuarded
+from _presolve_test_target.guarded import GuardedIndex, GuardedBatch
 from _presolve_test_target.planner import Entry, Facts
 from test_presolve_gated_product import instance
 
@@ -22,20 +27,24 @@ class SharedIntakeTests(unittest.TestCase):
     def test_guard_overlay_reuses_complete_intake(self):
         rows, _, _, domains, integers, booleans = instance()
         old = GuardedIndex()
-        pending = PendingGuarded()
+        pending = GuardedBatch()
         batch, _ = prepare_batch(rows, integers, booleans, 30000, pending=pending)
         self.assertTrue(pending.complete)
         derived = Row.make({3: 1}, lo=1)
         batch.add_hard(derived)
         rows = rows + [Entry(derived)]
         select = lambda entries, work, pending=None: old.select(
-            entries, lambda g: (), lambda l: None, work=work, pending=pending,
+            entries,
+            lambda g: (),
+            lambda l: None,
+            work=work,
+            pending=pending,
         )
         self.assertEqual(select(rows, 30000), select([], 30000, pending))
-        for work in (0, 5, pending.work-1):
+        for work in (0, 5, pending.work - 1):
             # Incomplete intake or smaller selection budget uses ordinary path.
             self.assertEqual(select(rows, work), select(rows, work, pending))
-        partial = PendingGuarded()
+        partial = GuardedBatch()
         self.assertIsNone(prepare_batch(rows, integers, booleans, 1, pending=partial)[0])
         self.assertFalse(partial.complete)
         self.assertEqual(select(rows, 30000), select(rows, 30000, partial))
@@ -73,13 +82,13 @@ class SharedIntakeTests(unittest.TestCase):
 
     def test_signed_conservation(self):
         for rhs, active in product((-2, 0, 2), (0, 1)):
-            domains = [Domain(-2, 2)]*4 + [Domain(0, 1)]
+            domains = [Domain(-2, 2)] * 4 + [Domain(0, 1)]
             rows = [
                 Entry(eq({0: 1, 1: -1}, rhs)),
                 Entry(eq({0: 1, 2: -1}, 0), hard=False, guard=(4, active)),
                 Entry(eq({1: 1, 3: -1}, 0), hard=False, guard=(4, active)),
-                Entry(eq({2: 1}, 0), hard=False, guard=(4, 1-active)),
-                Entry(eq({3: 1}, 0), hard=False, guard=(4, 1-active)),
+                Entry(eq({2: 1}, 0), hard=False, guard=(4, 1 - active)),
+                Entry(eq({3: 1}, 0), hard=False, guard=(4, 1 - active)),
             ]
             inferred, used = gated_conservation(rows, set(range(4)), {4})
             self.assertEqual(len(inferred), 1)
@@ -92,7 +101,7 @@ class SharedIntakeTests(unittest.TestCase):
             self.assertGreater(feasible, 0)
 
     def test_trace_is_opt_in_and_row_storage_reuses_objects(self):
-        domains = [Domain(0, 5)]*2
+        domains = [Domain(0, 5)] * 2
         row = Row.make({0: 1, 1: 1}, hi=3)
         ordinary = Engine(iter(domains))
         traced = Engine(domains, trace=True)
@@ -115,15 +124,16 @@ class SharedIntakeTests(unittest.TestCase):
             facts.atom(d)
         facts.record_committed(row)
         self.assertIs(facts.ranges[row.a], row)
-        facts._history({100}, 20, 20)
+        facts._connected({100}, 20, 20)
         self.assertNotIn(100, facts.incidence)
 
 
 class GeneralWitnessTests(unittest.TestCase):
     def test_disjoint_pack_and_admissibility(self):
         from _presolve_test_target.queries import WitnessBounds
-        domains = [Domain(0, 3)]*6
-        rows = [Row.make({i: 1, i+1: 1}, lo=2) for i in (0, 2, 4)]
+
+        domains = [Domain(0, 3)] * 6
+        rows = [Row.make({i: 1, i + 1: 1}, lo=2) for i in (0, 2, 4)]
         terms = tuple((i, 1) for i in range(6))
         query = WitnessBounds(domains)
         for k, row in enumerate(rows):
@@ -142,6 +152,7 @@ class GeneralWitnessTests(unittest.TestCase):
 
     def test_duplicate_coefficients_and_iterators(self):
         from _presolve_test_target.queries import WitnessBounds
+
         q = WitnessBounds([Domain(0, 3)])
         q.add(Row.make({0: 1}, lo=2))
         self.assertEqual(q.bounds(iter(((0, -3), (0, 4)))), (2, 3))

@@ -5,90 +5,79 @@ None is an infinite bound. Only committed permanent hard rows enter learn().
 The engine does not mutate an encoder or emit CNF. Batch transforms are separate.
 """
 
-from dataclasses import dataclass
 from math import gcd
+from itertools import combinations
 from collections import OrderedDict, defaultdict
-from .domains import Domain, Propagation
+from .domains import Domain as Domain, Propagation
+from .rows import Row, merge_row, range_bounds as range_bounds, record_row as record_row
 from .queries import interval_bounds, classify, WitnessBounds
 
 from .kernels import (
-    Budget, Exhausted, activity, align_interval, bounded_equality, ceildiv, coeff, eliminate,
-    intersect_bounds, isolate, linear_congruence, other_gcds,
-    learn_equality, reduce_query, remember, box_parts, permutation_support, rearrangement_bounds, filter_domains, assignment_bounds,
+    Budget,
+    Exhausted,
+    activity,
+    align_interval,
+    bounded_equality,
+    ceildiv,
+    eliminate,
+    isolate,
+    linear_congruence,
+    other_gcds,
+    learn_equality,
+    reduce_query,
+    remember,
+    ReplayCache,
+    box_parts,
+    Activity,
+    permutation_support,
+    rearrangement_bounds,
+    filter_domains,
+    difference_edges,
+    DifferenceGraph,
+    Cardinality,
+    Language,
+    cardinality_support,
+    language_support,
+    language_bounds,
+    join_tables,
+    table_columns,
+    project_tuple,
 )
 
 
-@dataclass(frozen=True, slots=True)
-class Row:
-    a: tuple
-    lo: int | None = None
-    hi: int | None = None
-
-    @staticmethod
-    def make(a, lo=None, hi=None):
-        return Row._ordered(coeff(a), lo, hi)
-
-    @staticmethod
-    def _ordered(a, lo, hi, g=None):
-        if a:
-            if g is None:
-                g = gcd(*(v for _, v in a))
-            if g != 1:
-                a = tuple(((i, v // g) for i, v in a))
-                lo = None if lo is None else ceildiv(lo, g)
-                hi = None if hi is None else hi // g
-            if a[0][1] < 0:
-                a = tuple(((i, -v) for i, v in a))
-                lo, hi = (None if hi is None else -hi, None if lo is None else -lo)
-        return Row(a, lo, hi)
-
-    @property
-    def eq(self):
-        return self.lo is not None and self.lo == self.hi
-
-    def holds(self, values):
-        s = sum(a * values[i] for i, a in self.a)
-        return (self.lo is None or s >= self.lo) and (self.hi is None or s <= self.hi)
-
-
-def merge_row(old, row):
-    """Intersect the ranges of two rows with the same canonical support."""
-    if old is None:
-        return row
-    lo, hi = intersect_bounds(old.lo, old.hi, row.lo, row.hi)
-    if (lo, hi) == (old.lo, old.hi):
-        return old
-    if (lo, hi) == (row.lo, row.hi):
-        return row
-    return Row(row.a, lo, hi)
-
-
-def range_bounds(ranges, form):
-    row = ranges.get(form)
-    return (None, None) if row is None else (row.lo, row.hi)
-
-
-def record_row(ranges, row):
-    old = ranges.get(row.a)
-    new = merge_row(old, row)
-    if new is old or (new.lo is None and new.hi is None):
-        return False
-    ranges[row.a] = new
-    return True
-
-
 class Engine(Propagation):
-    def __init__(self, domains, *, rounds=8, work=400000, domain_cap=256, eq_support=32, eq_bits=128, eq_cap=2048, graph=True, algebra=True, finite=True, congruence=True, propagate=True, trace=False, progressions=False, primes=(), cover=False):
+    def __init__(
+        self,
+        domains,
+        *,
+        rounds=8,
+        work=400000,
+        domain_cap=256,
+        eq_support=32,
+        eq_bits=128,
+        eq_cap=2048,
+        graph=True,
+        algebra=True,
+        finite=True,
+        congruence=True,
+        propagate=True,
+        trace=False,
+        progressions=False,
+        primes=(),
+        cover=False,
+    ):
         """All caches are instance-local and bounded; warm caches retain logical work charges."""
         if any(p not in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31) for p in primes):
             raise ValueError("unsupported prime")
-        super().__init__((d.progression() for d in domains) if progressions else domains,
-                         work, progressions)
+        super().__init__(
+            (d.progression() for d in domains) if progressions else domains, work, progressions
+        )
         self.primes = primes
         self.cover = cover
         self.rows = {}
         self.tables = []
         self.distinct = []
+        self.structured = []
         self._table_index = None
         self.rounds = rounds
         self.domain_cap = domain_cap
@@ -101,20 +90,17 @@ class Engine(Propagation):
         self.congruence = congruence
         self.propagate = propagate
         self.basis = {}
-        self.edges = []
-        self.graph_cache = {}
+        self._difference_graph = None
+        self._difference_rows = {}
+        self._row_cost = 0
         self.source = [] if trace else None
         self.conflict_reason = None
-        self._query_cache = OrderedDict()
+        self._query_cache = ReplayCache(512)
         self._query_basis = self.basis
-        self._prop_cache = OrderedDict()
+        self._table_support_cache = OrderedDict()
         self._permutation_queries = set()
-        self._algebra_memo = None
-        self._edge_rows = None
+        self._algebra_memo = ReplayCache(1)
         self._row_epoch = 0
-        self._edge_epoch = -1
-        self._edge_scan_cost = 0
-        self._graph_extra = OrderedDict()
 
     def fail(self, why):
         self.conflict = True
@@ -126,13 +112,8 @@ class Engine(Propagation):
     def domain_updated(self, i, domain, why):
         self.stats["domain_updates"] += 1
         if self.source is not None:
-            self.source.append(('domain', i, domain, why))
-        self._invalidate_graph()
-
-    def _invalidate_graph(self):
-        self.graph_cache.clear()
-        self._graph_extra.clear()
-        self.edges = []
+            self.source.append(("domain", i, domain, why))
+        self._difference_graph = None
 
     def add_table(self, x, y, pairs):
         """Trusted exact binary relation (e.g. existing piecewise definition), not arbitrary learned fact.
@@ -145,6 +126,10 @@ class Engine(Propagation):
         if tuples is None:
             self.add_distinct(members)
             return
+        if isinstance(tuples, (Cardinality, Language)):
+            self.structured.append((tuple(members), tuples))
+            self.version += 1
+            return
         members, tuples = tuple(members), tuple(map(tuple, tuples))
         if not members or len(members) > 16 or len(tuples) > self.domain_cap:
             return
@@ -152,10 +137,10 @@ class Engine(Propagation):
             raise ValueError("invalid finite relation arity")
         if len(set(members)) != len(members):
             columns = tuple(dict.fromkeys(members))
-            positions = [members.index(i) for i in columns]
-            aliases = tuple(members.index(i) for i in members)
+            positions = table_columns(members, columns)
+            aliases = table_columns(members, members)
             tuples = tuple(t for t in tuples if all(t[j] == t[k] for j, k in enumerate(aliases)))
-            tuples = tuple(tuple(t[j] for j in positions) for t in tuples)
+            tuples = tuple(project_tuple(t, positions) for t in tuples)
             members = columns
         self.tables.append((members, tuples))
         self._table_index = None
@@ -212,8 +197,11 @@ class Engine(Propagation):
             self._insert(
                 Row.make([(i, 1) for i in v], sum(union), sum(union)), "all-different permutation"
             )
-            if (3 <= len(v) <= 10 and len(self._permutation_queries) < 4
-                    and sum(self.d[i].size > 1 for i in v) >= 3):
+            if (
+                3 <= len(v) <= 10
+                and len(self._permutation_queries) < 4
+                and sum(self.d[i].size > 1 for i in v) >= 3
+            ):
                 members = set(v)
                 for r in self.rows.values():
                     self.tick(1 + len(r.a))
@@ -221,9 +209,13 @@ class Engine(Propagation):
                         self._permutation_activity(r, v, members, union)
                         if self.conflict:
                             return
-                    if (not r.eq or len(r.a) != len(v) or r in self._permutation_queries
-                            or any(i not in members for i, _ in r.a)
-                            or not bounded_equality(r, 10, self.eq_bits)):
+                    if (
+                        not r.eq
+                        or len(r.a) != len(v)
+                        or r in self._permutation_queries
+                        or any(i not in members for i, _ in r.a)
+                        or not bounded_equality(r, 10, self.eq_bits)
+                    ):
                         continue
                     # Reserve exact support work for weighted equalities whose
                     # coefficients are wide relative to the small permutation.
@@ -231,7 +223,7 @@ class Engine(Propagation):
                     if max(co) - min(co) <= 2 * len(v):
                         continue
                     self._permutation_queries.add(r)
-                    meter = Budget(min(120000, self.limit-self.work))
+                    meter = Budget(min(120000, self.limit - self.work))
                     try:
                         support = permutation_support(r.a, self.d, union, r.lo, meter.tick)
                     except Exhausted:
@@ -262,10 +254,10 @@ class Engine(Propagation):
                 return  # Existing permutation bounds, or outside query cap.
         self.tick(n)
         ds = [self.d[i].small(self.domain_cap) for i in variables]
-        meter = Budget(min(20000, self.limit-self.work))
+        meter = Budget(min(20000, self.limit - self.work))
         try:
             if min(sizes) < n:
-                meter.tick((n+8)*sum(sizes))
+                meter.tick((n + 8) * sum(sizes))
                 supported = filter_domains(ds)
                 if supported is None:
                     self.fail("all-different matching")
@@ -278,60 +270,165 @@ class Engine(Propagation):
                 ds = [self.d[i].small(self.domain_cap) for i in variables]
             if n > 16 or len(set().union(*ds)) > 32:
                 return
-            members = set(variables)
-            for row in self.rows.values():
-                meter.tick(1+len(row.a))
-                co = dict(row.a)
-                weights = tuple(co.get(i, 0) for i in variables)
-                if sum(a != 0 for a in weights) < 2:
-                    continue
-                bounds = assignment_bounds(ds, weights, meter.tick)
-                if bounds is None:
-                    self.fail("all-different assignment")
-                    return
-                self._distinct_activity(row, members, bounds, "assignment activity")
-                if self.conflict:
-                    return
+            self._activity_rows(
+                self.rows.values(),
+                meter,
+                lambda a: a.assignment(variables, ds, meter.tick),
+                extend=True,
+                box_first=True,
+            )
         except Exhausted:
             pass
         finally:
             self.tick(meter.work)
 
-    def _permutation_activity(self, row, variables, members, values):
-        weights = {i: a for i, a in row.a if i in members}
-        if len(weights) < 2 or (len(weights) == len(variables) and len(set(weights.values())) == 1):
-            return  # The ordinary permutation-sum row already covers this case.
-        self.tick(len(variables)**2 + len(row.a))
-        bounds = rearrangement_bounds(sorted(weights.get(i, 0) for i in variables), sorted(values))
-        self._distinct_activity(row, members, bounds, "permutation activity")
+    def _activity_rows(
+        self,
+        rows,
+        meter,
+        project,
+        *,
+        why="correlated activity",
+        extend=False,
+        box_first=False,
+        charge_sparse=False,
+    ):
+        """One projection/propagation path for every correlated relation.
 
-    def _distinct_activity(self, row, members, bounds, why):
-        parts = [*box_parts(((i, a) for i, a in row.a if i not in members), self.d),
-                 (None, *bounds)]
-        self.propagate_parts(row, parts, why)
+        Projectors reserve disjoint columns and may attach residual callbacks.
+        A failed optional query cannot leak a partially computed contribution.
+        """
+        for row in rows:
+            meter.tick(1 + len(row.a))
+            activity = Activity(row)
+            project(activity)
+            if self.conflict:
+                return
+            if activity.parts or charge_sparse:
+                if charge_sparse:
+                    self.tick(len(activity.parts) + len(activity.co.keys() - activity.used))
+                if extend and activity.parts:
+                    self.extend_activity(activity, meter, distinct=charge_sparse)
+                self.propagate_parts(
+                    row,
+                    activity.complete(self.d, box_first=box_first),
+                    why,
+                    charge_sparse=charge_sparse,
+                )
+                if self.conflict:
+                    return
+
+    def _structured_projection(self, relation, meter):
+        members, spec = relation
+        if isinstance(spec, Language):
+            return lambda a: a.correlate(
+                members,
+                lambda w: language_bounds(spec, w, meter.tick, [self.d[i] for i in members]),
+            )
+        if not (spec.counted and spec.closed):
+            return
+        split = len(members) - len(spec.values)
+        if not 2 <= split <= 16 or len(set(members)) != len(members):
+            return
+        counts = tuple((v, i, self.d[i]) for v, i in zip(spec.values, members[split:]))
+        if sum(min(split, d.hi) for _, _, d in counts) > 32 or any(
+            self.d[i].size > 32 for i in members[:split]
+        ):
+            return
+        ds = [self.d[i].small(32) for i in members[:split]]
+        return lambda a: a.assignment(members[:split], ds, meter.tick, counts=counts)
+
+    def _structured_activity(self, relation):
+        if not self.rows:
+            return
+        meter = Budget(min(20000, self.limit - self.work))
+        project = self._structured_projection(relation, meter)
+        if project is None:
+            return
+        try:
+            self._activity_rows(self.rows.values(), meter, project, extend=True, box_first=True)
+        except Exhausted:
+            pass
+        finally:
+            self.tick(meter.work)
+
+    def extend_activity(self, activity, budget, *, distinct=False):
+        """Add disjoint finite contributions, using only private hard facts."""
+        if self._table_index is None and not (distinct and (self.distinct or self.structured)):
+            return
+        meter = Budget(min(2000, budget.limit - budget.work))
+        try:
+            if self._table_index is not None:
+                activity.tables(self.tables, self._table_index, meter.tick)
+            if distinct:
+                for v in self.distinct:
+                    meter.tick(1 + len(v))
+                    if (
+                        not 3 <= len(v) <= 16
+                        or not activity.used.isdisjoint(v)
+                        or sum(i in activity.co for i in v) < 2
+                    ):
+                        continue
+                    ds = [self.d[i].small(32) for i in v]
+                    if any(d is None for d in ds) or len(set().union(*ds)) > 32:
+                        continue
+                    activity.assignment(v, ds, meter.tick)
+                for relation in self.structured:
+                    members, _ = relation
+                    meter.tick(1 + len(members))
+                    if (
+                        not activity.used.isdisjoint(members)
+                        or sum(i in activity.co for i in members) < 2
+                    ):
+                        continue
+                    project = self._structured_projection(relation, meter)
+                    if project is not None:
+                        project(activity)
+        except Exhausted:
+            pass
+        finally:
+            budget.tick(meter.work)
+
+    def _permutation_activity(self, row, variables, members, values):
+        activity = Activity(row)
+        weights = [activity.co[i] for i in variables if i in activity.co]
+        if len(weights) < 2 or (len(weights) == len(variables) and len(set(weights)) == 1):
+            return  # The ordinary permutation-sum row already covers this case.
+        self.tick(len(variables) ** 2 + len(row.a))
+        activity.add(
+            members,
+            None,
+            *rearrangement_bounds(sorted(activity.co.get(i, 0) for i in variables), sorted(values)),
+        )
+        self.extend_activity(activity, self)
+        self.propagate_parts(row, activity.complete(self.d, box_first=True), "permutation activity")
 
     def _insert(self, r, why):
-        if r.lo is not None and r.hi is not None and (r.lo > r.hi):
-            self.fail(('row bounds', r, why))
+        if r.impossible:
+            self.fail(("row bounds", r, why))
             return False
         if not r.a:
             if not r.holds([]):
-                self.fail(('constant', r, why))
+                self.fail(("constant", r, why))
             return False
         old = self.rows.get(r.a)
         new = merge_row(old, r)
-        if new.lo is not None and new.hi is not None and new.lo > new.hi:
-            self.fail(('opposite bounds', r, old))
+        if new.impossible:
+            self.fail(("opposite bounds", r, old))
             return False
         if old is new:
             return False
         self.rows[r.a] = new
+        if old is None:
+            self._row_cost += 1 + len(r.a)
+        if len(r.a) == 2 and r.a[0][1] == 1 and r.a[1][1] == -1:
+            self._difference_rows[r.a] = tuple(difference_edges(new))
         self._row_epoch += 1
         self.version += 1
-        self.stats['rows_added'] += 1
-        self._invalidate_graph()
+        self.stats["rows_added"] += 1
+        self._difference_graph = None
         if self.source is not None:
-            self.source.append(('row', new, why))
+            self.source.append(("row", new, why))
         return True
 
     def learn(self, r):
@@ -367,31 +464,15 @@ class Engine(Propagation):
         return activity(a, self.d)
 
     def _prop(self, r):
-        """Only completed, side-effect-free visits are cached; charge their original work."""
-        if len(r.a) > 32:
-            return self._prop_uncached(r)
-        state = tuple((self.d[i] for i, _ in r.a))
-        key = (r, self.finite, self.congruence, self.domain_cap, self.progressions)
-        old = self._prop_cache.get(key)
-        if old is not None and old[0] == state and (self.work + old[1] <= self.limit):
-            self.tick(old[1])
-            return
-        start = self.work
-        version = self.version
-        self._prop_uncached(r)
-        if not self.conflict and self.version == version and all((d.vals is None or len(d.vals) <= 256 for d in state)):
-            remember(self._prop_cache, key, (state, self.work - start), 2048)
-
-    def _prop_uncached(self, r):
         """Compute all proposals from the same old domains. Stale bounds are weaker, not unsound."""
         self.tick(4 * len(r.a) + 1)
         r = self.residual(r)
         if not r.a:
             if not r.holds([]):
-                self.fail(('fixed row', r))
+                self.fail(("fixed row", r))
             return
-        if r.lo is not None and r.hi is not None and (r.lo > r.hi):
-            self.fail(('gcd', r))
+        if r.impossible:
+            self.fail(("gcd", r))
             return
         self.propagate_parts(r, box_parts(r.a, self.d), "activity")
         if self.conflict:
@@ -403,12 +484,12 @@ class Engine(Propagation):
         ranked = self.progressions and any(self.d[i].step > 1 for i, _ in terms)
         if ranked:
             self.tick(len(terms))
-            terms = tuple((i, a*self.d[i].step) for i, a in r.a)
-            origin = sum(a*self.d[i].lo for i, a in r.a)
+            terms = tuple((i, a * self.d[i].step) for i, a in r.a)
+            origin = sum(a * self.d[i].lo for i, a in r.a)
             if r.lo is not None and r.hi is not None:
                 g = gcd(*(a for _, a in terms))
-                if ceildiv(r.lo-origin, g) > (r.hi-origin)//g:
-                    self.fail(('rank gcd', r))
+                if ceildiv(r.lo - origin, g) > (r.hi - origin) // g:
+                    self.fail(("rank gcd", r))
                     return
         if not r.eq:
             return
@@ -416,11 +497,11 @@ class Engine(Propagation):
             self.tick(3 * len(r.a))
             for k, g in other_gcds(terms):
                 i, a = r.a[k]
-                target = r.lo - origin + a*self.d[i].lo if ranked else r.lo
+                target = r.lo - origin + a * self.d[i].lo if ranked else r.lo
                 # Origins must be from the same snapshot as the coefficients.
                 solution = linear_congruence(a, target, g)
                 if solution is None:
-                    self.fail(('congruence', r))
+                    self.fail(("congruence", r))
                     return
                 mod, residue = solution
                 if mod == 1:
@@ -430,13 +511,19 @@ class Engine(Propagation):
                     if (d.step * mod).bit_length() > 256:
                         continue
                     self.tick(1 + len(d.vals or ()))
-                    self.set_domain(i, step=mod, residue=residue, why=('mod', r))
+                    self.set_domain(i, step=mod, residue=residue, why=("mod", r))
                 else:
                     lo, hi = align_interval(d.lo, d.hi, mod, residue)
                     vs = d.small(self.domain_cap) if self.finite else None
                     if vs is not None:
                         self.tick(len(vs))
-                    self.set_domain(i, lo, hi, None if vs is None else [v for v in vs if v % mod == residue], why=('mod', r))
+                    self.set_domain(
+                        i,
+                        lo,
+                        hi,
+                        None if vs is None else [v for v in vs if v % mod == residue],
+                        why=("mod", r),
+                    )
                 if self.conflict:
                     return
         if self.finite and len(r.a) == 2:
@@ -451,38 +538,112 @@ class Engine(Propagation):
                 p = []
                 for x in vals:
                     y, rem = divmod(r.lo - a * x, b)
-                    if rem == 0 and dj.lo <= y <= dj.hi and (y-dj.lo) % dj.step == 0 and (other is None or y in other):
+                    if (
+                        rem == 0
+                        and dj.lo <= y <= dj.hi
+                        and (y - dj.lo) % dj.step == 0
+                        and (other is None or y in other)
+                    ):
                         p.append((x, y))
-                self._support((i, j), p, ('binary', r))
+                self._support((i, j), p, ("binary", r))
 
-    def _support(self, members, tuples, why):
-        for i, column in zip(members, zip(*tuples)):
-            self.set_domain(i, vals=column, why=why)
-            if self.conflict:
-                return
+    def _support(self, members, tuples, why, *, filtered_support=None):
         if not tuples:
             self.fail(why)
+            return
+        columns = zip(*tuples) if filtered_support is None else filtered_support
+        for i, vals in zip(members, columns):
+            # Cached projections were filtered against these exact domains.
+            if filtered_support is not None and len(vals) == self.d[i].size:
+                continue
+            self.set_domain(i, vals=vals, why=why)
+            if self.conflict:
+                return
+
+    def _structured(self, members, spec):
+        meter = Budget(min(30000, self.limit - self.work))
+        try:
+            if isinstance(spec, Language):
+                support = language_support(spec, [self.d[i] for i in members], meter.tick)
+                bounds, count_ids = (), ()
+            else:
+                split = len(members) - len(spec.values) if spec.counted else len(members)
+                items, count_ids = members[:split], members[split:]
+                if len(items) > 64 or sum(self.d[i].size for i in items) > 2048:
+                    return
+                meter.tick(sum(self.d[i].size for i in items) + len(count_ids))
+                result = cardinality_support(
+                    spec,
+                    [self.d[i].small(2048) for i in items],
+                    [self.d[i] for i in count_ids],
+                    meter,
+                )
+                if result is None:
+                    self.fail("cardinality support")
+                    return
+                support, bounds = result
+                members = items
+            if support is None:
+                self.fail("language support")
+                return
+            for i, vals in zip(members, support):
+                self.set_domain(i, vals=vals, why="structured support")
+                if self.conflict:
+                    return
+            for i, (lo, hi) in zip(count_ids, bounds):
+                self.set_domain(i, lo, hi, why="occurrence bounds")
+                if self.conflict:
+                    return
+        except Exhausted:
+            return False
+        finally:
+            self.tick(meter.work)
 
     def _prepare_tables(self):
         if self._table_index is not None:
             return
-        merged, groups = [], {}
+        merged, groups, templates = [], {}, {}
+        # Small correlated components can afford multi-column join discovery.
+        # Large pure table networks retain inexpensive functional-key joins.
+        general = len(self.tables) <= 256
+        reserve = sum(2 * len(m) + len(t) for m, t in self.tables)
+        meter = Budget(min(20000, max(0, self.limit - self.work - reserve) // 4))
+
+        def template(ts):
+            cached = templates.get(ts)
+            if cached is None:
+                cached = ts, tuple(j for j, c in enumerate(zip(*ts)) if len(set(c)) == len(ts))
+                templates[ts] = cached
+            return cached
+
+        def signatures(members, functional):
+            yield from ((members[i],) for i in functional)
+            if general:
+                yield from combinations(sorted(members), 2)
+
         for members, tuples in self.tables:
             self.tick(len(members) + len(tuples))
-            key = members[0]
-            prev = groups.get(key)
-            data = {t[0]: t[1:] for t in tuples}
-            if len(data) == len(tuples):
-                if prev is not None:
-                    old_members, old_tuples = merged[prev]
-                    if (len(old_members)+len(members) <= 17
-                            and set(old_members[1:]).isdisjoint(members[1:])):
-                        self.tick(len(old_members)*len(old_tuples) + len(members)*len(tuples))
-                        merged[prev] = (old_members+members[1:],
-                            tuple(t+data[t[0]] for t in old_tuples if t[0] in data))
-                        continue
-                groups[key] = len(merged)
-            merged.append((members, tuples))
+            tuples, functional = template(tuples)
+            signatures_now = tuple(signatures(members, functional))
+            joined = None
+            if signatures_now and meter.charge(len(signatures_now)):
+                k = next((groups[s] for s in signatures_now if s in groups), None)
+                if k is not None:
+                    left = merged[k]
+                    joined = join_tables(
+                        left, (members, tuples), max(len(left[1]), len(tuples)), meter
+                    )
+            if joined is None:
+                k = len(merged)
+                merged.append((members, tuples))
+            else:
+                members, tuples = joined
+                tuples, functional = template(tuples)
+                merged[k] = members, tuples
+                signatures_now = tuple(signatures(members, functional))
+                self.stats["table_joins"] += 1
+            groups.update(dict.fromkeys(signatures_now, k))
+        self.tick(meter.work)
         index = defaultdict(list)
         for k, (members, _) in enumerate(merged):
             self.tick(len(members))
@@ -492,65 +653,56 @@ class Engine(Propagation):
 
     def _table(self, k):
         members, tuples = self.tables[k]
-        ds = [self.d[i] for i in members]
-        self.tick(len(tuples)*len(members) + sum(len(d.vals or ()) for d in ds))
-        explicit = [None if d.vals is None else set(d.vals) for d in ds]
-        out = tuple(t for t in tuples if all(
-            d.lo <= v <= d.hi and (v-d.lo) % d.step == 0 and
-            (vs is None or v in vs) for d, v, vs in zip(ds, t, explicit)))
-        self._restrict_table(k, out, ("table", members))
+        ds = tuple(self.d[i] for i in members)
+        key = tuples, ds
+        cached = self._table_support_cache.get(key)
+        if cached is None:
+            self.tick(len(tuples) * len(members) + sum(len(d.vals or ()) for d in ds))
+            explicit = [None if d.vals is None else set(d.vals) for d in ds]
+            out = tuple(
+                t
+                for t in tuples
+                if all(
+                    d.lo <= v <= d.hi and (v - d.lo) % d.step == 0 and (vs is None or v in vs)
+                    for d, v, vs in zip(ds, t, explicit)
+                )
+            )
+            cached = out, tuple(frozenset(col) for col in zip(*out))
+            remember(self._table_support_cache, key, cached, 256)
+        else:
+            self.tick(len(tuples) + len(ds))
+            self.stats["table_template_hits"] += 1
+        self._restrict_table(k, cached[0], ("table", members), cached[1])
 
-    def _restrict_table(self, k, tuples, why):
+    def _restrict_table(self, k, tuples, why, support=None):
         members, old = self.tables[k]
         if len(tuples) < len(old):
             self.tables[k] = members, tuples
             self.version += 1
-        self._support(members, tuples, why)
+        self._support(members, tuples, why, filtered_support=support)
 
     def _table_activity(self):
-        """Disjoint finite relation projections of affine rows.
+        def restrict(k, values, lo, hi):
+            members, tuples = self.tables[k]
+            self.tick(len(tuples) * (1 + len(members)))
+            self._restrict_table(
+                k,
+                tuple(
+                    t
+                    for t, v in zip(tuples, values)
+                    if (lo is None or lo <= v) and (hi is None or v <= hi)
+                ),
+                "table activity",
+            )
 
-        Relations are private to this engine, including derived restrictions.
-        No filtered tuple set becomes a committed premise for row deletion.
-        """
-        for row in self.rows.values():
-            self.tick(1 + len(row.a))
-            if len(row.a) < 2:
-                continue
-            co = dict(row.a)
-            used, seen, parts, projections = set(), set(), [], {}
-            for i, _ in row.a:
-                if i in used:
-                    continue
-                for k in self._table_index.get(i, ()):
-                    self.tick()
-                    if k in seen:
-                        continue
-                    seen.add(k)
-                    members, tuples = self.tables[k]
-                    if (not used.isdisjoint(members) or
-                        sum(j in co for j in members) < 2):
-                        continue
-                    self.tick(len(members)*(1+len(tuples)))
-                    weights = tuple(co.get(j, 0) for j in members)
-                    values = [sum(a*v for a, v in zip(weights, t)) for t in tuples]
-                    projections[k] = values
-                    parts.append((k, min(values), max(values)))
-                    used.update(members)
-                    break
-            if not parts:
-                continue
-            parts.extend(box_parts(((i, a) for i, a in row.a if i not in used), self.d))
-
-            def restrict(k, lo, hi):
-                members, tuples = self.tables[k]
-                self.tick(len(tuples)*(1+len(members)))
-                self._restrict_table(k, tuple(t for t, v in zip(tuples, projections[k])
-                    if (lo is None or lo <= v) and (hi is None or v <= hi)), ("table activity", row))
-
-            self.propagate_parts(row, parts, "table activity", restrict)
-            if self.conflict:
-                return
+        self._activity_rows(
+            self.rows.values(),
+            self,
+            lambda a: a.tables(self.tables, self._table_index, self.tick, restrict=restrict)
+            if len(a.co) >= 2
+            else None,
+            why="table activity",
+        )
 
     def _modular(self, p, fill=64):
         # Work in original x coordinates. Include known fixed residues as
@@ -561,12 +713,12 @@ class Engine(Propagation):
             q, c = basis[j]
             self.tick(len(q))
             for k, u in q.items():
-                t = (a.get(k, 0) - v*u) % p
+                t = (a.get(k, 0) - v * u) % p
                 if t:
                     a[k] = t
                 else:
                     a.pop(k, None)
-            return (b-v*c) % p
+            return (b - v * c) % p
 
         def insert(a, b):
             while a:
@@ -614,17 +766,19 @@ class Engine(Propagation):
             else:
                 basis[i] = a, b
                 if len(a) == 1:
-                    self.set_domain(i, step=p, residue=b * pow(a[i], -1, p) % p, why=("finite field", p))
+                    self.set_domain(
+                        i, step=p, residue=b * pow(a[i], -1, p) % p, why=("finite field", p)
+                    )
                     self.stats["modular_singletons"] += 1
                     if self.conflict:
                         return
 
     def _cover(self):
         """Definition bounds through the same retained-witness query engine."""
-        q = WitnessBounds(self.d, budget=min(20_000, (self.limit-self.work)//2))
+        q = WitnessBounds(self.d, budget=min(20_000, (self.limit - self.work) // 2))
         try:
             for k, r in enumerate(self.rows.values()):
-                if not q.charge(len(r.a)+1) or not q.add(r, k):
+                if not q.charge(len(r.a) + 1) or not q.add(r, k):
                     return
             for r in self.rows.values():
                 if not r.eq or len(r.a) < 3:
@@ -635,8 +789,8 @@ class Engine(Propagation):
                     lo, hi = q.bounds((j, c) for j, c in r.a if j != i)
                     lo = None if lo is None else ceildiv(lo.numerator, lo.denominator)
                     hi = None if hi is None else hi.numerator // hi.denominator
-                    L = None if hi is None else r.lo-hi
-                    U = None if lo is None else r.lo-lo
+                    L = None if hi is None else r.lo - hi
+                    U = None if lo is None else r.lo - lo
                     self.set_domain(i, *isolate(a, L, U), why="witness bounds")
                     if self.conflict:
                         return
@@ -645,21 +799,26 @@ class Engine(Propagation):
 
     def _algebra(self):
         """Sparse, fraction-free echelon plus bounded back reduction. No substitutions into model rows.
-        Every stored equation is a consequence, and no rejected wide row is treated as zero.
-        
+                Every stored equation is a consequence, and no rejected wide row is treated as zero.
 
-Reuse only a completed stable rebuild with the same rows, singleton values and policy."""
-        signature = (self._row_epoch, tuple(((i, d.lo) for i, d in enumerate(self.d) if d.lo == d.hi)), self.eq_support, self.eq_bits, self.eq_cap)
-        memo = self._algebra_memo
-        if memo is not None and memo[0] == signature and (self.work + memo[1] <= self.limit):
-            self.tick(memo[1])
-            self.basis = memo[2]
-            self.stats['basis_rows'] = len(self.basis)
+
+        Reuse only a completed stable rebuild with the same rows, singleton values and policy."""
+        signature = (
+            self._row_epoch,
+            tuple(((i, d.lo) for i, d in enumerate(self.d) if d.lo == d.hi)),
+            self.eq_support,
+            self.eq_bits,
+            self.eq_cap,
+        )
+        memo = self._algebra_memo.replay(signature, self)
+        if memo is not None:
+            self.basis = memo[0]
+            self.stats["basis_rows"] = len(self.basis)
             return
         start = self.work
         old_basis = self.basis
         epoch = self._row_epoch
-        self._algebra_memo = None
+        self._algebra_memo.clear()
         basis = {}
         equations = []
         self.basis = {}
@@ -670,11 +829,11 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
             r = self.residual(r)
             if not r.a:
                 if r.lo != 0:
-                    self.fail(('zero equation', r))
+                    self.fail(("zero equation", r))
                     return
                 continue
             if r.lo != r.hi:
-                self.fail(('nondivisible equation', r))
+                self.fail(("nondivisible equation", r))
                 return
             if bounded_equality(r, self.eq_support, self.eq_bits):
                 equations.append(r)
@@ -686,10 +845,10 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
             if t is None:
                 continue
             if not t.eq:
-                self.fail(('integer elimination', t))
+                self.fail(("integer elimination", t))
                 return
             if not t.a and t.lo != 0:
-                self.fail(('inconsistent equations', t))
+                self.fail(("inconsistent equations", t))
                 return
         for i in sorted(basis, reverse=True):
             r = basis[i]
@@ -704,188 +863,114 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
                 self.tick(len(r.a) + len(q.a))
                 t = eliminate(Row, r, q, a, b)
                 if t.lo != t.hi:
-                    self.fail(('integer elimination', t))
+                    self.fail(("integer elimination", t))
                     return
                 if bounded_equality(t, self.eq_support, self.eq_bits):
                     r = t
             basis[i] = r
         self.basis = old_basis if tuple(old_basis.items()) == tuple(basis.items()) else basis
         for r in basis.values():
-            self._insert(r, 'linear combination')
+            self._insert(r, "linear combination")
             if self.conflict:
                 return
-        self.stats['basis_rows'] = len(basis)
+        self.stats["basis_rows"] = len(basis)
         if self._row_epoch == epoch:
-            self._algebra_memo = (signature, self.work - start, self.basis)
+            self._algebra_memo.save(signature, self.basis, self, start)
 
-    def _edges(self):
-        """Cache row edges separately from domain-dependent edges; replay scan charges."""
-        if self.edges:
-            return self.edges
-        z = len(self.d)
-        if self._edge_epoch == self._row_epoch and self.work + self._edge_scan_cost <= self.limit:
-            self.tick(self._edge_scan_cost)
-            ed = list(self._edge_rows)
-        else:
-            start = self.work
-            ed = []
-            for r in self.rows.values():
-                self.tick(len(r.a) + 1)
-                if len(r.a) != 2 or r.a[0][1] != 1 or r.a[1][1] != -1:
-                    continue
-                (x, _), (y, _) = r.a
-                if r.hi is not None:
-                    ed.append((y, x, r.hi))
-                if r.lo is not None:
-                    ed.append((x, y, -r.lo))
-            self._edge_rows = tuple(ed)
-            self._edge_epoch = self._row_epoch
-            self._edge_scan_cost = self.work - start
-        if not ed:
-            return []
-        for i, d in enumerate(self.d):
-            ed.extend([(z, i, d.hi), (i, z, -d.lo)])
-        self.edges = ed
-        return ed
-
-    def _dist(self, src, rev=False):
-        """Extra cached distances replay the original work; the first eight retain their old behavior."""
-        key = (src, rev)
-        if key in self.graph_cache:
-            return self.graph_cache[key]
-        e = self._edges()
-        n = len(self.d) + 1
-        d = [None] * n
-        d[src] = 0
-        if not e:
-            return d
-        cached = self._graph_extra.get(key)
-        if cached is not None and self.work + cached[1] <= self.limit:
-            self.tick(cached[1])
-            return cached[0].copy()
-        start = self.work
-        arcs = [(v, u, w) for u, v, w in e] if rev else e
-        for k in range(n):
-            changed = False
-            self.tick(len(e))
-            for u, v, w in arcs:
-                du = d[u]
-                if du is None:
-                    continue
-                candidate = du + w
-                dv = d[v]
-                if dv is None or dv > candidate:
-                    d[v] = candidate
-                    changed = True
-            if not changed:
-                break
-        else:
-            self.fail('negative cycle')
-            return d
-        if len(self.graph_cache) < 8:
-            self.graph_cache[key] = d
-        elif n <= 4096:
-            remember(self._graph_extra, key, (d.copy(), self.work - start), 8)
-        return d
+    def _graph_snapshot(self):
+        if self._difference_graph is None:
+            # Retain the former row scan charge even though edges are indexed.
+            self.tick(self._row_cost)
+            edges = tuple(e for group in self._difference_rows.values() for e in group)
+            if edges:
+                self._difference_graph = DifferenceGraph(self.d, edges, self)
+        return self._difference_graph
 
     def _graph(self):
-        z = len(self.d)
-        if not self._edges():
+        graph = self._graph_snapshot()
+        if graph is None:
             return
-        hi = self._dist(z)
-        neglo = self._dist(z, True)
-        if self.conflict:
+        narrowed, bad = graph.bounds()
+        if bad:
+            self.fail("difference graph")
             return
-        for i in range(z):
-            self.set_domain(i, -neglo[i], hi[i], why="difference graph")
+        for i, d in enumerate(narrowed):
+            self.set_domain(i, d.lo, d.hi, why="difference graph")
 
-    def saturate(self):
-        """Explicitly bounded passes/work. An incomplete result remains sound."""
-        self.work = 0
-        self.exhausted = False
-        try:
-            for k in range(self.rounds):
-                old = self.version
-                if self.graph:
-                    self._graph()
-                if self.conflict:
-                    break
-                if self.algebra:
-                    self._algebra()
-                if self.conflict:
-                    break
-                if self.propagate:
-                    for r in list(self.rows.values()):
-                        self._prop(r)
-                        if self.conflict:
-                            break
-                if self.conflict:
-                    break
-                if self.cover:
-                    self._cover()
-                if self.conflict:
-                    break
-                for p in self.primes:
-                    self._modular(p)
-                    if self.conflict:
-                        break
-                if self.conflict:
-                    break
-                if self.finite:
-                    for v in self.distinct:
-                        self._distinct(v)
-                        if self.conflict:
-                            break
-                    if self.conflict:
-                        break
-                    if self.tables:
-                        self._prepare_tables()
-                        for k in range(len(self.tables)):
-                            self._table(k)
-                            if self.conflict:
-                                break
-                        if not self.conflict:
-                            self._table_activity()
-                    if not self.conflict:
-                        for v in self.distinct:
-                            self._matching(v)
-                            if self.conflict:
-                                break
-                if self.conflict or old == self.version:
-                    break
-            else:
-                self.stats["round_limit"] += 1
-        except Exhausted:
-            pass
+    def _visit_row(self, r):
+        self.visit(
+            self._prop,
+            (r, self.finite, self.congruence, self.domain_cap, self.progressions),
+            (i for i, _ in r.a),
+            r,
+        )
+
+    def _visit_table(self, k):
+        members, tuples = self.tables[k]
+        self.visit(self._table, (k, tuples, self.progressions), members, k)
+
+    def _visit_structured(self, relation):
+        members, spec = relation
+        self.visit(self._structured, (members, spec, self.progressions), members, members, spec)
+
+    def _round(self):
+        for enabled, operation in (
+            (self.graph, self._graph),
+            (self.algebra, self._algebra),
+            (self.propagate, lambda: self.each(self._visit_row, list(self.rows.values()))),
+            (self.cover, self._cover),
+        ):
+            if enabled:
+                operation()
+            if self.conflict:
+                return
+        if not self.each(self._modular, self.primes) or not self.finite:
+            return
+        if not self.each(self._distinct, self.distinct):
+            return
+        if self.tables:
+            self._prepare_tables()
+            if not self.each(self._visit_table, range(len(self.tables))):
+                return
+            self._table_activity()
+        if not self.conflict and self.each(self._visit_structured, self.structured):
+            if self.each(self._matching, self.distinct):
+                self.each(self._structured_activity, self.structured)
+
+    def saturate(self, *, work=None, rounds=None):
+        self.run_phase(self._round, work=work, rounds=rounds)
         self.stats["last_work"] = self.work
         return self
 
-    def _bound(self, a):
+    def _bound(self, a, initial=None):
         """Cache only the reduced expression, never the domain-dependent bounds."""
-        mn, mx = interval_bounds(a, self.d, self.rows.get(a))
+        mn, mx = interval_bounds(a, self.d, self.rows.get(a)) if initial is None else initial
         if self.graph and len(a) == 2 and (tuple((v for _, v in a)) == (1, -1)):
             (x, _), (y, _) = a
-            if self._edges():
-                d = self._dist(y)[x]
-                e = self._dist(x)[y]
-                if d is not None:
-                    mx = min(mx, d)
-                if e is not None:
-                    mn = max(mn, -e)
+            graph = self._graph_snapshot()
+            if graph is not None:
+                d, e = graph.distances(y), graph.distances(x)
+                if d is None or e is None:
+                    self.fail("negative cycle")
+                else:
+                    mx, mn = min(mx, d[x]), max(mn, -e[y])
         if self.algebra and self.basis and (len(a) <= self.eq_support):
             if self._query_basis is not self.basis:
                 self._query_basis = self.basis
                 self._query_cache.clear()
             key = (a, self.eq_support, self.eq_bits)
-            cached = self._query_cache.get(key)
-            if cached is not None and self.work + cached[1] <= self.limit:
-                form, cost = cached
-                self.tick(cost)
+            cached = self._query_cache.replay(key, self)
+            if cached is not None:
+                form = cached[0]
             else:
                 start = self.work
                 form = reduce_query(a, self.basis, self.eq_support, self.eq_bits, self.tick)
-                if len(a) <= 128 and self.eq_bits <= 4096 and (form is None or (len(form[0]) <= 128 and form[2].bit_length() <= 4096)):
-                    remember(self._query_cache, key, (form, self.work - start), 512)
+                if (
+                    len(a) <= 128
+                    and self.eq_bits <= 4096
+                    and (form is None or (len(form[0]) <= 128 and form[2].bit_length() <= 4096))
+                ):
+                    self._query_cache.save(key, form, self, start)
             if form is not None:
                 p, c, d = form
                 l, h = self.activity(p)
@@ -901,14 +986,13 @@ Reuse only a completed stable rebuild with the same rows, singleton values and p
             return "INCONSISTENT"
         self.work = 0
         try:
-            if r.lo is not None and r.hi is not None and r.lo > r.hi:
+            if r.impossible:
                 return "FALSE"
-            if not r.a:
-                return "TRUE" if r.holds([]) else "FALSE"
-            answer = classify(r, *interval_bounds(r.a, self.d, self.rows.get(r.a)))
+            initial = interval_bounds(r.a, self.d, self.rows.get(r.a))
+            answer = classify(r, *initial)
             if answer != "UNKNOWN":
                 return answer
-            mn, mx = self._bound(r.a)
+            mn, mx = self._bound(r.a, initial)
             return "INCONSISTENT" if self.conflict else classify(r, mn, mx)
         except Exhausted:
             pass

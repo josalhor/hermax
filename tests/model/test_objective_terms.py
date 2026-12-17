@@ -466,3 +466,43 @@ def test_native_float_term_can_be_reweighted_without_precision():
     m.obj.update(term, weight=1.5)
     assert term.weight == 1.5
     assert m.to_wcnf().wght == [1.5]
+
+
+@pytest.mark.parametrize("tiered", [False, True])
+def test_pending_objective_batch_removes_successful_prefix_once(monkeypatch, tiered):
+    m = Model()
+    x = m.int("x", 0, 2)
+    m &= x == 1
+    obj = m.tier_obj if tiered else m.obj
+    terms = [obj.add(x, weight=w) for w in (2, 3, 5)]
+
+    class NoFrontRemove(list):
+        def remove(self, *args):
+            raise AssertionError("quadratic removal from pending objective list")
+
+    obj._pending_terms = NoFrontRemove(obj._pending_terms)
+    method = "_ensure_tier" if tiered else "_change_lit_weights"
+    original = getattr(type(obj), method)
+    calls = 0
+
+    def fail_second(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("injected batch failure")
+        return original(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(obj), method, fail_second)
+        with pytest.raises(RuntimeError, match="injected batch failure"):
+            m.compile()
+    assert not terms[0]._pending and all(t._pending for t in terms[1:])
+    assert obj._pending_terms == terms[1:]
+    try:
+        r = m.solve()
+        assert r.ok and r.cost == 10
+        obj.update(terms[0], weight=4)
+        assert m.solve().cost == 12
+        assert not obj._pending_terms
+    finally:
+        m.close_incremental()

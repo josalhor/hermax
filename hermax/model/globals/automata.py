@@ -6,8 +6,10 @@ from hermax.internal.operation_cache import _Identity
 
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, _BooleanComposition
-from ..variables import _integer_runs
+from ..variables import _integer_runs, IntVar
 from .common import _group, _integer_items, _or_indicator, _physical_value, _defer_global
+from ..compilation.presolve.native_metadata import GlobalFacts
+from ..compilation.presolve.kernels import Language, Budget, Exhausted, live_layers
 
 
 def _matches(item, labels, repeated):
@@ -41,14 +43,36 @@ def precedence(model, items, values):
         raise TypeError("Precedence values must be integers.")
 
     values = tuple(map(int, values))
-    return _defer_global(model, lambda: _lower_precedence(model, items, values))
+
+    facts = GlobalFacts()
+    if items and len(set(values)) == len(values) and len(items) * len(values) <= 2048:
+        # A rank state records how many first occurrences have happened.
+        # Earlier labels and labels outside the ordering can repeat freely.
+        if sum(x.ub - x.lb + 1 for x in items) <= 2048:
+            alphabet = set(v for x in items for v in range(x.lb, x.ub + 1))
+            if len(alphabet) * (len(values) + 1) <= 2048:
+                ranks = {v: i for i, v in enumerate(values)}
+                transitions = tuple(
+                    (k, v, k + int(ranks.get(v) == k))
+                    for k in range(len(values) + 1)
+                    for v in sorted(alphabet)
+                    if ranks.get(v, -1) <= k
+                )
+                facts = _automaton_facts(items, transitions, 0, set(range(len(values) + 1)))
+        if not facts.relations:
+            # For wide domains retain the native rank relaxation.
+            relations = []
+            for x, rank in zip(items, _precedence_ranks(items, values)):
+                forbidden = set(values[rank:])
+                if forbidden and x.ub - x.lb < 256:
+                    relations.append(
+                        ((x,), tuple((v,) for v in range(x.lb, x.ub + 1) if v not in forbidden))
+                    )
+            facts = GlobalFacts(relations=tuple(relations))
+    return _defer_global(model, lambda: _lower_precedence(model, items, values), facts=facts)
 
 
-def _lower_precedence(model, items, values):
-    items = tuple(map(_physical_value, items))
-    parts = []
-    # At most one new rank can appear per position. Repeated labels
-    # retain the original pairwise interpretation.
+def _precedence_ranks(items, values):
     distinct = len(set(values)) == len(values)
     reachable = []
     rank = 0
@@ -56,6 +80,15 @@ def _lower_precedence(model, items, values):
         if rank < len(values) and x.lb <= values[rank] <= x.ub:
             rank += 1
         reachable.append(rank if distinct else len(values))
+    return reachable
+
+
+def _lower_precedence(model, items, values):
+    items = tuple(map(_physical_value, items))
+    parts = []
+    # At most one new rank can appear per position. Repeated labels
+    # retain the original pairwise interpretation.
+    reachable = _precedence_ranks(items, values)
 
     for target, (a, b) in enumerate(zip(values, values[1:]), 2):
         seen = None
@@ -170,14 +203,21 @@ def regular(model, items, transitions, start, accepting):
             raise TypeError("Transition labels must be integers.")
     transitions = frozenset(transitions)
     accepting = frozenset(accepting)
-    return _defer_global(model, lambda: _lower_regular(model, items, transitions, start, accepting))
+    facts = _automaton_facts(items, transitions, start, accepting)
+
+    language = next((spec for _, spec in facts.relations if isinstance(spec, Language)), None)
+    return _defer_global(
+        model,
+        lambda: _lower_regular(model, items, transitions, start, accepting, language),
+        facts=facts,
+    )
 
 
-def _lower_regular(model, items, transitions, start, accepting):
+def _lower_regular(model, items, transitions, start, accepting, language=None):
     items = tuple(map(_physical_value, items))
     key = (regular, tuple(map(_Identity, items)), transitions, start, accepting)
     parts = model._operation_cache.get_or_create(
-        key, lambda: _regular_roots(model, items, transitions, start, accepting)
+        key, lambda: _regular_roots(model, items, transitions, start, accepting, language)
     )
     circuit = _regular_circuit(model)
     if any(part is False for part in parts):
@@ -200,16 +240,17 @@ def _regular_circuit(model):
     return model._operation_cache.get_or_create(_RegularCircuit, lambda: _RegularCircuit(model))
 
 
-def _regular_roots(model, items, transitions, start, accepting):
+def _regular_layers(items, transitions, start, tick=None):
+    if tick is not None:
+        tick(len(transitions))
     outgoing = {}
     for source, value, target in transitions:
         outgoing.setdefault(source, set()).add((int(value), target))
-    if not items:
-        return () if start in accepting else (False,)
-
     frontier = {start}
     layers = []
     for x in items:
+        if tick is not None:
+            tick(1 + sum(len(outgoing.get(src, ())) for src in frontier))
         layer = [
             (src, label, dst)
             for src in frontier
@@ -217,9 +258,65 @@ def _regular_roots(model, items, transitions, start, accepting):
             if x.lb <= label <= x.ub
         ]
         if not layer:
-            return (False,)
+            return None
         layers.append(layer)
         frontier = {dst for _, _, dst in layer}
+
+    return layers, frontier
+
+
+def _automaton_facts(items, transitions, start, accepting):
+    """Bounded path projections; small languages become exact tuple tables."""
+
+    if not items or not all(type(x) is IntVar and not x._is_view for x in items):
+        return GlobalFacts()
+    meter = Budget(20000)
+    try:
+        graph = _regular_layers(items, transitions, start, meter.tick)
+        if graph is None:
+            return GlobalFacts(relations=(((items[0],), ()),))
+        layers, frontier = graph
+
+        meter.tick(sum(map(len, layers)))
+        supported = live_layers(layers, frontier & accepting)
+        if supported is None:
+            return GlobalFacts(relations=(((items[0],), ()),))
+        if len(items) <= 16:
+            paths = [(start, ())]
+            for edges in supported:
+                outgoing = {}
+                for a, v, b in edges:
+                    outgoing.setdefault(a, []).append((v, b))
+                count = sum(len(outgoing.get(a, ())) for a, _ in paths)
+                if count > 256 or count > meter.limit - meter.work:
+                    break
+                meter.tick(count)
+                paths = [(b, p + (v,)) for a, p in paths for v, b in outgoing.get(a, ())]
+            else:
+                return GlobalFacts(relations=((items, tuple(sorted({p for _, p in paths}))),))
+        return GlobalFacts(relations=((items, Language(supported, start, frozenset(accepting))),))
+    except Exhausted:
+        return GlobalFacts()
+
+
+def _regular_roots(model, items, transitions, start, accepting, language=None):
+    if not items:
+        return () if start in accepting else (False,)
+    if language is None:
+        graph = _regular_layers(items, transitions, start)
+        if graph is None:
+            return (False,)
+        layers, frontier = graph
+    else:
+        # Semantic facts already contain all live edges in the declared
+        # domains. The physical domains only narrow. Reuse that graph and
+        # trim any newly excluded labels; the two quotient passes below
+        # remove dead prefixes and suffixes.
+        layers = [
+            tuple((a, v, b) for a, v, b in layer if x.lb <= v <= x.ub)
+            for x, layer in zip(items, language.layers)
+        ]
+        frontier = {b for _, _, b in layers[-1]}
 
     # The first pass also trims dead ends. The second merges equal prefixes
     # and restores the original direction. Both boundaries now have ID zero.
@@ -292,7 +389,12 @@ def mdd(model, items, transitions, start):
     terminal = next(iter(frontier))
     if not items:
         return ClauseGroup(model, [])
-    return _defer_global(model, lambda: _lower_mdd(model, items, edges, levels, start, terminal))
+    transitions = tuple((a, v, b) for a, outgoing in edges.items() for v, b in outgoing.items())
+    return _defer_global(
+        model,
+        lambda: _lower_mdd(model, items, edges, levels, start, terminal),
+        facts=_automaton_facts(items, transitions, start, {terminal}),
+    )
 
 
 def _lower_mdd(model, items, edges, levels, start, terminal):

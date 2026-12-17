@@ -3,12 +3,31 @@
 No facts are learned here. The caller owns domain provenance and determines
 which witnesses are admissible, especially when deleting constraints.
 """
+
 from collections import defaultdict, deque
 from math import lcm
 from itertools import chain
 from fractions import Fraction
 
-from .kernels import Budget, Exhausted, activity, coeff, covers_bounds, intersect_bounds, bounded_equality, learn_equality, comparison_bounds, eliminate
+from .kernels import (
+    Budget,
+    Exhausted,
+    activity,
+    coeff,
+    covers_bounds,
+    intersect_bounds,
+    bounded_equality,
+    learn_equality,
+    comparison_bounds,
+    eliminate,
+    subtract_terms,
+    reduce_query,
+    Activity,
+    table_columns,
+    project_tuple,
+    Incidence,
+)
+from .rows import Row, record_row, range_bounds
 
 
 def interval_bounds(terms, domains, known=None):
@@ -20,7 +39,7 @@ def classify(row, lo, hi):
     """Classify a query from certified activity bounds."""
     if lo > hi:
         return "INCONSISTENT"
-    if row.lo is not None and row.hi is not None and row.lo > row.hi:
+    if row.impossible:
         return "FALSE"
     if (row.lo is not None and hi < row.lo) or (row.hi is not None and lo > row.hi):
         return "FALSE"
@@ -29,7 +48,7 @@ def classify(row, lo, hi):
 
 def simplify_affine(terms, domains, op, rhs):
     """Exact local cofactor under declared domains; no inferred premises."""
-    from .engine import Row
+
     lo, hi = activity(terms, domains)
     lower, upper = comparison_bounds(op, rhs)
     answer = classify(Row(terms, lower, upper), lo, hi)
@@ -37,13 +56,15 @@ def simplify_affine(terms, domains, op, rhs):
         return (answer == "TRUE") != (op == "!=")
     if op in ("==", "!="):
         return None
-    sign, demand = (1, lower-lo) if lower is not None else (-1, hi-upper)
+    sign, demand = (1, lower - lo) if lower is not None else (-1, hi - upper)
     if not any(domains[i].size > 1 and abs(a) > demand for i, a in terms):
         return None
-    reduced = tuple((i, (min(abs(a), demand) * (1 if a > 0 else -1)
-                         if domains[i].size > 1 else a)) for i, a in terms)
-    base = activity(((i, sign*a) for i, a in reduced), domains)[0]
-    return reduced, ">=" if sign == 1 else "<=", sign*(base+demand)
+    reduced = tuple(
+        (i, (min(abs(a), demand) * (1 if a > 0 else -1) if domains[i].size > 1 else a))
+        for i, a in terms
+    )
+    base = activity(((i, sign * a) for i, a in reduced), domains)[0]
+    return reduced, ">=" if sign == 1 else "<=", sign * (base + demand)
 
 
 def substitute_rows(rows, history, widths, *, work=30000):
@@ -54,14 +75,16 @@ def substitute_rows(rows, history, widths, *, work=30000):
     None marks an excluded row. Widths are an encoding-cost heuristic, not
     a premise. Never introduce a column absent from the original row.
     """
-    from .engine import Row
+
     meter = Budget(work)
     prior = defaultdict(lambda: deque(maxlen=8))
 
     def cost(r):
-        return (sum(widths[i]*abs(a) for i, a in r.a),
-                sum(widths[i] for i, a in r.a),
-                max((abs(a) for _, a in r.a), default=0))
+        return (
+            sum(widths[i] * abs(a) for i, a in r.a),
+            sum(widths[i] for i, a in r.a),
+            max((abs(a) for _, a in r.a), default=0),
+        )
 
     for k, original in enumerate(rows):
         if not meter.charge(1):
@@ -80,15 +103,22 @@ def substitute_rows(rows, history, widths, *, work=30000):
                         if (q, i) in seen:
                             continue
                         seen.add((q, i))
-                        if not q.eq or not 1 <= len(q.a) <= 16 or not all(j in support for j, _ in q.a):
+                        if (
+                            not q.eq
+                            or not 1 <= len(q.a) <= 16
+                            or not all(j in support for j, _ in q.a)
+                        ):
                             continue
-                        meter.tick(len(q.a)+len(original.a))
+                        meter.tick(len(q.a) + len(original.a))
                         b = dict(q.a).get(i)
                         if not b:
                             continue
                         candidate = eliminate(Row, original, q, a, b)
-                        if (candidate.lo is not None and candidate.hi is not None
-                                and not candidate.eq):
+                        if (
+                            candidate.lo is not None
+                            and candidate.hi is not None
+                            and not candidate.eq
+                        ):
                             continue
                         c = cost(candidate)
                         if c[0] < best[0] and c[1] <= best[1] and c[2] <= best[2]:
@@ -133,6 +163,7 @@ class WitnessBounds(Budget):
     so a removed row never witnesses later deletion. Budget exhaustion returns
     the best complete bound, or None if even the box query cannot be charged.
     """
+
     def __init__(self, domains, *, budget=20000):
         self.domains = domains
         super().__init__(budget)
@@ -178,14 +209,8 @@ class WitnessBounds(Budget):
                         return
                     self.work += charge
                     residual = dict(a)
-                    cancels = True
-                    for p, q in w:
-                        z = residual.get(p, 0) - factor * q
-                        if z:
-                            residual[p] = z
-                            cancels = False
-                        else:
-                            residual.pop(p, None)
+                    subtract_terms(residual, w, factor)
+                    cancels = all(p not in residual for p, _ in w)
                     constant = offset + factor * d
                     value = activity(residual.items(), self.domains)[0] + constant
                     yield value, residual, constant, w if cancels else None
@@ -221,7 +246,6 @@ class WitnessBounds(Budget):
             best = max(best, box + gain)
         return best
 
-
     def bounds(self, terms, *, admissible=lambda token: True):
         """Certified lower/upper bounds; None denotes an unattempted side."""
         terms = coeff(terms)
@@ -231,15 +255,14 @@ class WitnessBounds(Budget):
 
     def implies_lower(self, terms, rhs, *, admissible=lambda token: True):
         # Integral activity permits exact rounding of fractional certificates.
-        bound = self.lower_bound(terms, goal=rhs-1, admissible=admissible)
-        return bound is not None and bound > rhs-1
+        bound = self.lower_bound(terms, goal=rhs - 1, admissible=admissible)
+        return bound is not None and bound > rhs - 1
 
 
 def project_equalities(
     rows, internal, *, work_limit=400000, support_cap=128, bits=128, output_cap=16
 ):
     """Dual row-space projection; return each equation and its certificate."""
-    from .engine import Row
 
     internal = set(internal)
     if not internal:
@@ -262,8 +285,7 @@ def project_equalities(
 
     try:
         for i, c in sorted(columns.items(), key=lambda z: (len(z[1]), z[0])):
-            if learn_equality(Row, Row.make(c, 0, 0), basis,
-                              support_cap, bits, meter.tick) is None:
+            if learn_equality(Row, Row.make(c, 0, 0), basis, support_cap, bits, meter.tick) is None:
                 skipped += 1
     except Exhausted:
         return [], dict(work=meter.work, exhausted=True, skipped=skipped)
@@ -313,51 +335,175 @@ def project_equalities(
     return out, dict(work=meter.work, exhausted=False, skipped=skipped, free=len(free))
 
 
+def relation_implies(source, target, tick):
+    xs, allowed = source
+    ys, wanted = target
+    tick(1 + len(xs) + len(ys))
+    if allowed is not None and not isinstance(allowed, tuple):
+        return False
+    if wanted is not None and not isinstance(wanted, tuple):
+        return False
+    if len(set(xs)) != len(xs) or len(set(ys)) != len(ys):
+        return False
+    if not set(ys).issubset(xs):
+        return False
+    if allowed is None:
+        return wanted is None
+    tick(len(xs) * len(allowed) + len(ys) * (len(wanted) if wanted is not None else 0))
+    columns = table_columns(xs, ys)
+    projected = (project_tuple(t, columns) for t in allowed)
+    if wanted is None:
+        return all(len(set(t)) == len(t) for t in projected)
+    support = set(wanted)
+    return all(t in support for t in projected)
+
+
+class AffineWitness:
+    """Append-only exact affine certificates, with optional read-only history."""
+
+    def __init__(self, meter, support=128, bits=256, prior_ranges=None):
+        self.meter = meter
+        self.support, self.bits = support, bits
+        self.prior_ranges = prior_ranges or {}
+        self.ranges, self.basis = {}, {}
+
+    def add(self, r, *, skip_implied=False):
+        residual = None
+        if r.eq and bounded_equality(r, self.support, self.bits):
+            residual = learn_equality(Row, r, self.basis, self.support, self.bits, self.meter.tick)
+        if (
+            skip_implied
+            and residual is not None
+            and residual.eq
+            and not residual.a
+            and residual.lo == 0
+        ):
+            return True
+        record_row(self.ranges, r)
+        return False
+
+    def covers(self, r):
+        return covers_bounds(*range_bounds(self.ranges, r.a, self.prior_ranges), r.lo, r.hi)
+
+    def implies(self, r, *, retain=False, indexes=()):
+        if self.covers(r):
+            return True
+        if self.basis and len(r.a) <= self.support:
+            if retain and r.eq and bounded_equality(r, self.support, self.bits):
+                # Preserve the forward basis's original pivot priority.
+                return self.add(r, skip_implied=True)
+            form = reduce_query(r.a, self.basis, self.support, self.bits, self.meter.tick)
+            if form is not None:
+                p, c, d = form
+                residual = Row.make(
+                    p,
+                    None if r.lo is None else d * r.lo - c,
+                    None if r.hi is None else d * r.hi - c,
+                )
+                if residual.holds([]) if not residual.a else self.covers(residual):
+                    return True
+                if residual.a != r.a and relation_covers(residual, indexes, self.meter):
+                    return True
+        if relation_covers(r, indexes, self.meter):
+            return True
+        if retain:
+            self.add(r)
+        return False
+
+
+def relation_covers(row, indexes, meter):
+    """Reuse correlated activity with only explicitly retained relations."""
+    if not indexes or not row.a:
+        return False
+    activity = Activity(row)
+    for index in indexes:
+        activity.tables(index.items, index.by_atom, meter.tick, proof=row)
+        if activity.certifies(row):
+            return True
+    return False
+
+
+def subsume_globals(candidates, committed, work=20000, *, prior_ranges=None, entries=()):
+    """Only complete targets may be removed; witnesses remain enforced.
+
+    Non-exact globals are protected and considered first. Among exact
+    relations prefer larger scopes, affine structure, and smaller tables.
+    """
+
+    def priority(item):
+        _, exact, rows, rs = item
+        size = len({i for r in rows for i, _ in r.a} | {i for xs, _ in rs for i in xs})
+        tuples = sum(len(p) for _, p in rs if p is not None)
+        return exact, -size, -len(rows), all(p is None for _, p in rs), tuples
+
+    retained = Incidence()
+    meter = Budget(work)
+    affine = AffineWitness(meter, prior_ranges=prior_ranges)
+    dropped, arithmetic, selected = [], [], []
+    for item in candidates:
+        _, _, rows, rs = item
+        if not meter.charge(1 + sum(len(r.a) for r in rows) + sum(len(xs) for xs, _ in rs)):
+            break
+        selected.append(item)
+    try:
+        for pos, exact, rows, rs in sorted(selected, key=priority):
+            meter.tick(1 + sum(len(xs) for xs, _ in rs) + sum(1 + len(r.a) for r in rows))
+            if (
+                exact
+                and (rows or rs)
+                and all(affine.implies(r, indexes=(committed, retained)) for r in rows)
+                and all(
+                    any(
+                        relation_implies(q, r, meter.tick)
+                        for index in (committed, retained)
+                        for q in index.incident(r[0][0])
+                    )
+                    for r in rs
+                )
+            ):
+                dropped.append(pos)
+            else:
+                for r in rows:
+                    affine.add(r)
+                for r in rs:
+                    if r[1] is None or isinstance(r[1], tuple):
+                        meter.tick(len(r[0]) * (1 + (0 if r[1] is None else len(r[1]))))
+                        retained.add(r, r[0])
+        # No uncommitted arithmetic participates in the CP deletion proofs.
+        # Reuse the retained CP basis, without historical ranges, for the
+        # reverse direction: prefer the richer CP enforcement.
+        affine.prior_ranges = {}
+        if affine.ranges or retained.items:
+            for k, e in enumerate(entries):
+                meter.tick(1 + len(e.row.a))
+                if e.hard and not e.label and affine.implies(e.row, indexes=(retained,)):
+                    arithmetic.append(k)
+    except Exhausted:
+        pass
+    return dropped, arithmetic, meter.work
+
+
 def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
     """Only matching ranges and exact equality span of retained rows."""
-    from .engine import Row, range_bounds, record_row
-
     mask = list(keep)
-    ranges = {}
-    basis = {}
     meter = Budget(budget)
+    witness = AffineWitness(meter, support, bits)
     skips = 0
-
-    def reduce(r):
-        if not r.eq or not bounded_equality(r, support, bits):
-            return None
-        return learn_equality(Row, r, basis, support, bits, meter.tick)
-
     try:
         for e in history:
             meter.tick(1 + len(e.row.a))
             if e.hard:
-                reduce(e.row)
-                record_row(ranges, e.row)
-
-        # Labeled/native and direct-order rows are protected by this pass.
+                witness.add(e.row)
         for k, e in enumerate(entries):
             meter.tick(1 + len(e.row.a))
             if mask[k] and e.hard and (e.order or e.label):
-                reduce(e.row)
-                record_row(ranges, e.row)
-
-        # Only previously retained witnesses can justify removing a row.
+                witness.add(e.row)
         for k, e in enumerate(entries):
             meter.tick(1 + len(e.row.a))
-            if not mask[k] or not e.hard or e.order or e.label:
-                continue
-            r = e.row
-            if covers_bounds(*range_bounds(ranges, r.a), r.lo, r.hi):
-                mask[k] = False
-                skips += 1
-                continue
-            residual = reduce(r)
-            if residual is not None and residual.eq and not residual.a and residual.lo == 0:
-                mask[k] = False
-                skips += 1
-                continue
-            record_row(ranges, r)
+            if mask[k] and e.hard and not (e.order or e.label):
+                if witness.implies(e.row, retain=True):
+                    mask[k] = False
+                    skips += 1
     except Exhausted:
         pass
     return tuple(mask), dict(
@@ -378,13 +524,15 @@ def prune_inequalities(entries, keep, history, domains, *, budget=20000):
         for k, e in enumerate(batch):
             if not query.charge(1):
                 return finish()
-            if not e.hard or (not prior and (not mask[k] or e.label not in ("", "native_deferred_pb"))):
+            if not e.hard or (
+                not prior and (not mask[k] or e.label not in ("", "native_deferred_pb"))
+            ):
                 continue
             if not query.add(e.row, None if prior else k):
                 return finish()
 
     # Each step preserves the conjunction. Removed rows cannot witness deletion.
-    for k in range(len(entries)-1, -1, -1):
+    for k in range(len(entries) - 1, -1, -1):
         if not query.charge(1):
             break
         e = entries[k]

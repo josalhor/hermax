@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from .planner import edge
+from .kernels import order_window, ladder_implications
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,14 +37,4 @@ def order_rows(row, ladders, effective=None):
     dx, dy = effective.get(v), effective.get(u)
     a, b = (x.lb, x.ub) if dx is None else (dx.lo, dx.hi)
     c, d = (y.lb, y.ub) if dy is None else (dy.lo, dy.hi)
-    if b <= c + w:
-        return
-    if a > d + w:
-        yield ()
-        return
-    if a > c + w:
-        yield (y.threshold(a - w),)
-    for k in range(max(a, c + w) + 1, min(b, d + w) + 1):
-        yield (-x.threshold(k), y.threshold(k - w))
-    if b > d + w:
-        yield (-x.threshold(d + w + 1),)
+    yield from ladder_implications(order_window(a, b, c, d, w), x.threshold, y.threshold, w)
