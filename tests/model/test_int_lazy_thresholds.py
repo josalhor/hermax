@@ -222,3 +222,49 @@ def test_integer_declared_after_incremental_backend_reserves_auxiliary_ids():
     result = model.solve(incremental=True, backend="maxsat")
     assert result.ok
     assert result[value] == 1
+
+
+def test_threshold_owner_get_handles_misses_without_mapping_exceptions(monkeypatch):
+    from hermax.model.integer.thresholds import ThresholdOwners
+
+    m = Model()
+    a = m.bool("a")
+    x = m.int("x", -1, 2)
+    b = m.bool("b")
+    owners = m._intvar_threshold_owner_by_litid
+    start = x._threshold_lits.start
+    with pytest.raises(KeyError):
+        owners[a.id]
+    with pytest.raises(KeyError):
+        owners[b.id]
+
+    def reject(*args):
+        raise AssertionError("used exception-based mapping lookup")
+
+    monkeypatch.setattr(ThresholdOwners, "__getitem__", reject)
+    marker = object()
+    assert owners.get(a.id, marker) is marker
+    assert owners.get(b.id) is None
+    assert owners.get("bad", marker) is marker
+    for i in range(3):
+        owner, offset = owners.get(start + i)
+        assert owner is x and offset == i
+
+
+def test_reserved_ladder_pbexpr_skips_redundant_duplicate_collapse(monkeypatch):
+    from hermax.model.expressions import PBExpr
+
+    m = Model()
+    x = m.int("x", -5, 5)
+
+    def reject(*args):
+        raise AssertionError("collapsed distinct reserved ladder IDs")
+
+    monkeypatch.setattr(PBExpr, "_collapse_terms", reject)
+    expression = x._as_pbexpr()
+    assert expression.constant == -5
+    assert expression._collapsed
+    assert [(t.literal.id, t.coefficient) for t in expression.terms] == [
+        (x._threshold_lits.start + i, 1) for i in range(10)
+    ]
+    assert expression._literal_ceiling == x._threshold_lits.start + 9

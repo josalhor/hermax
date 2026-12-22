@@ -73,7 +73,9 @@ class ThresholdOwners(Mapping[int, tuple["IntVar", int]]):
         self._owners.append(owner)
         self._count += len(bits)
 
-    def __getitem__(self, key: int) -> tuple[IntVar, int]:
+    def get(self, key, default=None):
+        # Mapping.get otherwise raises and catches KeyError on every miss,
+        # including ordinary Boolean and binary integer literals.
         if isinstance(key, int):
             index = bisect_right(self._starts, key) - 1
             if index >= 0:
@@ -81,7 +83,13 @@ class ThresholdOwners(Mapping[int, tuple["IntVar", int]]):
                 offset = key - self._starts[index]
                 if offset < len(owner._threshold_lits):
                     return owner, offset
-        raise KeyError(key)
+        return default
+
+    def __getitem__(self, key: int) -> tuple[IntVar, int]:
+        result = self.get(key)
+        if result is None:
+            raise KeyError(key)
+        return result
 
     def __contains__(self, key: object) -> bool:
         if not isinstance(key, int):

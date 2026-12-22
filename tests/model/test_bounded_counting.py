@@ -221,3 +221,52 @@ def test_paired_atmost_two_preserves_signed_input_propagation():
             ok, propagated = solver.propagate(assumptions=[i, j])
             assert ok and {-k for k in ids if k not in (i, j)} <= set(propagated)
         assert not solver.solve(assumptions=ids[:3])
+
+
+@pytest.mark.parametrize("pattern", [(1, 2, 3, 4, 5), (1, -2, 1, 3, -3, 4)])
+@pytest.mark.parametrize("thresholds", [(1,), (2,), (1, 2), (2, 3, 4), (4, 5), ()])
+@pytest.mark.parametrize("shared", [False, True])
+def test_packed_count_preserves_rows_and_outputs(pattern, thresholds, shared):
+    from hermax.internal._clause_storage import ClauseStorage
+    from hermax.model.compilation.counting import count_thresholds
+
+    results = []
+    for packed in (False, True):
+        m = Model()
+        bits = [m.bool() for _ in range(max(map(abs, pattern)))]
+        inputs = [bits[abs(i) - 1] if i > 0 else ~bits[abs(i) - 1] for i in pattern]
+        clauses, outputs = count_thresholds(m, inputs, thresholds, shared=shared, packed=packed)
+        if packed:
+            assert isinstance(clauses, ClauseStorage)
+        rows = [tuple(row) if packed else row.dimacs for row in clauses]
+        m._hard.extend(clauses)
+        m.compile()
+        results.append(
+            (
+                rows,
+                list(map(tuple, m._hard)),
+                m._top_id(),
+                {k: v if isinstance(v, bool) else m._lit_to_dimacs(v) for k, v in outputs.items()},
+            )
+        )
+    assert results[0] == results[1]
+
+
+def test_local_packed_count_never_constructs_clause_wrappers(monkeypatch):
+    from hermax.model.expressions import Clause
+    from hermax.model.compilation.counting import count_thresholds
+    from hermax.internal._clause_storage import ClauseStorage
+
+    m = Model()
+    bits = [m.bool() for _ in range(32)]
+
+    def no_wrapper(*args, **kwargs):
+        raise AssertionError("constructed a temporary Clause")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Clause, "_from_dimacs_trusted", no_wrapper)
+        patch.setattr(Clause, "__init__", no_wrapper)
+        clauses, outputs = count_thresholds(m, bits, [24, 25], packed=True)
+    assert isinstance(clauses, ClauseStorage)
+    assert len(clauses) > 0
+    assert set(outputs) == {24, 25}

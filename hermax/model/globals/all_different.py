@@ -1,4 +1,4 @@
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from ..compilation.presolve.kernels import filter_domains, matching_filter as _matching_filter
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -119,19 +119,22 @@ def integer_pairwise_rows(model, items):
             for lo, hi in common:
                 for value in range(lo, hi + 1):
                     rows.append(
-                        tuple(
-                            -model._lit_to_dimacs(atom)
-                            for x in (left, right)
-                            for atom in x._exact_value_atoms(value)
-                        )
+                        tuple(-dim for x in (left, right) for dim in x._exact_value_dims(value))
                     )
     return rows
+
+
+def _intersects_values(ordered, lo, hi):
+    """Whether sorted values intersect a closed integer interval."""
+    pos = bisect_left(ordered, lo)
+    return pos < len(ordered) and ordered[pos] <= hi
 
 
 def _supported_intervals(items, excluded=()):
     """Match blocks of interchangeable values without expanding integer domains."""
     bounds = [(x.lb, x.ub) for x in items]
-    if all(hi - lo + 1 >= len(items) or any(lo <= v <= hi for v in excluded) for lo, hi in bounds):
+    ordered = sorted(excluded)
+    if all(hi - lo + 1 >= len(items) or _intersects_values(ordered, lo, hi) for lo, hi in bounds):
         return [[pair] for pair in bounds]
     if all(pair == bounds[0] for pair in bounds):
         return None

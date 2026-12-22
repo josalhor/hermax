@@ -389,3 +389,61 @@ def test_inspected_nested_group_keeps_deferred_predicate_dependencies(
                     assert result.ok == ((hv and expected) if via_definition else hv == expected)
     finally:
         m.close_incremental()
+
+
+@pytest.mark.parametrize("threshold", [None, 2])
+@pytest.mark.parametrize("preprocessing", [False, True])
+@pytest.mark.parametrize("kind", ["table", "xor", "xor_many", "ite", "circuit"])
+@pytest.mark.parametrize("mode", ["hard", "iff", "negated", "soft"])
+def test_boolean_globals_keep_deferred_predicates_after_compile(
+    threshold, preprocessing, kind, mode
+):
+    m = Model()
+    m.set_integer_binary_threshold(threshold)
+    x = m.int("x", 0, 10)
+    m &= x >= 3
+    m &= x <= 7
+    m.prepare()
+    m.set_preprocessing(preprocessing)
+    p = x == 4
+    g, h = m.bool("g"), m.bool("h")
+    fixed = []
+    if kind == "table":
+        c = m.table([p, g], allowed=[(1, 1)])
+    elif kind == "xor":
+        c = m.xor([p, g])
+    elif kind == "xor_many":
+        a, b, d = m.bool("a"), m.bool("b"), m.bool("d")
+        c = m.xor([p, g, a, b, d])
+        fixed = [a, ~b, d]
+    elif kind == "ite":
+        c = m.ite(p, g, False)
+    else:
+        c = m.circuit_arcs([(0, 1, p), (1, 0, g)])
+    assert p.id not in m._realized_literal_defs
+    if mode == "hard":
+        m &= c
+    elif mode == "iff":
+        m &= c.iff(h)
+    elif mode == "negated":
+        m &= ~c
+    else:
+        with pytest.warns(FutureWarning):
+            m.obj.add_soft(c, weight=2)
+    assert p.id not in m._realized_literal_defs
+    try:
+        for value in range(3, 8):
+            for gv in (False, True):
+                expected = (value == 4) != gv if kind.startswith("xor") else (value == 4) and gv
+                for hv in (False, True):
+                    result = m.solve(
+                        assumptions=[x == value, g if gv else ~g, h if hv else ~h, *fixed]
+                    )
+                    if mode == "soft":
+                        assert result.ok and result.cost == 2 * (not expected)
+                    elif mode == "iff":
+                        assert result.ok == (expected == hv)
+                    else:
+                        assert result.ok == (expected if mode == "hard" else not expected)
+    finally:
+        m.close_incremental()

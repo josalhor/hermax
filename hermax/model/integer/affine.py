@@ -61,6 +61,18 @@ def extract_integer_sum(model: "Model", expr: "PBExpr") -> IntegerSum | None:
     overlapping = False
     for owner, coefficients in owners.values():
         width = owner.ub - owner.lb
+        bits = owner._threshold_lits
+        # A complete uniform ladder has no residual coefficients. Remove
+        # its known reserved IDs without walking the literal wrappers again.
+        if (
+            isinstance(bits, ThresholdLiterals)
+            and len(bits) == width == len(coefficients)
+            and coefficients.count(coefficients[0]) == width
+        ):
+            items.append((owner, coefficients[0]))
+            for lit_id in range(bits.start, bits.start + width):
+                del terms[lit_id]
+            continue
         frequencies = Counter(coefficients)
         frequencies[0] += width - len(coefficients)
         base, count = max(frequencies.items(), key=lambda pair: pair[1])

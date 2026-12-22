@@ -152,3 +152,33 @@ def test_recognizer_decomposition_matches_original_expression_without_model_muta
                 )
                 assert recovered == original
     assert recognized > 20
+
+
+def test_complete_uniform_ladder_extraction_does_not_revisit_literals(monkeypatch):
+    from hermax.model import PBExpr, Term
+    from hermax.model.integer.affine import extract_integer_sum
+    from hermax.model.integer.thresholds import ThresholdLiterals
+
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x, y = m.int("x", -10, 90), m.int("y", 3, 43)
+    flag = m.bool("flag")
+    m.compile()
+    expr = PBExpr(
+        m,
+        [Term(3, lit) for lit in x._threshold_lits]
+        + [Term(-2, lit) for lit in y._threshold_lits]
+        + [Term(7, flag)],
+        11,
+    )
+
+    def reject(*args):
+        raise AssertionError("revisited a complete ladder literal")
+
+    monkeypatch.setattr(ThresholdLiterals, "__getitem__", reject)
+    result = extract_integer_sum(m, expr)
+    assert result.items[0][0] is x and result.items[0][1] == 3
+    assert result.items[1][0] is y and result.items[1][1] == -2
+    assert result.items[2][1] == 7
+    assert result.items[2][0]._threshold_lits[0] is flag
+    assert result.constant == 11 and not result.overlapping

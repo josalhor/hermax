@@ -100,14 +100,15 @@ def substitute_rows(rows, history, widths, *, work=30000):
                 for i, a in original.a:
                     for q in chain(prior[i], history(i)):
                         meter.tick(1)
+                        # Rejected witnesses need no deduplication. In
+                        # particular, hashing a large row before this size
+                        # check defeats the bounded incidence walk.
+                        if not q.eq or not 1 <= len(q.a) <= 16:
+                            continue
                         if (q, i) in seen:
                             continue
                         seen.add((q, i))
-                        if (
-                            not q.eq
-                            or not 1 <= len(q.a) <= 16
-                            or not all(j in support for j, _ in q.a)
-                        ):
+                        if not all(j in support for j, _ in q.a):
                             continue
                         meter.tick(len(q.a) + len(original.a))
                         b = dict(q.a).get(i)

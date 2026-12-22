@@ -33,7 +33,9 @@ def parity(model, literals):
             ),
         )
 
-    return _BooleanComposition(model, lambda: build(True), lambda: build(False))
+    result = _BooleanComposition(model, lambda: build(True), lambda: build(False))
+    result._semantic_deferred = model._definitions.requires_compilation(lit.id for lit in inputs)
+    return result
 
 
 def if_then_else(model, condition, if_true, if_false):
@@ -74,6 +76,10 @@ def if_then_else(model, condition, if_true, if_false):
             )
         return _flatten(model, parts)
 
-    return _BooleanComposition(
+    result = _BooleanComposition(
         model, lambda: build(True), lambda: build(False), iff_builder=equivalence
     )
+    result._semantic_deferred = model._definitions.requires_compilation(
+        lit.id for lit in (condition, if_true, if_false) if isinstance(lit, Literal)
+    )
+    return result

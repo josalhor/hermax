@@ -279,3 +279,17 @@ class SharedEqualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oversized_substitution_witness_is_rejected_before_hashing():
+    class NoHash(tuple):
+        def __hash__(self):
+            raise AssertionError("hashed an oversized substitution witness")
+
+    oversized = Row(NoHash((i, 1) for i in range(1000)), 0, 0)
+    witness = Row.make({0: 1, 1: 1}, lo=2, hi=2)
+    row = Row.make({0: 2, 1: 2, 2: 1}, hi=5)
+    widths = {0: 4, 1: 4, 2: 4}
+    expected = list(substitute_rows((row,), lambda _: (witness,), widths))
+    assert expected
+    assert list(substitute_rows((row,), lambda _: (oversized, witness), widths)) == expected

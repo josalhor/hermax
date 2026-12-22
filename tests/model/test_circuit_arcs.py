@@ -7,6 +7,14 @@ from hermax.model import Model
 from hermax.model.globals.all_different import filter_domains
 from hermax.model.globals.circuit_arc import circuit_arcs, encoding
 from hermax.model.globals.circuit_arc.preprocess import prepare_circuit
+from hermax.model.globals.circuit_arc.adaptive import CEPlan, ce_path_estimate
+from hermax.model.globals.circuit_arc.subtours import (
+    Plan,
+    _boundary_index,
+    _component_boundary,
+    _CircuitArcClauseBuilder,
+    _ce,
+)
 
 
 def _is_tour(nodes, selected):
@@ -401,3 +409,76 @@ def test_unknown_subtour_strategy_is_rejected_even_for_a_forced_tour(strategy):
     model = Model()
     with pytest.raises(ValueError, match="Unknown subtour strategy"):
         circuit_arcs(model, [(0, 1, True), (1, 0, True)], subtour_strategy=strategy)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_ce_boundary_cost_counts_multiplicity_and_constants(reverse):
+    steps = [
+        (None, (), ((0, 0, 1),)),
+        (0, (0, 1, 2, 3), ((0, 1, True), (1, 2, 1), (2, 0, -1), (2, 3, 5))),
+        (2, (1, 2, 3), ((1, 2, 1), (2, 3, 5), (3, 1, True))),
+        (None, (1, 3), ((1, 3, 8), (3, 1, 9))),
+    ]
+    schedule = CEPlan(steps, 5, 9, 20)
+    entries = [(0, True), (0, 1), (1, False), (2, -3), (2, -3), (9, 7)]
+    exits = [(0, False), (1, 1), (2, True), (3, -1)]
+    a, c, l = schedule.auxiliaries, schedule.clauses, schedule.literals
+    for anchor, group, edges in steps:
+        if anchor is None:
+            continue
+        for u, v, gate in edges:
+            if reverse and u != anchor and v != anchor:
+                c += 1
+                l += 2 + int(gate is not True)
+        for u, gate in (*entries, *exits):
+            if u in group and gate is not False:
+                count = len(group) - 1 if u == anchor else 1
+                c += count
+                l += count * (1 + int(gate is not True))
+    assert ce_path_estimate(schedule, entries, exits, reverse=reverse) == (a, c, l)
+
+
+def test_virtual_clause_plan_streams_noncontiguous_auxiliary_ids():
+    plan = Plan("test", [(1, -3, 4), (), (-4, 5), (2,)], 3, 5, 6)
+    fresh_ids = iter((17, 91))
+    stream = plan.iter_materialized(lambda: next(fresh_ids))
+    assert iter(stream) is stream
+    assert list(stream) == [(1, -3, 17), (), (-17, 91), (2,)]
+    assert plan.rows == [(1, -3, 4), (), (-4, 5), (2,)]
+
+
+def test_sparse_boundary_index_preserves_order_and_multiplicity():
+    boundary = [(i % 20, i + 1) for i in range(100)]
+    boundary[7] = (1, True)
+    boundary[9] = (1, False)
+    boundary[11] = (1, 1)
+    boundary[13] = (1, 1)
+    for vertices in ((5, 1), tuple(range(20)), (100,)):
+        relevant = lambda rows: [(u, g) for u, g in rows if u in vertices and g is not False]
+        assert relevant(
+            _component_boundary(boundary, _boundary_index(boundary), vertices)
+        ) == relevant(boundary)
+
+
+def test_sparse_ce_emits_boundary_rows_in_original_order():
+    steps = [(0, (0, 1, 2), ((0, 1, 2), (1, 2, 3), (2, 0, 4)))]
+    schedule = CEPlan(steps, 2, 3, 7)
+    entries = [(u, 5) for u in range(3, 30)] + [(2, 1), (0, True), (1, False), (2, 1), (1, -5)]
+    exits = [(u, 5) for u in range(3, 30)] + [(1, 2), (0, -3), (2, True)]
+    builder = _CircuitArcClauseBuilder(10)
+    _ce(builder, schedule, entries, exits, path=True)
+    assert builder.rows == [
+        (-2, 11),
+        (-3, -11, 12),
+        (-3, 11, -12),
+        (-4, -12),
+        (-1, -12),
+        (11,),
+        (12,),
+        (-1, -12),
+        (5, -11),
+        (-2, 11),
+        (3, -11),
+        (3, -12),
+        (12,),
+    ]

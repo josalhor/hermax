@@ -4,7 +4,7 @@ from numbers import Integral
 
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, _BooleanComposition
-from .all_different import _supported_intervals, _intersections, filter_domains
+from .all_different import _supported_intervals, _intersections, _intersects_values, filter_domains
 from .common import (
     _and_indicator,
     _defined,
@@ -157,11 +157,12 @@ def all_different_except(model, items, excluded=(0,)):
     excluded = frozenset(map(int, excluded))
 
     # Values outside the declared domain cannot activate the exception.
-    mandatory = tuple(x for x in items if not any(x.lb <= v <= x.ub for v in excluded))
+    ordered = sorted(excluded)
+    mandatory = tuple(x for x in items if not _intersects_values(ordered, x.lb, x.ub))
 
     relations = ((mandatory, None),) if len(mandatory) >= 2 else ()
     if len(mandatory) < len(items) and len(items) <= 64:
-        relations += ((items, Cardinality(tuple(sorted(excluded)), counted=False)),)
+        relations += ((items, Cardinality(tuple(ordered), counted=False)),)
     return _defer_global(
         model,
         lambda: _lower_all_different_except(model, items, excluded),
@@ -178,9 +179,10 @@ def _lower_all_different_except(model, items, excluded):
         if id(x) in unique:
             repeated.add(id(x))
         unique[id(x)] = x
+    ordered = sorted(excluded)
     for key in repeated:
         x = unique.pop(key)
-        if not any(x.lb <= v <= x.ub for v in excluded):
+        if not _intersects_values(ordered, x.lb, x.ub):
             return _group(model, [False])
         parts.append(_excluded(model, x, excluded))
     items = tuple(unique.values())
@@ -227,7 +229,8 @@ def all_equal_except(model, items, excluded=(0,)):
         return ClauseGroup(model, [])
     excluded_values = frozenset(map(int, excluded))
 
-    mandatory = tuple(x for x in items if not any(x.lb <= v <= x.ub for v in excluded_values))
+    ordered = sorted(excluded_values)
+    mandatory = tuple(x for x in items if not _intersects_values(ordered, x.lb, x.ub))
     rows = tuple(PBExpr.from_item(a) == b for a, b in zip(mandatory, mandatory[1:]))
     return _defer_global(
         model,
@@ -238,7 +241,8 @@ def all_equal_except(model, items, excluded=(0,)):
 
 def _lower_all_equal_except(model, items, excluded_values):
     items = tuple(map(_physical_value, items))
-    if not any(x.lb <= v <= x.ub for x in items for v in excluded_values):
+    ordered = sorted(excluded_values)
+    if all(not _intersects_values(ordered, x.lb, x.ub) for x in items):
         return model.all_equal(items)
 
     # A representative is cheap for hard enforcement. Build it only if
@@ -309,7 +313,7 @@ def _lower_all_equal_except(model, items, excluded_values):
         witnesses = []
         included = [
             ~_excluded(model, x, excluded_values)
-            if any(x.lb <= v <= x.ub for v in excluded_values)
+            if _intersects_values(ordered, x.lb, x.ub)
             else None
             for x in items
         ]

@@ -50,6 +50,56 @@ def test_tier_add_after_clear_does_not_scan_disabled_soft_history():
     m.close_incremental()
 
 
+def test_sparse_soft_index_preserves_order_and_reactivation():
+    store = SoftConstraintStore()
+    ids = [store.append(1, [i]) for i in range(1, 21)]
+    assert list(store.active_ids()) == ids
+    assert store._active_ids is None
+    for sid in ids[:-2]:
+        store.set_weight(sid, 0)
+    assert list(store.active_ids()) == ids[-2:]
+    store.set_weight(ids[0], 3)
+    store.set_weight(ids[-1], 0)
+    new_id = store.append(2, [21])
+    assert list(store.active_ids()) == [ids[0], ids[-2], new_id]
+    store.check_invariants()
+    for sid in ids:
+        store.set_weight(sid, 1)
+    assert list(store.active_ids()) == [*ids, new_id]
+    assert store._active_ids is None
+    store.check_invariants()
+
+
+def test_sparse_objective_replacement_skips_disabled_history():
+    class NoHistoryScan(list):
+        def __iter__(self):
+            raise AssertionError("scanned historical soft rows")
+
+    m = Model()
+    flags = m.bool_vector("f", 1000)
+    m.obj.set(sum_expr(flags))
+    m.obj.clear()
+    m.obj.set(flags[0])
+    # The first sparse query builds the index. Subsequent replacements and
+    # clears should touch only active rows, including reactivated old IDs.
+    assert list(m._soft_store.active_ids()) == [1]
+    m._soft_store.rows = NoHistoryScan(m._soft_store.rows)
+    try:
+        m.obj.set(3 * flags[1])
+        m.obj.clear()
+        m.obj.set(5 * flags[0])
+        m.obj.clear()
+        m.obj.set(5 * flags[0])
+        m.obj.set(5 * flags[0])
+    finally:
+        m._soft_store.rows = m._soft_store.rows[:]
+    m._soft_store.check_invariants()
+    m &= flags[0]
+    m &= flags[1]
+    assert m.solve().cost == 5
+    m.close_incremental()
+
+
 class _FakeIP(IPAMIRSolver):
     def __init__(self, formula=None, *args, **kwargs):
         super().__init__(formula, *args, **kwargs)

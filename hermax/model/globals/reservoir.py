@@ -8,7 +8,7 @@ from numbers import Integral
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Literal, PBExpr, sum_expr
 from .common import _boolean_inputs, _group, _integer_items, _physical_value, _defer_global
-from .cumulative import _order_indicator
+from .ordering import _order_indicator
 from ..compilation.presolve.native_metadata import GlobalFacts
 
 
@@ -93,10 +93,16 @@ def _checks(model, events, minimum, maximum):
             continue
         jumps = [(t, lo, hi) if sign > 0 else (t, -hi, -lo) for t, lo, hi in groups]
         if latest - earliest + 1 <= len(events):
+            # Jumps are already sorted by earliest time. Sweep positive
+            # windows once instead of rescanning every group for each tick.
+            windows = iter((t.lb, t.ub) for t, _, hi in jumps if hi > 0)
+            window = next(windows, None)
+            end = earliest - 1
             for tick in range(earliest, latest + 1):
-                if peak(tick, tick) > limit and any(
-                    hi > 0 and t.lb <= tick <= t.ub for t, _, hi in jumps
-                ):
+                while window is not None and window[0] <= tick:
+                    end = max(end, window[1])
+                    window = next(windows, None)
+                if tick <= end and peak(tick, tick) > limit:
                     checks[None, tick].append(sign)
             continue
 

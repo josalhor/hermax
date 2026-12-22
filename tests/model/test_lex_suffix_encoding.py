@@ -99,3 +99,53 @@ def test_strict_chain_infeasibility_is_guarded():
     m &= m.lex_chain([[x] for x in xs], strict=True).iff(flag)
     assert m.solve(assumptions=[~flag, xs[0] == 1]).ok
     assert not m.solve(assumptions=[flag]).ok
+
+
+@pytest.mark.parametrize("bounds", [((-2, 4), (0, 3)), ((0, 4), (0, 4)), ((-3, 0), (0, 3))])
+@pytest.mark.parametrize("negative", [False, True])
+def test_suffix_direct_ladder_rows_match_guarded_relations(monkeypatch, bounds, negative):
+    from hermax.model import IntVar
+    from hermax.model.globals.ordering import _suffix
+
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    a, b = [m.int(name, *domain) for name, domain in zip(("a", "b"), bounds)]
+    following = m.bool("following")
+    if negative:
+        following = ~following
+    m.compile()
+
+    def reject(*args):
+        raise AssertionError("built a reifiable relation for enforcement-only suffix")
+
+    with m.physical_inspection(), monkeypatch.context() as patch:
+        patch.setattr(m._semantic, "emitting", True)
+        with monkeypatch.context() as direct:
+            direct.setattr(IntVar, "_relop_intvar", reject)
+            signal = _suffix(m, a, b, following)
+        actual = list(m._definitions.pending[signal.id]._enforcement_rows())
+        expected = [
+            row
+            for term in (
+                (a <= b).only_if(signal),
+                (a >= b).only_if(~signal),
+                (a < b).only_if(signal).only_if(~following),
+                (a > b).only_if(~signal).only_if(following),
+            )
+            for row in term._enforcement_rows()
+        ]
+        assert actual == expected
+    m.compile()
+    with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
+        for av, bv, on in itertools.product(
+            range(a.lb, a.ub + 1), range(b.lb, b.ub + 1), (False, True)
+        ):
+            fixed = [
+                *a._exact_value_dims(av),
+                *b._exact_value_dims(bv),
+                m._lit_to_dimacs(following if on else ~following),
+            ]
+            truth = av < bv or (av == bv and on)
+            output = signal.id if truth else -signal.id
+            assert solver.solve(assumptions=fixed + [output])
+            assert not solver.solve(assumptions=fixed + [-output])

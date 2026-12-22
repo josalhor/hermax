@@ -42,16 +42,31 @@ class _Diagram:
         ):
             return None
         paths = []
-        stack: list[tuple[int, tuple[tuple[int, int], ...]]] = [(self.root, ())]
+        if self.root == 1:
+            return [()]
+        # One mutable prefix for the DFS. Copy only completed paths rather
+        # than every partial prefix (quadratic on a long singleton chain).
+        path = []
+        root = self.nodes[self.root]
+        assert root is not None
+        stack = [(root.column, iter(root.arcs))]
         while stack:
-            index, path = stack.pop()
-            if index == 1:
-                paths.append(path)
+            column, arcs = stack[-1]
+            arc = next(arcs, None)
+            if arc is None:
+                stack.pop()
+                if path:
+                    path.pop()
                 continue
-            node = self.nodes[index]
-            assert node is not None
-            for digit, child in reversed(node.arcs):
-                stack.append((child, (*path, (node.column, digit))))
+            digit, child = arc
+            path.append((column, digit))
+            if child == 1:
+                paths.append(tuple(path))
+                path.pop()
+            else:
+                node = self.nodes[child]
+                assert node is not None
+                stack.append((node.column, iter(node.arcs)))
         return paths
 
     def prefer_paths(self) -> bool:

@@ -28,7 +28,14 @@ class _IDIndex(Mapping):
 
 
 class SoftConstraintStore:
-    __slots__ = ("rows", "raw_weights", "next_group_id", "_first_by_signature", "_active_count")
+    __slots__ = (
+        "rows",
+        "raw_weights",
+        "next_group_id",
+        "_first_by_signature",
+        "_active_count",
+        "_active_ids",
+    )
 
     def __init__(self):
         self.rows = []
@@ -36,10 +43,33 @@ class SoftConstraintStore:
         self.next_group_id = 1
         self._first_by_signature = None
         self._active_count = 0
+        self._active_ids = None
 
     @property
     def has_active(self):
         return self._active_count != 0
+
+    def active_ids(self):
+        """Snapshot positive-weight IDs in their original insertion order.
+
+        Only sparse objectives need an index. Dense objectives can enumerate
+        the rows directly, without retaining a second entry per soft row.
+        """
+        n = len(self.rows)
+        count = self._active_count
+        if not count:
+            # After clear(), the empty active set is known without scanning
+            # history. Keep it ready for the next small replacement.
+            self._active_ids = set() if n else None
+            return ()
+        if count * 2 >= n:
+            self._active_ids = None
+            if count == n:
+                return self.ids
+            return [sid for sid, (weight, _) in enumerate(self.rows, 1) if weight > 0]
+        if self._active_ids is None:
+            self._active_ids = {sid for sid, (weight, _) in enumerate(self.rows, 1) if weight > 0}
+        return sorted(self._active_ids)
 
     @property
     def ids(self):
@@ -82,6 +112,8 @@ class SoftConstraintStore:
         sid = len(self.rows) + 1
         self.rows.append((weight, clause_dims))
         self._active_count += int(weight > 0)
+        if weight > 0 and self._active_ids is not None:
+            self._active_ids.add(sid)
         self.raw_weights.append(weight if raw_weight is None else raw_weight)
         if signature is not None:
             self._first_by_signature.setdefault(signature, sid)
@@ -101,10 +133,17 @@ class SoftConstraintStore:
         old, clause = self.rows[idx]
         self.rows[idx] = (weight, clause)
         self._active_count += int(weight > 0) - int(old > 0)
+        if self._active_ids is not None:
+            if weight > 0:
+                self._active_ids.add(idx + 1)
+            else:
+                self._active_ids.discard(idx + 1)
 
     def check_invariants(self):
         assert len(self.raw_weights) == len(self.rows)
         assert self._active_count == sum(weight > 0 for weight, _ in self.rows)
+        if self._active_ids is not None:
+            assert self._active_ids == {sid for sid, (w, _) in enumerate(self.rows, 1) if w > 0}
         if self._first_by_signature is not None:
             expected = {}
             for sid, (_, clause) in enumerate(self.rows, 1):

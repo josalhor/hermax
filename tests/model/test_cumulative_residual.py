@@ -2,12 +2,13 @@
 
 from itertools import combinations, product
 from random import Random
+from types import SimpleNamespace
 
 import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model.globals.cumulative import _residual_plan
+from hermax.model.globals.cumulative import _overlapping_job_pairs, _residual_plan
 
 
 def test_residual_plan_matches_subset_oracle():
@@ -136,3 +137,40 @@ def test_residual_plan_wide_horizon():
     pairs, checks = _residual_plan(jobs, 5)
     assert pairs == [(0, 1), (0, 2), (0, 3)]
     assert checks == [(1, [2, 3]), (2, [1, 3]), (3, [1, 2])]
+
+
+def test_sparse_overlap_pairs_match_original_windows():
+    rng = Random(7833)
+    for _ in range(250):
+        jobs = []
+        for i in range(rng.randrange(1, 50)):
+            lo = rng.randrange(-30, 31)
+            jobs.append((SimpleNamespace(lb=lo, ub=lo + rng.randrange(6)), rng.randrange(1, 6), 1))
+        if rng.randrange(2):
+            jobs.extend(jobs[:3])
+        rng.shuffle(jobs)
+        expected = [
+            (i, j)
+            for i, j in combinations(range(len(jobs)), 2)
+            if jobs[i][0].lb < jobs[j][0].ub + jobs[j][1]
+            and jobs[j][0].lb < jobs[i][0].ub + jobs[i][1]
+        ]
+        assert sorted(_overlapping_job_pairs(jobs)) == expected
+
+
+def test_sparse_residual_planner_keeps_original_pair_and_candidate_order():
+    jobs = [
+        (SimpleNamespace(lb=10 * (i // 4), ub=10 * (i // 4) + 2), 2, (4, 2, 2, 2)[i % 4])
+        for i in range(1000)
+    ]
+    Random(482).shuffle(jobs)
+    pairs, checks = _residual_plan(jobs, 5)
+    expected_pairs = []
+    expected_checks = []
+    for i, (start, _, weight) in enumerate(jobs):
+        neighbors = [j for j, (other, _, _) in enumerate(jobs) if j != i and start.lb == other.lb]
+        expected_pairs.extend((i, j) for j in neighbors if i < j and weight + jobs[j][2] > 5)
+        if weight == 2:
+            expected_checks.append((i, [j for j in neighbors if jobs[j][2] == 2]))
+    assert pairs == expected_pairs
+    assert checks == expected_checks

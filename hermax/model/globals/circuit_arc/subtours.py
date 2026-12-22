@@ -45,14 +45,18 @@ class Plan:
         # Heuristic, NOT a prediction of runtime.
         return self.literal_count + 2 * self.auxiliary_count
 
-    def materialize(self, fresh):
-        """Remap virtual auxiliary IDs to real model-owned DIMACS IDs."""
+    def iter_materialized(self, fresh):
+        """Remap rows without retaining a second Python CNF."""
         mapping = {i: fresh() for i in range(self.base + 1, self.top + 1)}
         base = self.base
-        return [
+        return (
             tuple(mapping[x] if x > base else -mapping[-x] if x < -base else x for x in row)
             for row in self.rows
-        ]
+        )
+
+    def materialize(self, fresh):
+        """Remap virtual auxiliary IDs to real model-owned DIMACS IDs."""
+        return list(self.iter_materialized(fresh))
 
 
 class _CircuitArcClauseBuilder:
@@ -362,11 +366,36 @@ def _vee(cnf, vertices, arcs, hybrid=False, schedule=None, unary_residual=False)
             _binary_order(cnf, sorted(live), residual)
 
 
+def _boundary_index(boundary):
+    """Index boundary positions without deduplicating selectors."""
+    index = {}
+    for i, (u, gate) in enumerate(boundary):
+        if gate is not False:
+            index.setdefault(u, []).append(i)
+    return index
+
+
+def _component_boundary(boundary, index, vertices):
+    # Sparse components can retrieve their own arcs. Keep the original
+    # scan for dense components, and preserve the original row order.
+    if len(vertices) * 2 >= len(boundary):
+        return boundary
+    positions = [i for u in vertices for i in index.get(u, ())]
+    if len(positions) * 2 >= len(boundary):
+        return boundary
+    return (boundary[i] for i in sorted(positions))
+
+
 def _ce(cnf, schedule, entries=(), exits=(), path=False, pins=False):
     """Every directed cycle contains the first anchor removed from it.
     Propagate reachability forward from that anchor and forbid return.
     Full UP for cycle detection and one-edge cycle closing (distinct gates).
     """
+    boundaries = (
+        ((entries, _boundary_index(entries), True), (exits, _boundary_index(exits), False))
+        if path or pins
+        else ()
+    )
     for anchor, vertices, edges in schedule.steps:
         if anchor is None:
             if vertices:
@@ -394,16 +423,15 @@ def _ce(cnf, schedule, entries=(), exits=(), path=False, pins=False):
         cnf.rows.extend(block)
         cnf.literal_count += sum(map(len, block))
         cnf._check()
-        if path or pins:
-            for boundary, first in ((entries, True), (exits, False)):
-                for u, g in boundary:
-                    if g is False:
-                        continue
-                    if u == anchor:
-                        for b in reach.values():
-                            cnf.add(neg(g), b if first else -b)
-                    elif u in reach:
-                        cnf.add(neg(g), -reach[u] if first else reach[u])
+        for boundary, index, first in boundaries:
+            for u, g in _component_boundary(boundary, index, vertices):
+                if g is False:
+                    continue
+                if u == anchor:
+                    for b in reach.values():
+                        cnf.add(neg(g), b if first else -b)
+                elif u in reach:
+                    cnf.add(neg(g), -reach[u] if first else reach[u])
 
 
 def _cycles(cnf, vertices, arcs, work_limit=100_000):
@@ -633,7 +661,7 @@ def append_component_rows(
         strategy=strategy,
         cycle_work_limit=cycle_work_limit,
     )
-    rows.extend(plan.materialize(lambda: model._lit_to_dimacs(model.fresh_internal_bool())))
+    rows.extend(plan.iter_materialized(lambda: model._lit_to_dimacs(model.fresh_internal_bool())))
     if stats is not None:
         stats.append(
             dict(

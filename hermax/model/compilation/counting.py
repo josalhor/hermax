@@ -6,7 +6,7 @@ from itertools import count
 from hermax.utils import batcher_odd_even_unary_add_network, _unary_merge_comparator_count
 from hermax.internal import _pbamo
 from hermax.internal._clause_storage import ClauseStorage
-from ..expressions import Clause, ClauseGroup
+from ..expressions import Clause, ClauseGroup, Literal
 from .circuit import ExactCircuit
 
 
@@ -18,7 +18,17 @@ def _append_implication(clauses, model, antecedent, consequent):
         literals.append(~antecedent)
     if consequent is not False:
         literals.append(consequent)
-    clauses.append(Clause(model, literals))
+    if isinstance(clauses, ClauseStorage):
+        dims = []
+        for lit in literals:
+            if not isinstance(lit, Literal):
+                raise TypeError("Clause expects Literal operands.")
+            if lit._model is not model:
+                raise ValueError("Variables belong to different models.")
+            dims.append(model._lit_to_dimacs(lit))
+        clauses.append(tuple(dims))
+    else:
+        clauses.append(Clause(model, literals))
 
 
 def count_clause_upper(count, thresholds):
@@ -93,16 +103,18 @@ def reified_count_clause_upper(count, bound):
     return 3 * visit(count, (bound, bound + 1))
 
 
-def count_thresholds(model, literals, thresholds, *, shared=False):
-    return merge_thresholds(model, [[lit] for lit in literals], thresholds, shared=shared)
+def count_thresholds(model, literals, thresholds, *, shared=False, packed=False):
+    return merge_thresholds(
+        model, [[lit] for lit in literals], thresholds, shared=shared, packed=packed
+    )
 
 
-def merge_thresholds(model, chains, thresholds, *, shared=False, _regional=False):
+def merge_thresholds(model, chains, thresholds, *, shared=False, _regional=False, packed=False):
     thresholds = tuple(sorted(set(thresholds)))
     if not thresholds:
-        return [], {}
+        return (ClauseStorage() if packed else []), {}
     if not shared:
-        return _build_thresholds(model, chains, thresholds, ExactCircuit(model))
+        return _build_thresholds(model, chains, thresholds, ExactCircuit(model, packed=packed))
     # Preserve occurrence order, chain boundaries and requested ranks:
     # these can affect the particular pruned network and propagation.
     dims = tuple(tuple(model._lit_to_dimacs(lit) for lit in row) for row in chains)
@@ -116,7 +128,9 @@ def merge_thresholds(model, chains, thresholds, *, shared=False, _regional=False
         return tuple(clauses), tuple(outputs.items())
 
     clauses, outputs = model._operation_cache.get_or_create(key, build)
-    return list(clauses), dict(outputs)
+    return (ClauseStorage(clause.dimacs for clause in clauses) if packed else list(clauses)), dict(
+        outputs
+    )
 
 
 def _regional_thresholds(model, dims, thresholds):

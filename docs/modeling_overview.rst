@@ -90,8 +90,6 @@ Typical modelling workflow:
 
 Core calls:
 
-* ``model.compile()`` (optional preprocessing and encoding)
-* ``model.prepare()`` (optional incremental solver loading)
 * ``model.solve()``
 * ``model.to_cnf()``
 * ``model.to_wcnf()``

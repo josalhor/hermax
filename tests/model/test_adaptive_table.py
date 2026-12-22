@@ -130,8 +130,7 @@ def test_adaptive_table_truth_and_deferred_compilation(kind, mode):
     # Use public symbolic equality predicates for integer columns. The
     # private table atom builder intentionally selects a physical encoding.
     atoms = [
-        [v == value if isinstance(v, IntVar) else _table._value_atom(v, value)
-         for value in domain]
+        [v == value if isinstance(v, IntVar) else _table._value_atom(v, value) for value in domain]
         for v, domain in zip(variables, domains)
     ]
     # Ensure atom definitions also exist when the encoder removed a column.
@@ -307,3 +306,86 @@ def test_direct_table_retries_after_partial_value_preparation(monkeypatch):
         tuple(map(model._lit_to_dimacs, (x == 0, color == "red"))),
         tuple(map(model._lit_to_dimacs, (x == 2, color == "blue"))),
     ]
+
+
+def test_compact_paths_preserve_depth_first_order_with_shared_suffix():
+    node = _table_mdd._Node
+    diagram = _table_mdd._Diagram(
+        (
+            None,
+            None,
+            node(3, ((0, 1), (2, 1))),
+            node(1, ((5, 2),)),
+            node(0, ((1, 3), (2, 2), (3, 1))),
+        ),
+        4,
+        0,
+        0,
+        5,
+        11,
+    )
+    assert diagram.compact_paths(20, 4) == [
+        ((0, 1), (1, 5), (3, 0)),
+        ((0, 1), (1, 5), (3, 2)),
+        ((0, 2), (3, 0)),
+        ((0, 2), (3, 2)),
+        ((0, 3),),
+    ]
+    assert _table_mdd._Diagram((None, None), 1, 0, 0, 1, 0).compact_paths(2, 1) == [()]
+
+
+def test_compact_paths_handles_long_chains_without_recursion():
+    width = 16000
+    nodes = (None, None) + tuple(
+        _table_mdd._Node(width - i - 1, ((0, i + 1),)) for i in range(width)
+    )
+    diagram = _table_mdd._Diagram(nodes, width + 1, 0, 0, 1, width)
+    assert diagram.compact_paths(4, width) == [tuple((i, 0) for i in range(width))]
+
+
+def test_integer_table_fast_cells_preserve_validation_and_order():
+    class CustomInt(int):
+        pass
+
+    m = Model()
+    x, y = m.int("x", -2, 2), m.int("y", 3, 5)
+    rows = [(-1, 4), (CustomInt(-2), CustomInt(5)), (9, 3), (-1, 4), (2, 3)]
+    table = _table._TableRows(m, [x, y], rows)
+    assert [
+        tuple(c.decode(table.digit(code, i)) for i, c in enumerate(table.columns))
+        for code in table.rows
+    ] == [(-1, 4), (-2, 5), (2, 3)]
+    for invalid in (True, 1.0, "1"):
+        with pytest.raises(TypeError):
+            _table._TableRows(m, [x, y], [(invalid, 4)])
+
+
+@pytest.mark.parametrize("width,anchor", [(2, None), (3, None), (3, 0), (4, 2)])
+def test_direct_table_emits_prepared_cells_without_row_decoding(monkeypatch, width, anchor):
+    m = Model()
+    xs = [m.int(f"x{i}", -1, 2) for i in range(width)]
+    values = [tuple((i + j) % 4 - 1 for j in range(width)) for i in range(3)]
+    table = _table._TableRows(m, xs, values)
+    direct = _table._DirectTable(table, _table._ValueAtoms(table), anchor)
+    with m.physical_inspection():
+        direct._prepare()
+        rows = [direct._row(code) for code in table.rows]
+        if width == 2:
+            expected = [tuple(row[i] for row in rows) for i in range(2)]
+            expected += [(-a, b) for a, b in rows] + [(-b, a) for a, b in rows]
+        else:
+            selectors = (
+                [row[anchor] for row in rows]
+                if anchor is not None
+                else list(range(m._top_id() + 1, m._top_id() + len(rows) + 1))
+            )
+            expected = [tuple(selectors)] + [
+                (-s, a) for s, row in zip(selectors, rows) for i, a in enumerate(row) if i != anchor
+            ]
+
+        def reject(*args):
+            raise AssertionError("decoded a prepared row again")
+
+        monkeypatch.setattr(direct, "_row", reject)
+        group = direct.positive()
+    assert list(group._enforcement_rows()) == expected

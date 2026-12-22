@@ -31,7 +31,13 @@ Lazy compilation and preprocessing
 ----------------------------------
 
 Since version 1.4, the model compiler is lazy by default. Posting a constraint
-records its meaning and defers encodings until solving.
+records constraints and defers encoding work until needed.
+
+Conceptually, the compilation pipeline is::
+
+    Presolve → Variable encoding → CP constraints
+        → AMO / EO → Cardinalities → Pseudo-Boolean constraints
+        → Boolean clauses → Objectives → SAT / MaxSAT solver
 
 Use ``model.set_eager_compilation(True)`` for explicit eager scheduling.
 It uses the same compiler with smaller batches and fewer opportunities for
@@ -41,33 +47,6 @@ see :ref:`model-compilation-lifecycle`.
 Use ``model.set_preprocessing(False)`` to disable semantic batch preprocessing
 independently of eager scheduling. Local encoding simplifications remain
 enabled, and already compiled representations are unchanged.
-
-Strict compilation boundaries
------------------------------
-
-Compilation boundaries are enforced unconditionally. Lazy mode rejects
-accidental integer or native encoding materialization during symbolic intake.
-
-The model grants reentrant compilation permission at ``compile()``,
-``prepare()``, ``solve()``, ``to_cnf()``, and ``to_wcnf()``. Eager mode
-intentionally permits materialization during modeling. Public
-``PBConstraint.clauses()``, ``ClauseGroup.iter_enforcement_dimacs()``, and
-``ClauseGroup.materialize_semantic()`` explicitly request physical inspection.
-For other deliberate low-level inspection, use
-``with model.physical_inspection():``. Such inspection can pin an encoding
-before presolve.
-
-Outside these scopes, primary integer allocation, product materialization,
-integer PB lowering, new binary channels and complete threshold ladders, and
-marked native constraint/definition realization raise
-:class:`hermax.model.MaterializationError`. The guard is checked before
-allocation changes state and is not disabled by Python's optimized mode.
-
-Internal encoders must not call public inspection methods to obtain permission;
-use the internal lowering methods instead. Symbolic Boolean literals, small
-Boolean clause groups, and symbolic derived-value definitions remain legal
-during intake. The guard does not measure encoding size or prove optimal
-representation selection inside an authorized compilation scope.
 
 Mutability contract
 -------------------

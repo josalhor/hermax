@@ -1088,15 +1088,23 @@ class _EncoderDispatch:
             gate = ~flag if false_bound == lower else flag
             # Both branches obey the relaxed bound. The tighter branch equals
             # the domain minimum, so every term must attain its endpoint.
-            group = _EncoderDispatch.compile(
+            base = _EncoderDispatch.compile(
                 model,
                 main.expr * sign,
                 "<=",
                 PBExpr.from_item(upper),
             )
+            # Only mutate a private copy of a concrete CNF. Preserve the
+            # existing deferred composition path for other group types.
+            concrete = type(base) is ClauseGroup
+            group = base._copy() if concrete else base
             for x, coefficient in items:
                 endpoint = x.lb if sign * coefficient > 0 else x.ub
-                group = group & (x == endpoint).only_if(gate)
+                clause = (x == endpoint).only_if(gate)
+                if concrete:
+                    group.extend(clause, inplace=True)
+                else:
+                    group = group & clause
             return group
 
         result = oriented(lhs, op, rhs)
@@ -1313,13 +1321,15 @@ class _EncoderDispatch:
         *,
         thresholds=None,
         shared=False,
-    ) -> tuple[list[Clause], _CountOutputs]:
+        packed=False,
+    ) -> tuple[list[Clause] | ClauseStorage, _CountOutputs]:
         requested = range(1, len(lits) + 1) if thresholds is None else thresholds
         clauses, outputs = count_thresholds(
             model,
             lits,
             requested,
             shared=shared,
+            packed=packed,
         )
         if thresholds is None:
             return clauses, [True, *outputs.values()]
@@ -1459,10 +1469,7 @@ class _EncoderDispatch:
                 items = [(x, 1)] + [(model.as_int(lit), -1) for lit in bool_lits]
                 return compile_binary_sum(model, items, shift - x.lb, eff_op)
             clauses, ge = _EncoderDispatch._build_sequential_ge_counter(
-                model,
-                bool_lits,
-                thresholds=thresholds,
-                shared=shared,
+                model, bool_lits, thresholds=thresholds, shared=shared, packed=not shared
             )
             for k in range(lo, hi + 1):
                 x_ge_k = _EncoderDispatch._int_cmp_constraint(x, ">=", k)
@@ -1478,6 +1485,8 @@ class _EncoderDispatch:
                 if eff_op in ("==", ">="):
                     _EncoderDispatch._lit_implies(clauses, model, sum_ge_r, x_ge_k)
 
+            if isinstance(clauses, ClauseStorage):
+                return ClauseGroup._from_dimacs_trusted(model, clauses)
             return ClauseGroup(model, clauses)
 
         left = lhs.pure()

@@ -4,7 +4,7 @@ import operator
 import pytest
 from pysat.solvers import Solver
 
-from hermax.model import Model, Literal
+from hermax.model import Model, Literal, Clause
 
 
 def fixed(variable, value):
@@ -626,8 +626,9 @@ def test_binary_arithmetic_renormalizes_after_order_view_conversion(monkeypatch)
             assert solver.solve(assumptions=fixed(x, a) + y_atoms) == (3 * a - 2 * b <= 6)
 
 
-@pytest.mark.parametrize("op", [operator.eq, operator.ne, operator.le, operator.lt,
-                                operator.ge, operator.gt])
+@pytest.mark.parametrize(
+    "op", [operator.eq, operator.ne, operator.le, operator.lt, operator.ge, operator.gt]
+)
 @pytest.mark.parametrize("gated", [False, True])
 def test_direct_binary_relation_semantics_after_lazy_planning(op, gated):
     m = binary_model()
@@ -637,11 +638,34 @@ def test_direct_binary_relation_semantics_after_lazy_planning(op, gated):
     m &= relation.iff(flag) if gated else relation
     assert x._encoding_pending and y._encoding_pending
     # Reserve every public exact-value predicate before exporting CNF.
-    atoms = {(id(v), value): m._lit_to_dimacs(v == value)
-             for v in (x, y) for value in range(-4, 4)}
+    atoms = {(id(v), value): m._lit_to_dimacs(v == value) for v in (x, y) for value in range(-4, 4)}
     with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
         for a, b, enabled in itertools.product(range(-4, 4), range(-4, 4), (False, True)):
-            assumptions = [atoms[id(x), a], atoms[id(y), b],
-                           flag.id if enabled else -flag.id]
+            assumptions = [atoms[id(x), a], atoms[id(y), b], flag.id if enabled else -flag.id]
             expected = (enabled == op(a, b)) if gated else op(a, b)
             assert solver.solve(assumptions=assumptions) is expected
+
+
+def test_binary_comparison_gates_emit_reserved_dimacs_without_wrappers(monkeypatch):
+    m = binary_model()
+    x = m.int("x", 0, 31)
+    m.compile()
+
+    def reject(*args, **kwargs):
+        raise AssertionError("constructed a temporary comparison Clause")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Clause, "__init__", reject)
+        patch.setattr(Clause, "_from_dimacs_trusted", reject)
+        predicates = [(cut, x >= cut) for cut in (3, 9, 5, 6, 17)]
+    cnf = m.to_cnf()
+    with Solver(bootstrap_with=cnf.clauses) as solver:
+        for value in range(32):
+            assumptions = fixed(x, value)
+            outputs = [
+                m._lit_to_dimacs(p) if value >= cut else -m._lit_to_dimacs(p)
+                for cut, p in predicates
+            ]
+            assert solver.solve(assumptions=assumptions + outputs)
+            for output in outputs:
+                assert not solver.solve(assumptions=assumptions + [-output])

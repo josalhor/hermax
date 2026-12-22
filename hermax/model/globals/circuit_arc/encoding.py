@@ -3,6 +3,8 @@
 from collections import deque
 from numbers import Integral
 
+from hermax.internal._clause_storage import ClauseStorage
+
 from ..all_different import filter_domains
 from ...expressions import ClauseGroup, Literal, _BooleanComposition, _ensure_model, sum_expr
 from .preprocess import prepare_circuit
@@ -95,7 +97,7 @@ def circuit_arcs(
     if len(nodes) < 2:
         raise ValueError("CircuitArcs requires at least two nodes.")
 
-    return _BooleanComposition(
+    result = _BooleanComposition(
         model,
         lambda: _encode(
             model,
@@ -108,6 +110,11 @@ def circuit_arcs(
         ),
         lambda: _invalid_circuit(model, len(nodes), edges),
     )
+
+    result._semantic_deferred = model._definitions.requires_compilation(
+        active.id for active in edges.values() if isinstance(active, Literal)
+    )
+    return result
 
 
 def circuit_successors(model, successors):
@@ -301,7 +308,7 @@ def _encode(
     exits = [set() for _ in components]
     boundaries = [False] * (len(components) + 1)
     available = {}
-    rows = list(preprocessing_rows)
+    rows = ClauseStorage(preprocessing_rows)
     units = {}
 
     def forbid_together(selectors):

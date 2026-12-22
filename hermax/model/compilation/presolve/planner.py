@@ -383,6 +383,7 @@ class Facts:
 
         seen = set(pending)
         visited = set()
+        visited_relations = set()
         for e in entries:
             if not meter.charge(1 + len(e.row.a)):
                 return
@@ -398,6 +399,11 @@ class Facts:
                     for k in self._relation_incidence.get(owner, ()):
                         if not meter.charge(1):
                             return
+                        # Charge each incidence as before, but hash the full
+                        # relation only on the first visit to its stable ID.
+                        if k in visited_relations:
+                            continue
+                        visited_relations.add(k)
                         relation = self.relations[k]
                         if (
                             isinstance(relation[1], Cardinality)

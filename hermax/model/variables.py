@@ -1190,7 +1190,18 @@ class IntVar:
         # Ladder/order encoding: sum(threshold bits) == (value - lb).
         # To keep true integer arithmetic in mixed PB expressions, we carry
         # the hidden lower-bound offset internally as a PBExpr constant.
-        return PBExpr(self._model, [Term(1, lit) for lit in self._threshold_lits], self.lb)
+        bits = self._threshold_lits
+        terms = [Term(1, lit) for lit in bits]
+        if isinstance(bits, ThresholdLiterals):
+            # Reserved ladder IDs are distinct and all coefficients are one.
+            # No duplicate collapse or maximum-ID scan is needed.
+            return PBExpr._from_terms_trusted(
+                self._model,
+                terms,
+                self.lb,
+                literal_ceiling=bits.start + len(bits) - 1 if len(bits) else 0,
+            )
+        return PBExpr(self._model, terms, self.lb)
 
     def __neg__(self):
         return -1 * self
@@ -1477,9 +1488,24 @@ class IntVar:
         right = other._physical_integer() if type(other) is IntVar else other
         if left is not self or right is not other:
             return left._order_implications(right, shift)
-        if self._threshold_lits is other._threshold_lits:
+        left_bits, right_bits = self._threshold_lits, other._threshold_lits
+        if left_bits is right_bits:
             return ClauseGroup._from_dimacs_trusted(
                 self._model, () if self.lb <= other.lb + shift else ((),)
+            )
+        window = order_window(self.lb, self.ub, other.lb, other.ub, shift)
+        if (
+            not self._binary_primary
+            and not other._binary_primary
+            and isinstance(left_bits, ThresholdLiterals)
+            and isinstance(right_bits, ThresholdLiterals)
+        ):
+            # Both ladders are contiguous reserved ID ranges. Resolve their
+            # bases once instead of looking up the physical owner per cut.
+            a = left_bits.start - self.lb - 1
+            b = right_bits.start - other.lb - 1
+            return ClauseGroup._from_dimacs_trusted(
+                self._model, ladder_implications(window, lambda v: a + v, lambda v: b + v, shift)
             )
 
         def threshold_id(x, value):
@@ -1493,7 +1519,6 @@ class IntVar:
                 else x._model._lit_to_dimacs(bits[index])
             )
 
-        window = order_window(self.lb, self.ub, other.lb, other.ub, shift)
         return ClauseGroup._from_dimacs_trusted(
             self._model,
             ladder_implications(

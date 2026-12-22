@@ -173,10 +173,17 @@ class _TableRows:
                 if wildcards and value is STAR:
                     partial = True
                     continue
-                value = _normalize_value(item, value)
-                if value is _TABLE_IMPOSSIBLE:
-                    break
-                digit = int(value) - column.lower if indices is None else indices[value]
+                # Ordinary integer cells dominate small CP tables. Avoid
+                # ABC checks and duplicate conversion for exact Python ints.
+                if type(item) is IntVar and type(value) is int:
+                    if not item.lb <= value <= item.ub:
+                        break
+                    digit = value - column.lower
+                else:
+                    value = _normalize_value(item, value)
+                    if value is _TABLE_IMPOSSIBLE:
+                        break
+                    digit = int(value) - column.lower if indices is None else indices[value]
                 code |= digit << column.shift
             else:
                 if partial:
@@ -261,10 +268,14 @@ class _DirectTable:
         # Bidirectional supports; key by values, not potentially shared IDs.
         left: dict[int, tuple[int, list[int]]] = {}
         right: dict[int, tuple[int, list[int]]] = {}
+        left_spec, right_spec = self.table.columns
+        left_dims, right_dims = self._dims
         for code in self.table.rows:
-            a, b = self._row(code)
-            left.setdefault(self.table.digit(code, 0), (a, []))[1].append(b)
-            right.setdefault(self.table.digit(code, 1), (b, []))[1].append(a)
+            i = (code >> left_spec.shift) & left_spec.mask
+            j = (code >> right_spec.shift) & right_spec.mask
+            a, b = left_dims[i], right_dims[j]
+            left.setdefault(i, (a, []))[1].append(b)
+            right.setdefault(j, (b, []))[1].append(a)
         yield tuple(a for a, _ in left.values())
         yield tuple(b for b, _ in right.values())
         for a, bs in left.values():
@@ -294,12 +305,20 @@ class _DirectTable:
             if self.anchor is None
             else [self._dims[self.anchor][self.table.digit(c, self.anchor)] for c in rows]
         )
-        cnf = ClauseStorage()
-        cnf.append(selectors)
-        for selector, code in zip(selectors, rows):
-            cnf.extend(
-                (-selector, atom) for i, atom in enumerate(self._row(code)) if i != self.anchor
-            )
+        cnf = ClauseStorage([selectors])
+        # Emit a single stream, without one temporary row tuple and native
+        # extend call for every selector. The prepared atoms retain the
+        # original row-major allocation and clause order.
+        columns = tuple(
+            (dims, spec.shift, spec.mask)
+            for i, (dims, spec) in enumerate(zip(self._dims, self.table.columns))
+            if i != self.anchor
+        )
+        cnf.extend(
+            (-selector, dims[(code >> shift) & mask])
+            for selector, code in zip(selectors, rows)
+            for dims, shift, mask in columns
+        )
         if supports:
             # Element lookups also propagate from the result back to coordinates.
             for i, item in enumerate(self.table.items):
@@ -554,7 +573,12 @@ def table(model, items, allowed, *, wildcards=False, supports=False) -> ClauseGr
     # Do not lose the native deferred marker just because other columns
     # are Boolean/enum or the integer owners have already been compiled.
     group_type = (
-        SemanticGlobal if any(isinstance(item, IntVar) for item in items) else _ReifiableClauseGroup
+        SemanticGlobal
+        if any(isinstance(item, IntVar) for item in items)
+        or model._definitions.requires_compilation(
+            item.id for item in items if isinstance(item, Literal)
+        )
+        else _ReifiableClauseGroup
     )
     if (
         group_type is SemanticGlobal

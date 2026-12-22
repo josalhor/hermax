@@ -1,9 +1,34 @@
 """Exact lexicographic comparisons and immutable chain bounds."""
 
 from hermax.internal.operation_cache import _Identity
-from ..integer.binary import order_relation
+from hermax.internal._clause_storage import ClauseStorage
+from ..integer.thresholds import ThresholdLiterals
+from ..integer.binary import order_relation, reify_order
 from ..expressions import ClauseGroup, IntVar
-from .cumulative import _order_indicator
+from .common import _physical_value
+
+
+def _order_indicator(model, left, right, offset=0):
+    # left + offset <= right. Use the first requested polarity.
+    left, right = _physical_value(left), _physical_value(right)
+    if left is right:
+        return offset <= 0
+    if left.ub + offset <= right.lb:
+        return True
+    if left.lb + offset > right.ub:
+        return False
+
+    def define(out):
+        if left._binary_primary and right._binary_primary:
+            return reify_order(left, right, offset, out)
+        return left._relop_intvar(right, "<=", offset).iff(out)
+
+    key = ("integer_order_predicate", _Identity(left), _Identity(right), offset)
+    dual = ("integer_order_predicate", _Identity(right), _Identity(left), 1 - offset)
+    cached = model._definitions.lookup(dual)
+    if cached is not None:
+        return ~cached
+    return model.canonical_internal_bool(key, definition=define)
 
 
 def feasible_chain(rows, strict):
@@ -31,7 +56,30 @@ def _suffix(model, left, right, following):
     def definition(signal):
         if left._binary_primary and right._binary_primary and left.lb == right.lb:
             return order_relation(left, right, indicator=signal, tie=following)
-        clauses = []
+        clauses = ClauseStorage()
+        if model._semantic.active and all(
+            type(x) is IntVar
+            and not x._encoding_pending
+            and not x._binary_primary
+            and x._physical_integer() is x
+            and isinstance(x._threshold_lits, ThresholdLiterals)
+            for x in (left, right)
+        ):
+            # The suffix needs only guarded enforcement, not reifiable
+            # comparison wrappers. Use the same four order relations in
+            # the same order, retaining the existing ladder encoder.
+            s, t = model._lit_to_dimacs(signal), model._lit_to_dimacs(following)
+            for a, b, shift, guards in (
+                (left, right, 0, (-s,)),
+                (right, left, 0, (s,)),
+                (left, right, -1, (-s, t)),
+                (right, left, -1, (s, -t)),
+            ):
+                rows = a._ladder_order_implications(b, shift)._enforcement_rows()
+                for guard in guards:
+                    rows = rows.with_literal(guard)
+                clauses.extend(rows)
+            return ClauseGroup._from_dimacs_trusted(model, clauses)
         for term in (
             (left <= right).only_if(signal),
             (left >= right).only_if(~signal),

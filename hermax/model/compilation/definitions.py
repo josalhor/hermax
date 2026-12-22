@@ -5,6 +5,7 @@ Some registered groups constrain domains or witness choices; only callers
 with an exact output contract may use them as reusable arithmetic signals.
 """
 
+from itertools import chain
 from typing import Iterable, Sequence
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -168,14 +169,9 @@ class LiteralDefinitions:
             if explicit is not None:
                 yield from explicit[0]
                 return
-            for clause in group._enforcement_rows():
-                yield from clause
+            yield from chain.from_iterable(group._enforcement_rows())
 
-        def visit(lit_id, defining=None):
-            group = pending.get(lit_id)
-            # One definition can supply several output literals.
-            if group is None or group is defining or lit_id in realized or lit_id in active:
-                return False
+        def visit(lit_id, group):
             if id(group) in posted:
                 realized.add(lit_id)
                 return False
@@ -186,11 +182,23 @@ class LiteralDefinitions:
             return True
 
         try:
-            visit(root_id)
+            root = pending.get(root_id)
+            if root is not None and root_id not in realized and root_id not in active:
+                visit(root_id, root)
             while stack:
                 lit_id, group, literals = stack[-1]
                 for dim in literals:
-                    if visit(abs(dim), group):
+                    dependency = abs(dim)
+                    child = pending.get(dependency)
+                    # Most CNF literals have no deferred definition. Avoid
+                    # a Python function call for each of those occurrences.
+                    if (
+                        child is not None
+                        and child is not group
+                        and dependency not in realized
+                        and dependency not in active
+                        and visit(dependency, child)
+                    ):
                         break
                 else:
                     if id(group) not in posted:

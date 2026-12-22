@@ -4,14 +4,15 @@ The builder must define its output for every legal input assignment.
 Consumer clauses are not part of a reusable definition.
 """
 
+from hermax.internal._clause_storage import ClauseStorage
 from ..expressions import Clause, ClauseGroup
 
 
 class ExactCircuit:
-    def __init__(self, model, *, shared=False):
+    def __init__(self, model, *, shared=False, packed=False):
         self.model = model
         self.shared = shared
-        self.clauses = []
+        self.clauses = ClauseStorage() if packed else []
         self._new_signals = {}
         self._definitions = []
 
@@ -29,9 +30,12 @@ class ExactCircuit:
         """Emit rows of reserved, nonzero DIMACS IDs for a fresh output ID."""
         if not self.shared:
             out = self.model.bool()
-            self.clauses.extend(
-                Clause._from_dimacs_trusted(self.model, row) for row in rows(out.id)
-            )
+            if isinstance(self.clauses, ClauseStorage):
+                self.clauses.extend(rows(out.id))
+            else:
+                self.clauses.extend(
+                    Clause._from_dimacs_trusted(self.model, row) for row in rows(out.id)
+                )
             return out
         signal = self.model._definitions.lookup(key)
         if signal is None:
@@ -186,6 +190,8 @@ class ExactCircuit:
         row = (-self._dim(second), self._dim(first))
         if self.shared:
             self._definitions.append(row)
+        elif isinstance(self.clauses, ClauseStorage):
+            self.clauses.append(row)
         else:
             self.clauses.append(Clause._from_dimacs_trusted(self.model, row))
 

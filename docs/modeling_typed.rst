@@ -470,15 +470,15 @@ Current constraints:
 * ``idx.lb >= 0``
 * vector length covers ``[idx.lb, idx.ub]``
 
-For element equality/ordering shapes, this compiles to conditional
-clauses and avoids generic PB/Card dispatch.
+An integer variable can go on either side of a comparison with an array or
+vector lookup. For example, ``a == vals[idx]`` and ``vals[idx] == a`` use
+the same conditional encoding.
 
 Directed circuits
 -----------------
 
-``model.circuit_arcs(arcs)`` requires the selected arcs to form one directed
-tour through every node in the input. Supply triples ``(tail, head, selector)``
-with integer or string node labels and Boolean selectors:
+``model.circuit_arcs(arcs)`` forces the selected arcs to form one directed
+tour through every node in the input:
 
 .. code-block:: python
 
@@ -486,40 +486,34 @@ with integer or string node labels and Boolean selectors:
    tour = model.circuit_arcs([("A", "B", ab), ("B", "C", bc), ("C", "A", ca)])
    model &= tour
 
-The same selector literals can appear in side constraints and in the objective.
-Self-loops must be false, and nodes appearing on disabled arcs are still part
-of the tour. Use ``tour.only_if(guard)`` for conditional posting or
-``tour.iff(guard)`` for equivalence. The negative encoder detects invalid
-degrees or witnesses a disconnected subtour.
+Self-loops must be false and there must be at least two nodes.
 
 For successor variables use ``model.circuit(successors)``. The entry at
-position ``i`` gives the successor index of node ``i``. There must be at least
-two nodes. The successor form shares the positive and negative encoders.
+position ``i`` gives the successor index of node ``i``.
 
 Powers and partial integer functions
 ------------------------------------
 
-``model.power(x, exponent)`` and ``x ** exponent`` accept nonnegative constant
-integer exponents. A comparison such as ``x ** 2 <= 25`` encodes its exact
-integer preimage. Arithmetic and objectives can use the full derived value.
+``model.power(x, exponent)`` and ``x ** exponent`` accept non negative constant
+integer exponents.
 
 ``model.element(items, index)`` and ``model.nd_element(array, indices)`` return
-a ``PartialInt``. An index must be valid in each dimension. With an integer
-variable divisor, ``model.trunc_div(x, y)`` and ``model.trunc_mod(x, y)``
-also return partial values. They are defined when ``y != 0``.
+a ``PartialInt``.
+
+
+``model.trunc_div(x, y)`` and ``model.trunc_mod(x, y)``
+also return partial values.
 
 All six comparisons require defined operands. If ``q`` is undefined,
-``q != 5`` is false and ``~(q == 5)`` is true. For arithmetic and objectives,
-choose whether to require a valid value or supply a fallback. For example,
-to require validity only when a guard is true::
+``q != 5`` is false and ``~(q == 5)`` is true.
+You can also guard the definition of q::
 
    q = model.trunc_div(x, y)
    model &= q.defined.only_if(guard)
    model &= (q.value + z == 5).only_if(guard)
 
 Alternatively, ``q.value_or(-1)`` returns an integer equal to -1 whenever
-the divisor is zero. The compatibility property ``q.value`` uses zero as
-its fallback.
+the divisor is zero.
 
 Counting and finite-domain relations
 ------------------------------------

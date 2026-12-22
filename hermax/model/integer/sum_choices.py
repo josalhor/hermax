@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from hermax.internal import _encoding_policy as limits
+from hermax.internal._clause_storage import ClauseStorage
 from ..expressions import ClauseGroup, PBExpr
 from hermax.utils import _unary_merge_comparator_count
 
@@ -194,5 +195,7 @@ def encode_tree(model, items, orientations, bound, comparator, tree):
         return PBExpr.from_item(out)
 
     build(tree, root=True)
-    clauses = (row for group in groups for row in group._enforcement_rows())
+    clauses = ClauseStorage()
+    for group in groups:
+        clauses.extend(group._enforcement_rows())
     return ClauseGroup._from_dimacs_trusted(model, clauses)

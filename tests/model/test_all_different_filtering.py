@@ -6,7 +6,13 @@ import pytest
 from pysat.solvers import Solver
 
 from hermax.model import Model
-from hermax.model.globals.all_different import clause_costs, filter_domains, prefer_bipartite
+from hermax.model.globals.all_different import (
+    clause_costs,
+    filter_domains,
+    prefer_bipartite,
+    _supported_intervals,
+    integer_pairwise_rows,
+)
 
 
 def test_matching_filter_matches_exhaustive_supported_values():
@@ -226,12 +232,14 @@ def test_matching_support_and_weighted_bounds_feed_native_lowering(threshold):
     x, y, z = (m.int(n, 0, 4) for n in ("x", "y", "z"))
     t = m.int("t", -100, 100)
     m &= m.vector([x, y, z]).all_different()
-    m &= x+y <= 1
-    m &= 2*x+3*y+5*z == t
+    m &= x + y <= 1
+    m &= 2 * x + 3 * y + 5 * z == t
     m.compile()
     facts = m._semantic.session.facts
+
     def domain(v):
         return facts.domains[m._semantic.owners["int", id(v)]]
+
     assert (domain(z).lo, domain(z).hi) == (2, 4)
     assert (domain(t).lo, domain(t).hi) == (12, 23)
     cnf = m.to_cnf()
@@ -240,8 +248,40 @@ def test_matching_support_and_weighted_bounds_feed_native_lowering(threshold):
     try:
         for a, b, c in itertools.product(range(5), repeat=3):
             result = m.solve(assumptions=[x == a, y == b, z == c])
-            assert result.ok == (a+b <= 1 and len({a,b,c}) == 3)
+            assert result.ok == (a + b <= 1 and len({a, b, c}) == 3)
             if result.ok:
-                assert result[t] == 2*a+3*b+5*c
+                assert result[t] == 2 * a + 3 * b + 5 * c
     finally:
         m.close_incremental()
+
+
+def test_exception_support_uses_one_sorted_values_pass():
+    class CountedValues(list):
+        visits = 0
+
+        def __iter__(self):
+            self.visits += 1
+            return super().__iter__()
+
+    items = [SimpleNamespace(lb=-1, ub=0) for _ in range(1000)]
+    excluded = CountedValues([*range(1, 1001), -1])
+    assert _supported_intervals(items, excluded) == [[(-1, 0)]] * len(items)
+    assert excluded.visits == 1
+
+
+def test_distinct_pairwise_uses_existing_signed_value_patterns(monkeypatch):
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    xs = m.int_vector("x", 3, 0, 4)
+    m.compile()
+    expected = [
+        tuple(-m._lit_to_dimacs(atom) for x in (a, b) for atom in x._exact_value_atoms(v))
+        for a, b in itertools.combinations(xs, 2)
+        for v in range(5)
+    ]
+
+    def no_wrappers(*args):
+        raise AssertionError("created temporary literal patterns")
+
+    monkeypatch.setattr(type(xs[0]), "_exact_value_atoms", no_wrappers)
+    assert list(integer_pairwise_rows(m, xs)) == expected

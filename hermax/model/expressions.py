@@ -705,6 +705,7 @@ def _requires_deferred_dependencies(*formulas):
     already follows raw clauses, and recursive dependency tests could cycle.
     Raw rows are read without invoking builders or physical inspection.
     """
+    streams = {}
     for formula in formulas:
         formula = _cached_formula(formula)
         if _requires_semantic_barrier(formula):
@@ -722,9 +723,17 @@ def _requires_deferred_dependencies(*formulas):
             ids = (d for row in formula._clauses for d in row)
         else:
             continue
-        if formula._model._definitions.requires_compilation(ids):
-            return True
-    return False
+        definitions = formula._model._definitions
+        if definitions.has_semantic_definitions and len(definitions.pending) != len(
+            definitions.realized
+        ):
+            streams.setdefault(definitions, []).append(ids)
+    # One traversal per model, not per operand: many operands can reach the
+    # same large shared definition. No builders are evaluated by this scan.
+    return any(
+        definitions.requires_compilation(chain.from_iterable(ids))
+        for definitions, ids in streams.items()
+    )
 
 
 def _requires_native_reification(formula):
@@ -2084,9 +2093,9 @@ class PBExpr(_PBComparable):
                     acc_i[key] = prev + int(t.coefficient)
             out_i: list[Term] = []
             for key in order:
-                coeff = acc_i[key]
-                if coeff != 0:
-                    out_i.append(Term._unsafe_new(coeff, lit_ref[key]))
+                integer_coeff = acc_i[key]
+                if integer_coeff != 0:
+                    out_i.append(Term._unsafe_new(integer_coeff, lit_ref[key]))
             return out_i
         acc: dict[tuple[int, bool], int | float] = {}
         for t in terms:

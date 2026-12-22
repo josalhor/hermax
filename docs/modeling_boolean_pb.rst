@@ -87,15 +87,13 @@ Examples:
 PB Compilation
 -----------------------------
 
-PB comparisons produce a lazy descriptor:
+PB comparisons produce a descriptor:
 
 .. code-block:: python
 
    pb = (2 * a + b <= 2)
 
-When posted to a model, the comparison is normally queued for lazy compilation.
-The compiler preprocesses pending work before encoding it at a compilation
-boundary such as ``compile()``, ``prepare()``, export or solve.
+When posted to a model, the comparison is queued for compilation.
 
 ``pb.clauses()`` returns a :class:`hermax.model.ClauseGroup` and caches the
 compiled result. Explicit inspection can select a physical encoding before

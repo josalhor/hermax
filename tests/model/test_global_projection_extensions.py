@@ -168,3 +168,56 @@ def test_among_large_descending_range(model):
     x = model.int("x", -2, 2)
     count = model.among([x, x], range(10**12, -1, -1))
     check_projection(model, [x], count == 2, lambda v: v >= 0)
+
+
+@pytest.mark.parametrize("excluded", [(), (-3, -1, -1, 2, 8), (0, 1, 2), (-10, 10)])
+@pytest.mark.parametrize("kind", ["all_equal_except", "all_different_except"])
+def test_exception_interval_intake_preserves_projection(model, excluded, kind):
+    m = model
+    xs = [m.int("a", -2, 1), m.int("b", 0, 2), m.int("c", -1, 2)]
+
+    def valid(*values):
+        kept = [v for v in values if v not in excluded]
+        if kind == "all_equal_except":
+            return len(set(kept)) <= 1
+        return len(set(kept)) == len(kept)
+
+    check_projection(m, xs, getattr(m, kind)(xs, excluded=excluded), valid)
+
+
+@pytest.mark.parametrize("values", [(-2, -1, 0, 1, 2), (-2, 0, 2), (0, 0, -1)])
+@pytest.mark.parametrize("closed", [False, True])
+def test_gcc_interval_count_intake_preserves_projection(model, values, closed):
+    m = model
+    xs = [m.int("a", -2, 0), m.int("b", 0, 2)]
+    counts = [m.int(f"count{i}", 0, 2) for i in range(len(values))]
+
+    def valid(*assignment):
+        items = assignment[:2]
+        return (not closed or all(v in values for v in items)) and all(
+            c == items.count(v) for v, c in zip(values, assignment[2:])
+        )
+
+    check_projection(m, xs + counts, m.gcc(xs, values, counts, closed=closed), valid)
+
+
+@pytest.mark.parametrize("minimum,maximum", [(0, 1), (-1, 0), (-1, 1)])
+def test_dense_reservoir_windows_preserve_projection(model, minimum, maximum):
+    m = model
+    a, b = m.int("a", -1, 1), m.int("b", 0, 2)
+    p = m.bool()
+    relation = m.reservoir(
+        [a, b, -1, 0, 1, 2],
+        [2, -2, -1, 1, -1, 1],
+        minimum,
+        maximum,
+        presence=[p, True, True, ~p, True, p],
+    )
+
+    def valid(av, bv, active):
+        events = [(av, 2 * active), (bv, -2), (-1, -1), (0, 1 - active), (1, -1), (2, active)]
+        return all(
+            minimum <= sum(d for t, d in events if t <= tick) <= maximum for tick, _ in events
+        )
+
+    check_projection(m, [a, b, m.as_int(p)], relation, valid)

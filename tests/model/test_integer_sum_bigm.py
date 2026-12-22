@@ -5,7 +5,8 @@ import operator
 import pytest
 from pysat.solvers import Solver
 
-from hermax.model import Model, sum_expr
+from hermax.model import ClauseGroup, Model, sum_expr
+from hermax.internal._clause_storage import ClauseStorage
 from hermax.model.compilation.encoders import _EncoderDispatch
 
 
@@ -35,9 +36,11 @@ def test_domain_extremal_bigm_truth_table(coefficients, op, mode, swapped):
         if mode == "iff"
         else condition
     )
-    atoms = {(id(x), value): tuple(m._lit_to_dimacs(atom)
-                                  for atom in x._exact_value_atoms(value))
-             for x in xs for value in range(x.lb, x.ub + 1)}
+    atoms = {
+        (id(x), value): tuple(m._lit_to_dimacs(atom) for atom in x._exact_value_atoms(value))
+        for x in xs
+        for value in range(x.lb, x.ub + 1)
+    }
     with Solver(name="g4", bootstrap_with=m.to_cnf().clauses) as solver:
         for values, fv, gv, rv in itertools.product(
             itertools.product(range(-1, 2), repeat=3), (False, True), (False, True), (False, True)
@@ -48,10 +51,7 @@ def test_domain_extremal_bigm_truth_table(coefficients, op, mode, swapped):
             expected = (
                 (not gv or truth) if mode == "gated" else rv == truth if mode == "iff" else truth
             )
-            assumptions = [
-                dim for x, value in zip(xs, values)
-                for dim in atoms[id(x), value]
-            ]
+            assumptions = [dim for x, value in zip(xs, values) for dim in atoms[id(x), value]]
             assumptions += [
                 flag.id if fv else -flag.id,
                 gate.id if gv else -gate.id,
@@ -130,3 +130,25 @@ def test_equality_does_not_use_integer_bigm_split():
         )
         is None
     )
+
+
+def test_integer_bigm_does_not_copy_base_for_each_endpoint(monkeypatch):
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 3) for i in range(10)]
+    flag = m.bool()
+    marker = m.bool()
+    base = ClauseGroup._from_dimacs_trusted(m, [(marker.id,)] * 100)
+    condition = sum_expr(xs) <= 8 * flag
+    with m.physical_inspection():
+        lhs = analyze_affine_side(m, condition._lhs._realize_int_terms(m))
+        rhs = analyze_affine_side(m, condition._rhs._realize_int_terms(m))
+        monkeypatch.setattr(_EncoderDispatch, "compile", staticmethod(lambda *args: base))
+
+        def no_concat(*args):
+            raise AssertionError("copied the relaxed sum CNF")
+
+        monkeypatch.setattr(ClauseStorage, "__add__", no_concat)
+        result = _EncoderDispatch._try_integer_sum_bigm_fastpath(m, lhs, "<=", rhs)
+        expected = [tuple((x == 0).only_if(~flag).dimacs) for x in xs]
+    assert list(base._enforcement_rows()) == [(marker.id,)] * 100
+    assert list(result._enforcement_rows()) == [(marker.id,)] * 100 + expected

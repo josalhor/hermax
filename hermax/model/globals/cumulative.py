@@ -1,8 +1,8 @@
 """Cumulative resource constraints with explicit posting and reification."""
 
 from bisect import bisect_right
-from heapq import nlargest, nsmallest
-from itertools import accumulate, combinations
+from heapq import heappop, heappush, nlargest, nsmallest
+from itertools import accumulate, combinations, groupby
 
 from hermax.internal.operation_cache import _Identity
 
@@ -19,32 +19,9 @@ from ..expressions import (
 )
 from ..variables import IntVar
 from ..compilation.circuit import ExactCircuit
-from ..integer.binary import reify_order
+from .ordering import _order_indicator as _order_indicator
 from .common import _defined, _flatten, _group, _integer_items, _physical_value, _defer_global
 from ..compilation.presolve.native_metadata import GlobalFacts
-
-
-def _order_indicator(model, left, right, offset=0):
-    # left + offset <= right. Use the first requested polarity.
-    left, right = _physical_value(left), _physical_value(right)
-    if left is right:
-        return offset <= 0
-    if left.ub + offset <= right.lb:
-        return True
-    if left.lb + offset > right.ub:
-        return False
-
-    def define(out):
-        if left._binary_primary and right._binary_primary:
-            return reify_order(left, right, offset, out)
-        return left._relop_intvar(right, "<=", offset).iff(out)
-
-    key = ("integer_order_predicate", _Identity(left), _Identity(right), offset)
-    dual = ("integer_order_predicate", _Identity(right), _Identity(left), 1 - offset)
-    cached = model._definitions.lookup(dual)
-    if cached is not None:
-        return ~cached
-    return model.canonical_internal_bool(key, definition=define)
 
 
 def _activity_indicator(model, start, duration, time):
@@ -56,16 +33,51 @@ def _activity_indicator(model, start, duration, time):
         return circuit.and2(begins, ends)
 
 
+def _active_job_windows(jobs):
+    """Sweep possible activity intervals [lb, ub + duration).
+
+    The active mapping is borrowed until the next iteration. All jobs
+    beginning at the same tick enter together, including repeated starts.
+    """
+    order = sorted(range(len(jobs)), key=lambda i: jobs[i][0].lb)
+    active = {}
+    expiry = []
+    for tick, indices in groupby(order, key=lambda i: jobs[i][0].lb):
+        while expiry and expiry[0][0] <= tick:
+            _, i = heappop(expiry)
+            del active[i]
+        entering = list(indices)
+        for i in entering:
+            start, duration, _ = jobs[i]
+            active[i] = None
+            heappush(expiry, (start.ub + duration, i))
+        yield tick, active, entering
+
+
+def _overlapping_job_pairs(jobs):
+    """Yield each overlapping pair once, with the smaller index first."""
+    if jobs and max(s.lb for s, _, _ in jobs) < min(s.ub + d for s, d, _ in jobs):
+        # All windows share a common tick. Direct enumeration avoids a
+        # sweep when every pair must be considered anyway.
+        yield from combinations(range(len(jobs)), 2)
+        return
+    for _, active, entering in _active_job_windows(jobs):
+        for i in entering:
+            for j in active:
+                if j == i:
+                    break
+                yield (j, i) if j < i else (i, j)
+
+
 def _residual_plan(jobs, capacity):
     """Conflicting pairs and necessary start checks for positive jobs that fit."""
     if sum(nlargest(2, (w for _, _, w in jobs))) <= capacity:
         return None
     pairs = []
-    for i, j in combinations(range(len(jobs)), 2):
-        s, d, w = jobs[i]
-        other, width, r = jobs[j]
-        if w + r > capacity and s.lb < other.ub + width and other.lb < s.ub + d:
+    for i, j in _overlapping_job_pairs(jobs):
+        if jobs[i][2] + jobs[j][2] > capacity:
             pairs.append((i, j))
+    pairs.sort()
     if not pairs:
         return None
     if sum(nsmallest(2, (w for _, _, w in jobs))) > capacity:
@@ -75,8 +87,7 @@ def _residual_plan(jobs, capacity):
     # compatible light jobs. Between earliest starts the possible active
     # set only shrinks, so the sweep is independent of the horizon.
     needed = set()
-    for t in {s.lb for s, _, _ in jobs}:
-        active = [i for i, (s, d, _) in enumerate(jobs) if s.lb <= t < s.ub + d]
+    for t, active, _ in _active_job_windows(jobs):
         weights = sorted(jobs[i][2] for i in active)
         split = bisect_right(weights, capacity // 2)
         light, heavy = weights[:split], weights[split:]
@@ -97,16 +108,17 @@ def _residual_plan(jobs, capacity):
 
     # At the latest start in an overload every other running job must
     # overlap this anchor and be compatible with it. Keep only those terms.
-    checks = []
-    for i in sorted(needed):
-        anchor, _, w = jobs[i]
-        candidates = [
-            j
-            for j, (s, d, r) in enumerate(jobs)
-            if j != i and w + r <= capacity and s.lb <= anchor.ub and anchor.lb < s.ub + d
-        ]
-        checks.append((i, candidates))
-    return pairs, checks
+    candidates = {i: [] for i in needed}
+    if candidates:
+        for i, j in _overlapping_job_pairs(jobs):
+            s, _, w = jobs[i]
+            other, _, r = jobs[j]
+            if w + r <= capacity:
+                if i in candidates and other.lb <= s.ub:
+                    candidates[i].append(j)
+                if j in candidates and s.lb <= other.ub:
+                    candidates[j].append(i)
+    return pairs, [(i, sorted(candidates[i])) for i in sorted(candidates)]
 
 
 def _task_load(model, time, jobs):

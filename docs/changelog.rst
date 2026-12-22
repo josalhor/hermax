@@ -6,12 +6,18 @@ Version 1.4.0
 
 * Added a preprocessor to the modelling layer.
 * Switched the modelling compiler to lazy compilation by default.
+* Improved compilation speed and reduced memory usage.
+* Added new globals: ``count_equal()``, ``among()``, ``gcc()``, ``nvalue()``, ``reservoir()``, ``inverse()``, ``xor()``, ``ite()``, ``all_equal()``, ``increasing()``, ``decreasing()``, ``lex_chain()``, ``circuit()``, ``circuit_arcs()``, ``element()``, ``nd_element()`` and ``short_table()``.
+* Improved existing global constraint encodings and reification.
+* Improved incremental modelling and objective handling.
 
 Version 1.3.8
 -------------
 
 * Added ``Model.trunc_div()`` and ``Model.trunc_mod()`` for division and remainder ala C++.
 * Improved edge case consistency of floating point objectives.
+* Added adaptive compression for structured table constraints.
+* Extended ``Model.min()`` inputs and allowed integer lookups on either side of comparisons.
 
 Version 1.3.7
 -------------

@@ -419,19 +419,14 @@ def comparison(integer, tag, value):
         # At the highest bit this suffix is unique to the requested
         # threshold. Define the public predicate directly as the final gate.
         out = predicate if i == len(integer._binary_view) - 1 else model.fresh_internal_bool()
+        # These are model-owned, already reserved IDs. Emit the same three
+        # clauses directly instead of constructing temporary Clause objects.
+        o, b, s = out.id, bit_id, model._lit_to_dimacs(state)
         if is_and:
-            definition = (
-                Clause(model, [~out, bit]),
-                Clause(model, [~out, state]),
-                Clause(model, [out, ~bit, ~state]),
-            )
+            definition = ((-o, b), (-o, s), (o, -b, -s))
         else:
-            definition = (
-                Clause(model, [~bit, out]),
-                Clause(model, [~state, out]),
-                Clause(model, [~out, bit, state]),
-            )
-        model._register_literal_definition(out, ClauseGroup(model, definition))
+            definition = ((-b, o), (-s, o), (-o, b, s))
+        model._register_literal_definition(out, ClauseGroup._from_dimacs_trusted(model, definition))
         gates[gate_key] = out
         state = out
     if state is not predicate:

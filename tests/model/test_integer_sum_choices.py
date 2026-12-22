@@ -4,7 +4,9 @@ import operator
 import pytest
 from pysat.solvers import Solver
 
-from hermax.model import Model, sum_expr
+from hermax.model import ClauseGroup, Model, sum_expr
+from hermax.model.expressions import DeferredClauseGroup, PBConstraint
+from hermax.internal._clause_storage import ClauseStorage
 from hermax.model.integer import sum as sums
 from hermax.model.integer import sum_choices as choices
 
@@ -170,3 +172,49 @@ def test_small_boundary_counts_match_enumeration_and_saturation(monkeypatch):
                     assert choices._coefficient(widths, target, cap) == min(expected, cap + 1)
     monkeypatch.setattr(choices.limits, "STATE_LIMIT", 10)
     assert choices._coefficient([20, 20, 20], 20, 100) == 101
+
+
+def test_sum_tree_does_not_unpack_child_clause_storage(monkeypatch):
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 3) for i in range(8)]
+    markers = [m.bool() for _ in range(7)]
+    groups = [ClauseGroup._from_dimacs_trusted(m, [(lit.id,)]) for lit in markers]
+    child_stores = {id(group._clauses) for group in groups}
+    original_iter = ClauseStorage.__iter__
+    pending = iter(groups)
+
+    def no_child_iteration(storage):
+        if id(storage) in child_stores:
+            raise AssertionError("unpacked child CNF")
+        return original_iter(storage)
+
+    monkeypatch.setattr(PBConstraint, "_compile_clauses", lambda self: next(pending))
+    monkeypatch.setattr(ClauseStorage, "__iter__", no_child_iteration)
+    tree = choices._tree_plan([3] * 8, 12, "==", 100000)
+    with m.physical_inspection():
+        result = choices.encode_tree(m, [(x, 1) for x in xs], [1] * 8, 12, "==", tree)
+    assert list(result._enforcement_rows()) == [(lit.id,) for lit in markers]
+
+
+def test_sum_tree_preserves_deferred_child_realization_order(monkeypatch):
+    m = Model()
+    xs = [m.int(f"x{i}", 0, 3) for i in range(8)]
+    markers = [m.bool() for _ in range(7)]
+    events = []
+
+    def compile_child(self):
+        i = len(events)
+        events.append(("compile", i))
+
+        def realize():
+            events.append(("realize", i))
+            return ClauseGroup._from_dimacs_trusted(m, [(markers[i].id,)])
+
+        return DeferredClauseGroup(m, realize)
+
+    monkeypatch.setattr(PBConstraint, "_compile_clauses", compile_child)
+    tree = choices._tree_plan([3] * 8, 12, "==", 100000)
+    with m.physical_inspection():
+        result = choices.encode_tree(m, [(x, 1) for x in xs], [1] * 8, 12, "==", tree)
+    assert events == [("compile", i) for i in range(7)] + [("realize", i) for i in range(7)]
+    assert list(result._enforcement_rows()) == [(lit.id,) for lit in markers]

@@ -414,11 +414,7 @@ class _ObjectiveProxy:
 
     def _apply_lit_weights(self, lit_weights: dict[int, int | float], offset: int | float):
         m = self._model
-        updates = {
-            sid: 0
-            for sid in m._soft_store.ids
-            if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
-        }
+        updates = {sid: 0 for sid in m._soft_store.active_ids()}
         selected, additions = self._plan_lit_weights(lit_weights)
         updates.update(selected)
         created = apply_soft_weights(m, updates, additions)
@@ -583,11 +579,7 @@ class _ObjectiveProxy:
         m = self._model
         apply_soft_weights(
             m,
-            {
-                sid: 0
-                for sid in m._soft_store.ids
-                if m._soft_store.rows[m._soft_store.index_of(sid)][0] > 0
-            },
+            {sid: 0 for sid in m._soft_store.active_ids()},
         )
         self._has_numeric_weights = False
         self._offset = 0

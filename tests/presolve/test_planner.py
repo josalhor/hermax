@@ -5,6 +5,7 @@ import unittest
 from test_arithmetic import Domain, Row, eq
 from _presolve_test_target.planner import Entry, Facts, Policy
 from _presolve_test_target.session import Session
+from _presolve_test_target.kernels import Budget, Cardinality
 
 
 class PlannerTests(unittest.TestCase):
@@ -127,6 +128,33 @@ class PlannerTests(unittest.TestCase):
         )
         self.assertFalse(plan.conflict)
         self.assertIn(eq({x: 1, z: -1}, -1), plan.derived)
+
+    def test_committed_occurrence_lookup_hashes_relation_once(self):
+        class CountedMembers(tuple):
+            calls = 0
+
+            def __hash__(self):
+                type(self).calls += 1
+                return super().__hash__()
+
+        facts = Facts()
+        members = CountedMembers(facts.atom(Domain(0, 1)) for _ in range(1000))
+        count = facts.atom(Domain(0, len(members)))
+        relation = (CountedMembers((*members, count)), Cardinality((1,)))
+        facts.record_relation(*relation)
+        owners = {i: (i,) for i in members}
+        entries = [Entry(Row.make(((i, 1) for i in members), lo=1, hi=1))]
+        CountedMembers.calls = 0
+        meter = Budget(5000)
+        self.assertEqual(
+            tuple(facts._committed_occurrences(entries, (), owners, meter)), (relation,)
+        )
+        self.assertLessEqual(CountedMembers.calls, 2)
+        self.assertEqual(meter.work, 3001)
+        # Pending relations must still suppress the same committed witness.
+        self.assertEqual(
+            tuple(facts._committed_occurrences(entries, (relation,), owners, Budget(5000))), ()
+        )
 
     def test_zero_budget_keeps_hard_semantics(self):
         facts = Facts()

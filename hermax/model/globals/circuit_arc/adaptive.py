@@ -380,19 +380,27 @@ def ce_path_estimate(schedule, entries, exits, *, reverse=True):
     a, c, l = schedule.auxiliaries, schedule.clauses, schedule.literals
     if not entries or not exits:
         return a, c, l
+    # Boundary multiplicities matter, but the cost depends only on the
+    # vertex and whether its selector is constant. Index once, then visit
+    # the members of each elimination step instead of all boundary arcs.
+    boundary = {}
+    for u, g in (*entries, *exits):
+        if g is not False:
+            count, literals = boundary.get(u, (0, 0))
+            boundary[u] = (count + 1, literals + 1 + int(g is not True))
     for f, group, edges in schedule.steps:
         if f is None:
             continue
-        members = set(group)
-        for u, v, g in edges:
-            if reverse and u != f and v != f:
-                c += 1
-                l += 2 + int(g is not True)
-        for u, g in (*entries, *exits):
-            if u in members and g is not False:
-                count = len(group) - 1 if u == f else 1
-                c += count
-                l += count * (1 + int(g is not True))
+        if reverse:
+            for u, v, g in edges:
+                if u != f and v != f:
+                    c += 1
+                    l += 2 + int(g is not True)
+        for u in group:
+            count, literals = boundary.get(u, (0, 0))
+            scale = len(group) - 1 if u == f else 1
+            c += scale * count
+            l += scale * literals
     return a, c, l
 
 

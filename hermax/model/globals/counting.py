@@ -109,7 +109,10 @@ def gcc(model, items, values, occurrences, *, closed):
     def choices(x):
         return domain[bisect_left(domain, x.lb) : bisect_right(domain, x.ub)]
 
-    mandatory = sum(len(choices(x)) == x.ub - x.lb + 1 for x in items)
+    # Counting the slice does not require copying its values for every item.
+    mandatory = sum(
+        bisect_right(domain, x.ub) - bisect_left(domain, x.lb) == x.ub - x.lb + 1 for x in items
+    )
     closed = closed or mandatory == len(items)
 
     columns = {}

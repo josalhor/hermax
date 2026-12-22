@@ -1,6 +1,7 @@
 import pytest
 
 from hermax.model import Clause, ClauseGroup, Model
+from hermax.model.expressions import _requires_deferred_dependencies
 
 
 @pytest.mark.parametrize("choices", [3, 10, 100, 500, 1000])
@@ -132,3 +133,51 @@ def test_definition_barrier_retries_and_handles_new_definitions(monkeypatch):
     assert {a.id, b.id} <= m._realized_literal_defs
     assert not m._definitions._new_ids
     assert len(m.to_cnf().clauses) == 2
+
+
+def test_multi_operand_dependency_check_shares_one_walk(monkeypatch):
+    m = Model()
+    x = m.int("x", 0, 4)
+    predicate = x == 2
+    enum = m.enum("choice", list(range(1000)))
+    choices = list(enum._choice_lits.values())
+    group = m._definitions.pending[choices[0].id]
+    original = type(group._clauses).__iter__
+    visits = 0
+
+    def count(rows):
+        nonlocal visits
+        if rows is group._clauses:
+            visits += 1
+        return original(rows)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(group._clauses), "__iter__", count)
+        assert not _requires_deferred_dependencies(*choices)
+        assert visits == 1
+        assert _requires_deferred_dependencies(*choices, predicate)
+    assert predicate.id not in m._realized_literal_defs
+    assert m.solve(assumptions=[enum == 42, predicate])[enum] == 42
+    m.close_incremental()
+
+
+def test_realization_walk_preserves_live_dependencies_and_postorder():
+    from hermax.model.expressions import DeferredClauseGroup
+
+    m = Model()
+    a, b, c, ordinary = [m.bool() for _ in range(4)]
+    rows = [(-a.id, ordinary.id), (-a.id, b.id), (-a.id, c.id)]
+    root = ClauseGroup._from_dimacs_trusted(m, rows)
+    m._register_literal_definition(a, root)
+
+    def build():
+        m._register_literal_definition(c, ClauseGroup._from_dimacs_trusted(m, [(c.id,)]))
+        return ClauseGroup._from_dimacs_trusted(m, [(b.id,)])
+
+    m._register_literal_definition(b, DeferredClauseGroup(m, build))
+    m._definitions.realize_id(m, a.id)
+    assert list(map(tuple, m._hard)) == [(b.id,), (c.id,), *rows]
+    assert m._definitions.realized == {a.id, b.id, c.id}
+    assert not m._definitions.active
+    m.compile()
+    assert list(map(tuple, m._hard)) == [(b.id,), (c.id,), *rows]
