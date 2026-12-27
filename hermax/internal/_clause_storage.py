@@ -61,6 +61,10 @@ class ClauseStorage:
             return self._wrap(self._storage.with_literal(literal))
         return self._wrap(self._storage.with_literal(literal, rows))
 
+    def remap(self, segments):
+        """Shift variables: each ``(first, shift)`` applies up to the next segment."""
+        return self._wrap(self._storage.remap(segments))
+
     def realize_pending(self, pending, realized, callback, model):
         return self._storage.realize_pending(pending, realized, callback, model)
 

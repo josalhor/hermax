@@ -209,7 +209,8 @@ Behavior Notes
 for IPAMIR conformance. ``IncompletePortfolioSolver`` is different by design:
 
 * it may return valid feasible solutions without proving optimality
-* it does not guarantee trusted ``UNSAT`` classification
+* it does not guarantee trusted ``UNSAT`` classification: when only incomplete
+  solvers report ``UNSAT``, the status is ``UNKNOWN``
 * it is therefore expected to use ``PASS/SKIP`` policies for exact-optimum and
   exact-UNSAT conformance tests.
 

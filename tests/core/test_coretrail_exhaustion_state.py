@@ -86,3 +86,99 @@ def test_exhaustion_rollback_and_assumptions(full, minz, adapt):
                     assert not ok and s.get_status() == int(SolveStatus.UNSAT)
     finally:
         s.close()
+
+
+@pytest.mark.parametrize("weights", [(1, 1), (1, 7)])
+def test_batched_unit_cores_and_cliques_with_replaced_objective(weights):
+    # Many disjoint conflicting pairs and many literals that fail by
+    # propagation: their list updates are shared, their rollback is not.
+    n = 600
+    f = WCNF()
+    pairs = [(i, i + 1) for i in range(1, n, 2)]
+    units = range(n + 1, 2 * n + 1)
+    for a, b in pairs:
+        f.append([-a, -b])
+    for v in units:
+        f.append([-v, v + n])
+        f.append([-v, -v - n])
+    low, high = weights
+    for a, b in pairs:
+        f.append([a], weight=low)
+        f.append([b], weight=high)
+    for v in units:
+        f.append([v], weight=high)
+    s = make_solver(f, adapt=True)
+    try:
+        assert s.solve()
+        assert s.get_cost() == len(pairs) * low + n * high
+        # Only one clique and one unit core change.
+        s.set_soft(1, high + 1)
+        s.set_soft(n + 1, 0)
+        assert s.solve()
+        assert s.get_cost() == len(pairs) * low + n * high + (high - low) - high
+        # Replace the objective: prefer everything false.
+        for v in range(1, 2 * n + 1):
+            s.set_soft(v, 0)
+            s.set_soft(-v, 1)
+        assert s.solve()
+        assert s.get_cost() == 0
+        assert s.solve(assumptions=[1])
+        assert s.get_cost() == 1
+    finally:
+        s.close()
+
+
+def test_batched_contradictions_and_forced_softs_roll_back():
+    n = 300
+    f = WCNF()
+    selectors = range(2 * n + 1, 3 * n + 1)
+    for v in range(1, n + 1):  # softs on both signs
+        f.append([v], weight=1 + v % 3)
+        f.append([-v], weight=2)
+    for v in range(n + 1, 2 * n + 1):  # forced to false by its own assumption
+        f.append([v], weight=3)
+        f.append([-(v + n), -v])
+    both = sum(min(1 + v % 3, 2) for v in range(1, n + 1))
+    s = make_solver(f, adapt=True)
+    try:
+        assert s.solve()
+        assert s.get_cost() == both
+        # Forced through propagation, then directly, then not at all.
+        assert s.solve(assumptions=list(selectors))
+        assert s.get_cost() == both + 3 * n
+        assert s.solve(assumptions=[-v for v in range(n + 1, 2 * n + 1)])
+        assert s.get_cost() == both + 3 * n
+        assert s.solve(assumptions=[1, selectors[0]])
+        assert s.get_cost() == both + 3
+        model = s.get_model()
+        assert [abs(lit) for lit in model] == list(range(1, 3 * n + 1))
+        assert all(s.val(lit) == 1 and s.val(-lit) == -1 for lit in model)
+        assert s.solve()
+        assert s.get_cost() == both
+    finally:
+        s.close()
+
+
+def test_literal_lookup_matches_model_with_unmapped_variables(tmp_path):
+    solver = make_solver(WCNF())
+    try:
+        solver.reserve_vars(12)
+        solver.add_clause([-1])
+        solver.add_clause([9])
+        solver.set_soft(4, 3)
+        expected = [-1, -2, -3, 4, -5, -6, -7, -8, 9, -10, -11, -12]
+        for step in range(3):
+            if step == 2:
+                path = str(tmp_path / "state")
+                solver.save(path)
+                solver.close()
+                solver = type(solver).load(path)
+                assert solver.get_model() == expected
+            assert solver.solve()
+            model = solver.get_model()
+            assert model == expected
+            assert solver.get_cost() == 0
+            assert all(solver.val(lit) == 1 and solver.val(-lit) == -1 for lit in model)
+            assert solver.val(13) == solver.val(-13) == 0
+    finally:
+        solver.close()

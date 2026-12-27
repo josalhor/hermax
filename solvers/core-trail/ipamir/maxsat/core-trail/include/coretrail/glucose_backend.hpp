@@ -7,6 +7,9 @@
 
 namespace coretrail {
 
+class StateWriter;
+class StateReader;
+
 enum class SatResult : int {
     SAT = 1,
     UNSAT = 0,
@@ -42,6 +45,8 @@ class GlucoseBackend {
     void clear_termination_request();
     bool termination_requested() const;
     void reset();
+    void save(StateWriter& ar) const;
+    void load(StateReader& ar);
 
   private:
     struct Impl;

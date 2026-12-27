@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <new>
@@ -474,6 +475,66 @@ PyObject *storage_with_literal(Storage *self, PyObject *args) {
     });
 }
 
+// Shift variables by segment: (first, shift) applies from variable first up to
+// the next segment. Smaller variables are kept.
+PyObject *storage_remap(Storage *self, PyObject *segments) {
+    return checked([&]() -> PyObject * {
+        Ref seq(PySequence_Tuple(segments));
+        if (!seq) return nullptr;
+        std::vector<std::pair<long long, long long>> shifts;
+        for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(seq.get()); ++i) {
+            PyObject *item = PyTuple_GET_ITEM(seq.get(), i);
+            if (!PyTuple_Check(item)) {
+                PyErr_SetString(PyExc_TypeError, "remap segments must be tuples");
+                return nullptr;
+            }
+            long long first, shift;
+            if (!PyArg_ParseTuple(item, "LL:remap", &first, &shift)) return nullptr;
+            if (first < 1 || shift < 0 || shift > INT64_MAX - INT32_MAX ||
+                (!shifts.empty() && first <= shifts.back().first)) {
+                PyErr_SetString(PyExc_ValueError, "invalid remap segments");
+                return nullptr;
+            }
+            shifts.emplace_back(first, shift);
+        }
+        SharedData source = self->data;
+        if (!source->wide.empty()) {
+            PyErr_SetString(PyExc_ValueError, "remapping needs 32-bit literals");
+            return nullptr;
+        }
+        SharedData result = empty_data();
+        result->literals.reserve(source->literals.size());
+        result->ends.reserve(source->ends.size());
+        std::vector<long long> row;
+        for (size_t i = 0; i < source->size(); ++i) {
+            bool wide = false;
+            row.clear();
+            for (size_t j = source->ends[i]; j < source->ends[i + 1]; ++j) {
+                long long number = source->literals[j], variable = number < 0 ? -number : number;
+                auto next = std::upper_bound(shifts.begin(), shifts.end(), variable,
+                    [](long long value, const auto &segment) { return value < segment.first; });
+                if (next != shifts.begin()) variable += std::prev(next)->second;
+                wide |= variable > INT32_MAX;
+                row.push_back(number < 0 ? -variable : variable);
+            }
+            if (!wide) {
+                for (long long number : row) result->literals.push_back(static_cast<int32_t>(number));
+                result->ends.push_back(result->literals.size());
+                continue;
+            }
+            Ref values(PyTuple_New(static_cast<Py_ssize_t>(row.size())));
+            if (!values) return nullptr;
+            for (size_t j = 0; j < row.size(); ++j) {
+                PyObject *value = PyLong_FromLongLong(row[j]);
+                if (!value) return nullptr;
+                PyTuple_SET_ITEM(values.get(), static_cast<Py_ssize_t>(j), value);
+            }
+            if (result->append(values.get())) return nullptr;
+        }
+        return wrap(&StorageType, std::move(result));
+    });
+}
+
 PyObject *storage_to_lists(Storage *self, PyObject *) {
     return checked([&]() {
         SharedData source = self->data;
@@ -555,6 +616,7 @@ PyMethodDef methods[] = {
     {"append", reinterpret_cast<PyCFunction>(storage_append), METH_O, nullptr},
     {"extend", reinterpret_cast<PyCFunction>(storage_extend), METH_O, nullptr},
     {"with_literal", reinterpret_cast<PyCFunction>(storage_with_literal), METH_VARARGS, nullptr},
+    {"remap", reinterpret_cast<PyCFunction>(storage_remap), METH_O, nullptr},
     {"iter_from", reinterpret_cast<PyCFunction>(storage_iter_from), METH_O, nullptr},
     {"to_lists", reinterpret_cast<PyCFunction>(storage_to_lists), METH_NOARGS, nullptr},
     {"export", reinterpret_cast<PyCFunction>(storage_export), METH_NOARGS, nullptr},

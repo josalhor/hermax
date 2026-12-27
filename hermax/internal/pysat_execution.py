@@ -21,6 +21,9 @@ def solve_pysat_with_time_limit(
     if limit is None:
         return solver.solve(assumptions=list(assumptions))
 
+    # Backends without interruption (CaDiCaL, Lingeling) raise here, before the
+    # search, instead of running past the limit and losing the answer.
+    solver.clear_interrupt()
     finished = threading.Event()
 
     def interrupt_when_due() -> None:

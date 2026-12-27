@@ -100,6 +100,71 @@ class ItotDag {
 
     void add_mutex_clique(const std::vector<int>& clique) { (void)clique; }
 
+    // Snapshot support. Nodes are identified by their position in owned_;
+    // children always precede their parent. A cached counter's KeyId is
+    // identified by the position of its root.
+    static constexpr std::uint32_t no_node = UINT32_MAX;
+
+    template <class Archive> void save(Archive& ar) const {
+        const auto ids = node_ids();
+        ar(static_cast<std::uint64_t>(owned_.size()));
+        for (const auto& node : owned_)
+            ar(node->vars, node->nof_input, node->left ? ids.at(node->left) : no_node,
+               node->right ? ids.at(node->right) : no_node);
+        std::unordered_map<Key, std::uint32_t, LiteralVectorHash> roots;
+        for (const auto& [key, root] : exact_cache_)
+            roots.emplace(key, ids.at(root));
+        ar(roots);
+    }
+
+    template <class Archive> void load(Archive& ar) {
+        clear();
+        const auto child = [&](std::uint32_t id) -> TotTree* {
+            if (id == no_node)
+                return nullptr;
+            ar.require(id < owned_.size());
+            return owned_[id].get();
+        };
+        for (std::size_t n = ar.count(20); n > 0; --n) {
+            auto node = std::make_unique<TotTree>();
+            std::uint32_t left, right;
+            ar(node->vars, node->nof_input, left, right);
+            node->left = child(left);
+            node->right = child(right);
+            ar.require((node->left == nullptr) == (node->right == nullptr));
+            ar.require(node->nof_input ==
+                       (node->left ? node->left->nof_input + node->right->nof_input : 1U));
+            ar.require(!node->vars.empty() && node->vars.size() <= node->nof_input);
+            owned_.push_back(std::move(node));
+        }
+        std::unordered_map<Key, std::uint32_t, LiteralVectorHash> roots;
+        ar(roots);
+        for (auto& [key, id] : roots) {
+            ar.require(id < owned_.size() && owned_[id]->nof_input == key.size());
+            exact_cache_.emplace(key, owned_[id].get());
+        }
+    }
+
+    std::unordered_map<const TotTree*, std::uint32_t> node_ids() const {
+        if (owned_.size() >= no_node)
+            throw std::length_error("Too many totalizer nodes");
+        std::unordered_map<const TotTree*, std::uint32_t> ids;
+        ids.reserve(owned_.size());
+        for (std::size_t i = 0; i < owned_.size(); ++i)
+            ids.emplace(owned_[i].get(), static_cast<std::uint32_t>(i));
+        return ids;
+    }
+
+    std::unordered_map<KeyId, std::uint32_t> key_ids() const {
+        const auto ids = node_ids();
+        std::unordered_map<KeyId, std::uint32_t> out;
+        for (const auto& [key, root] : exact_cache_)
+            out.emplace(&key, ids.at(root));
+        return out;
+    }
+
+    TotTree* node_at(std::uint32_t id) const { return owned_.at(id).get(); }
+
     void clear() {
         exact_cache_.clear();
         owned_.clear();

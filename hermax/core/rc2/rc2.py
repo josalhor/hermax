@@ -118,6 +118,11 @@ As can be seen in the example above, the solver can be instructed
 either to compute one MaxSAT solution of an input formula, or to
 enumerate a given number (or *all*) of its top MaxSAT solutions.
 
+Importantly, the value of the cost computed during the solving process is
+*not* the optimal value of the objective function. Instead, it is a
+*complement* to the optimal value, i.e. the smallest price one has to pay
+with the optimal solution.
+
 ==============
 Module details
 ==============
@@ -126,14 +131,17 @@ Module details
 #
 # ==============================================================================
 from __future__ import print_function
+import bisect
 import collections
 import getopt
-from math import copysign
+import heapq
 import os
 from hermax.formula import CNFPlus, WCNFPlus
 from hermax.encoder.card import ITotalizer
 from hermax.core.utils import normalize_wcnf_formula
+from pysat.process import Processor
 from pysat.solvers import Solver, SolverNames
+from threading import Timer
 import re
 import six
 from six.moves import range
@@ -148,7 +156,7 @@ blomap = {"none": 0, "basic": 1, "div": 3, "cluster": 5, "full": 7}
 #
 # ==============================================================================
 class _VariableCounter:
-    """RC2's anonymous variable allocator, synchronized with totalizer IDs."""
+    """Fresh IDs without the object maps of PySAT's IDPool."""
 
     def __init__(self, start_from):
         self.top = start_from - 1
@@ -158,6 +166,8 @@ class _VariableCounter:
         return self.top
 
 
+#
+# ==============================================================================
 class RC2(object):
     """
     Implementation of the basic RC2 algorithm. Given a (weighted)
@@ -171,17 +181,17 @@ class RC2(object):
     - *unsatisfiable core reduction* (see method :func:`minimize_core`),
     - *intrinsic AtMost1 constraints* (see method :func:`adapt_am1`).
 
-    :class:`RC2` can use any SAT solver available in PySAT. The
-    default SAT solver to use is ``g3`` (see
-    :class:`.SolverNames`). Additionally, if Glucose is chosen,
-    the ``incr`` parameter controls whether to use the incremental
-    mode of Glucose [7]_ (turned off by default). Boolean
-    parameters ``adapt``, ``exhaust``, and ``minz`` control
-    whether or to apply detection and adaptation of intrinsic
-    AtMost1 constraints, core exhaustion, and core reduction.
-    Unsatisfiable cores can be trimmed if the ``trim`` parameter
-    is set to a non-zero integer. Finally, verbosity level can be
-    set using the ``verbose`` parameter.
+    :class:`RC2` can use any SAT solver available in PySAT. The default
+    SAT solver to use is ``g3`` (see :class:`.SolverNames`). Additionally,
+    if Glucose is chosen, the ``incr`` parameter controls whether to use
+    the incremental mode of Glucose [7]_ (turned off by default). Boolean
+    parameters ``adapt``, ``exhaust``, and ``minz`` control whether or to
+    apply detection and adaptation of intrinsic AtMost1 constraints, core
+    exhaustion, and core reduction. Unsatisfiable cores can be trimmed if
+    the ``trim`` parameter is set to a non-zero integer. Formula
+    preprocessing can be applied a given number of rounds specified as the
+    value of parameter ``process``. Finally, verbosity level can be set
+    using the ``verbose`` parameter.
 
     .. [7] Gilles Audemard, Jean-Marie Lagniez, Laurent Simon.
         *Improving Glucose for Incremental SAT Solving with
@@ -194,6 +204,7 @@ class RC2(object):
     :param exhaust: do core exhaustion
     :param incr: use incremental mode of Glucose
     :param minz: do heuristic core reduction
+    :param process: apply formula preprocessing this many times
     :param trim: do core trimming at most this number of times
     :param verbose: verbosity level
 
@@ -203,6 +214,7 @@ class RC2(object):
     :type exhaust: bool
     :type incr: bool
     :type minz: bool
+    :type process: int
     :type trim: int
     :type verbose: int
     """
@@ -215,23 +227,33 @@ class RC2(object):
         exhaust=False,
         incr=False,
         minz=False,
+        process=0,
         trim=0,
         verbose=0,
     ):
         """
         Constructor.
         """
+
         formula = normalize_wcnf_formula(formula)
 
         # saving verbosity level and other options
         self.verbose = verbose
         self.exhaust = exhaust
+        self.process = process
         self.solver = solver
         self.adapt = adapt
         self.minz = minz
         self.trim = trim
 
+        # oracles are initialised to be None
+        self.oracle, self.processor = None, None
+
+        # parameters related to asynchronous interruption
+        self.expect_interrupt, self.interrupted = False, False
+
         # clause selectors and mapping from selectors to clause ids
+        # .sall, .s2cl, and .sneg are required only for model enumeration
         self.sels, self.smap, self.sall, self.s2cl, self.sneg = [], {}, [], {}, set([])
 
         # other MaxSAT related stuff
@@ -241,6 +263,7 @@ class RC2(object):
         self.bnds = {}  # a mapping from sum assumptions to totalizer bounds
         self.tobj = {}  # a mapping from sum assumptions to totalizer objects
         self.swgt = {}  # a mapping from sum assumptions to their core weights
+        self.filt = []  # contextual assumptions (useless in RC2)
         self.cost = 0
 
         # mappings between internal and external variables
@@ -255,6 +278,22 @@ class RC2(object):
         wght = self.wght.values()
         if not formula.hard and len(self.sels) > 100000 and min(wght) == max(wght):
             self.minz = False
+
+    def _call_oracle(self, assumptions=[], expect_interrupt=False):
+        """
+        Makes a call to the internal SAT solver by means of invoking
+        `oracle.solve_limited()`. The two arguments are the list of
+        assumption literals and the Boolean flag indicating whether the
+        call can be interrupted.
+
+        :param assumptions: a list of assumption literals.
+        :param expect_interrupt: whether :meth:`interrupt` may be called
+
+        :type assumptions: iterable(int)
+        :type expect_interrupt: bool
+        """
+
+        return self.oracle.solve_limited(assumptions=assumptions, expect_interrupt=expect_interrupt)
 
     def __del__(self):
         """
@@ -300,7 +339,10 @@ class RC2(object):
 
         # creating a solver object
         self.oracle = Solver(
-            name=self.solver, bootstrap_with=formula.hard, incr=incr, use_timer=True
+            name=self.solver,
+            bootstrap_with=formula.hard if self.process == 0 else [],
+            incr=incr,
+            use_timer=True,
         )
 
         # adding native cardinality constraints (if any) as hard clauses
@@ -320,9 +362,12 @@ class RC2(object):
             for atm in formula.atms:
                 self.oracle.add_atmost(*atm)
 
+        # the input formula is never modified
+        hard = [list(cl) for cl in formula.hard] if self.process else formula.hard
+
         # adding soft clauses to oracle
         for i, source_clause in enumerate(formula.soft):
-            cl = list(source_clause)  # selectors belong to the solver, never to its input
+            cl = list(source_clause)
             selv = cl[0]  # if clause is unit, selector variable is its literal
 
             if len(cl) > 1:
@@ -330,7 +375,13 @@ class RC2(object):
 
                 self.s2cl[selv] = cl[:]
                 cl.append(-selv)
-                self.oracle.add_clause(cl)
+
+                if self.process == 0:
+                    self.oracle.add_clause(cl)
+                else:
+                    # adding to the hard clauses
+                    # if any preprocessing is required
+                    hard.append(cl)
 
             if selv not in self.wght:
                 # record selector and its weight
@@ -345,6 +396,20 @@ class RC2(object):
         self.sels_set = set(self.sels)
         self.sall = self.sels[:]
 
+        # original weights (as opposed to those after splitting)
+        self.owgt = dict(self.wght)
+
+        # we may end up having zero-weighed soft clauses
+        self.garbage = set([l for l in self.sels if self.wght[l] == 0])
+        if self.garbage:
+            self.filter_assumps()
+
+        # hard clauses are added last if formula processing has to be done
+        if self.process > 0:
+            self.processor = Processor(bootstrap_with=hard)
+            hard = self.processor.process(rounds=self.process, freeze=self.sels).clauses
+            self.oracle.append_formula(hard)
+
         # at this point internal and external variables are the same
         for v in range(1, formula.nv + 1):
             self.vmap.e2i[v] = v
@@ -353,7 +418,7 @@ class RC2(object):
         if self.verbose > 1:
             print(
                 "c formula: {0} vars, {1} hard, {2} soft".format(
-                    formula.nv, len(formula.hard), len(formula.soft)
+                    formula.nv, len(hard), len(formula.soft)
                 )
             )
 
@@ -377,11 +442,18 @@ class RC2(object):
         native cardinality constraints represented as a pair ``(lits,
         bound)``. Only hard cardinality constraints can be added.
 
+        Finally, note that clauses cannot be safely added if formula
+        processing is used (see parameter ``process``) as they may
+        refer to variables eliminated by the processor.
+
         :param clause: a clause to add
         :param weight: weight of the clause (if any)
 
         :type clause: iterable(int)
         :type weight: int
+
+        :return: selector literal for a soft clause and ``None`` for a hard one
+        :rtype: int or None
 
         .. code-block:: python
 
@@ -419,7 +491,7 @@ class RC2(object):
             )
         )
 
-        if not weight:
+        if weight is None:
             if not len(clause) == 2 or not type(clause[0]) in (list, tuple, set):
                 # the clause is hard, and so we simply add it to the SAT oracle
                 self.oracle.add_clause(cl)
@@ -433,6 +505,8 @@ class RC2(object):
                 )
 
                 self.oracle.add_atmost(cl, clause[1], weights=clause[2] if len(clause) == 3 else [])
+
+            return None
         else:
             # soft clauses should be augmented with a selector
             selv = cl[0]  # for a unit clause, no selector is needed
@@ -444,22 +518,27 @@ class RC2(object):
                 cl.append(-selv)
                 self.oracle.add_clause(cl)
 
-            if selv not in self.wght:
-                # record selector and its weight
-                self.sels.append(selv)
-                self.wght[selv] = weight
-                self.smap[selv] = len(self.sels) - 1
-            else:
-                # selector is not new; increment its weight
-                self.wght[selv] += weight
+            if weight:
+                if selv not in self.wght:
+                    # record selector and its weight
+                    self.sels.append(selv)
+                    self.wght[selv] = weight
+                    self.smap[selv] = len(self.sels) - 1
+                else:
+                    # selector is not new; increment its weight
+                    self.wght[selv] += weight
 
-            self.sall.append(selv)
-            self.sels_set.add(selv)
+                self.owgt[selv] = self.owgt.get(selv, 0) + weight
+                self.sall.append(selv)
+                self.sels_set.add(selv)
+
+            return selv
 
     def delete(self):
         """
         Explicit destructor of the internal SAT oracle and all the
-        totalizer objects creating during the solving process.
+        totalizer objects creating during the solving process. This also
+        destroys the processor (if any).
         """
 
         if self.oracle:
@@ -470,7 +549,11 @@ class RC2(object):
             self.oracle.delete()
             self.oracle = None
 
-    def compute(self):
+        if self.processor:
+            self.processor.delete()
+            self.processor = None
+
+    def compute(self, expect_interrupt=False):
         """
         This method can be used for computing one MaxSAT solution,
         i.e. for computing an assignment satisfying all hard
@@ -484,6 +567,12 @@ class RC2(object):
         being followed by blocking the last model. This way one
         can enumerate top-:math:`k` MaxSAT solutions (this can
         also be done by calling :meth:`enumerate()`).
+
+        This MaxSAT call can be asynchronously interrupted, in which case
+        the value of ``expect_interrupt`` must be set to ``True``.
+
+        :param expect_interrupt: whether :meth:`interrupt` may be called
+        :type expect_interrupt: bool
 
         :return: a MaxSAT model
         :rtype: list(int)
@@ -510,6 +599,9 @@ class RC2(object):
             >>> rc2.delete()
         """
 
+        # keeping the current interruption preference
+        self.expect_interrupt = expect_interrupt
+
         # simply apply MaxSAT only once
         res = self.compute_()
 
@@ -522,18 +614,21 @@ class RC2(object):
                 # so let's transform the None model returned to []
                 self.model = []
 
-            self.model = sorted(
-                [
-                    int(copysign(self.vmap.i2e[abs(l)], l))
-                    for l in self.model
-                    if abs(l) in self.vmap.i2e
-                ],
-                key=lambda l: abs(l),
-            )
+            # if formula processing was used, we should restore the model
+            # for the original formula (before selectors are filtered out)
+            if self.processor:
+                self.model = self.processor.restore(self.model)
+
+            self.model = [
+                self.vmap.i2e[l] if l > 0 else -self.vmap.i2e[-l]
+                for l in self.model
+                if abs(l) in self.vmap.i2e
+            ]
+            self.model.sort(key=abs)
 
             return self.model
 
-    def enumerate(self, block=0):
+    def enumerate(self, block=0, expect_interrupt=False):
         """
         Enumerate top MaxSAT solutions (from best to worst). The
         method works as a generator, which iteratively calls
@@ -545,10 +640,18 @@ class RC2(object):
         (MSSes) or minimal correction subsets (MCSes). To block MSSes, one
         should set the ``block`` parameter to ``1``. To block MCSes, set
         it to ``-1``. By the default (for blocking MaxSAT models),
-        ``block`` is set to ``0``.
+        ``block`` is set to ``0``. Note that if formula processing is
+        used (see parameter ``process``), only MCSes can be blocked.
+
+        This MaxSAT enumeration call can be asynchronously interrupted, in
+        which case the value of ``expect_interrupt`` must be set to
+        ``True``.
 
         :param block: preferred way to block solutions when enumerating
+        :param expect_interrupt: whether :meth:`interrupt` may be called
+
         :type block: int
+        :type expect_interrupt: bool
 
         :return: a MaxSAT model
         :rtype: list(int)
@@ -576,9 +679,13 @@ class RC2(object):
             >>> rc2.delete()
         """
 
+        assert not self.processor or block == -1, (
+            "Only MCSes can be blocked if formula processing is used"
+        )
+
         done = False
         while not done:
-            model = self.compute()
+            model = self.compute(expect_interrupt=expect_interrupt)
 
             if model != None:
                 if block == 1:
@@ -615,6 +722,13 @@ class RC2(object):
             else:
                 done = True
 
+    def active_assumps(self):
+        """
+        Get the assumptions for the main core-guided loop.
+        """
+
+        return self.sels + self.sums
+
     def compute_(self):
         """
         Main core-guided loop, which iteratively calls a SAT
@@ -632,8 +746,21 @@ class RC2(object):
         if self.adapt:
             self.adapt_am1()
 
+        # at the beginning, the solver is not interrupted
+        self.interrupted = False
+
         # main solving loop
-        while not self.oracle.solve(assumptions=self.sels + self.sums):
+        while not self._call_oracle(
+            assumptions=self.active_assumps(), expect_interrupt=self.expect_interrupt
+        ):
+            # even if the call has been interrupted, we
+            # still need to finish the current iteration
+            if self.oracle.get_status() is None:
+                self.clear_interrupt()
+
+                if self.verbose > 1:
+                    print("c interrupted; processing the last found core")
+
             self.get_core()
 
             if not self.core:
@@ -648,6 +775,10 @@ class RC2(object):
                         self.cost, len(self.core), len(self.sels) + len(self.sums)
                     )
                 )
+
+            # the solver got interrupted => returning None
+            if self.interrupted:
+                return  # None
 
         return True
 
@@ -706,9 +837,6 @@ class RC2(object):
         # updating the cost
         self.cost += self.minw
 
-        # assumptions to remove
-        self.garbage = set()
-
         if len(self.core_sels) != 1 or len(self.core_sums) > 0:
             # process selectors in the core
             self.process_sels()
@@ -766,8 +894,8 @@ class RC2(object):
         handled by calling :func:`process_am1`.
         """
 
-        # literal connections
-        conns = collections.defaultdict(lambda: set([]))
+        # literal connections and selectors conflicting on their own
+        conns = collections.defaultdict(list)
         confl = []
 
         # prepare connections
@@ -775,68 +903,98 @@ class RC2(object):
             st, props = self.oracle.propagate(assumptions=[l1], phase_saving=2)
             if st:
                 for l2 in props:
-                    if -l2 in self.sels_set:
-                        conns[l1].add(-l2)
-                        conns[-l2].add(l1)
+                    l2 = -l2
+                    if l2 in self.sels_set:
+                        conns[l1].append(l2)
+                        conns[l2].append(l1)
             else:
                 # propagating this literal results in a conflict
                 confl.append(l1)
 
-        if confl:  # filtering out unnecessary connections
-            ccopy = {}
-            confl = set(confl)
+        # sort (in-place) and deduplicate adjacency lists
+        for l in list(conns):
+            neigh = conns[l]
+            if neigh:
+                neigh.sort()
 
-            for l in conns:
-                if l not in confl:
-                    cc = conns[l].difference(confl)
-                    if cc:
-                        ccopy[l] = cc
+                j = 1
+                for i in range(1, len(neigh)):
+                    if neigh[i] != neigh[j - 1]:
+                        neigh[j] = neigh[i]
+                        j += 1
 
-            conns = ccopy
-            confl = list(confl)
+                del neigh[j:]
 
-            # processing unit size cores
+        if confl:
+            # processing unit size cores; each is immediately hardened
             for l in confl:
-                self.core, self.minw = [l], self.wght[l]
-                self.core_sels, self.core_sums = [l], []
-                self.process_core()
+                self.cost += self.wght[l]
+                self.oracle.add_clause([-l])
+                self.garbage.add(l)
 
             if self.verbose > 1:
                 print("c unit cores found: {0}; cost: {1}".format(len(confl), self.cost))
 
+        # the following graph manipulation requires
+        # fast membership checks for confl; making it a set
+        confl = set(confl)
+
+        # current degrees in the remaining graph;
+        # literals disconnected after removing conflicts are ignored
+        degree, lits = {}, set()
+        for l in conns:
+            if l not in confl:
+                d = sum(1 for l2 in conns[l] if l2 not in confl)
+                if d:
+                    degree[l] = d
+                    lits.add(l)
+
+        # detect AM1s on the original formula with conflicting selectors
+        # filtered out, similarly to the previous implementation
         nof_am1 = 0
         len_am1 = []
-        lits = set(conns.keys())
-        while lits:
-            am1 = [min(lits, key=lambda l: len(conns[l]))]
 
-            for l in sorted(conns[am1[0]], key=lambda l: len(conns[l])):
+        # literals ordered by their current degree; an entry is outdated
+        # (and skipped) if its literal is gone or its degree has changed
+        heap = [(degree[l], l) for l in lits]
+        heapq.heapify(heap)
+
+        while lits:
+            d, l = heapq.heappop(heap)
+            if l not in lits or d != degree[l]:
+                continue
+
+            am1 = [l]
+
+            for l in sorted(conns[am1[0]], key=lambda l: degree.get(l, 0)):
                 if l in lits:
                     for l_added in am1[1:]:
-                        if l_added not in conns[l]:
+                        # adjacency lists are sorted, so we use
+                        # binary search for clique membership tests
+                        i = bisect.bisect_left(conns[l], l_added)
+                        if i == len(conns[l]) or conns[l][i] != l_added:
                             break
                     else:
                         am1.append(l)
 
-            # updating remaining lits and connections
+            # updating remaining literals and their degrees
             am1_set = set(am1)
             lits.difference_update(am1_set)
-            for r in am1_set:
-                # Remove only incident edges for removed literals.
-                # Equivalent to global pruning while touching fewer adjacency sets.
-                nbrs = conns.get(r)
-                if not nbrs:
-                    continue
-                for n in tuple(nbrs):
-                    if n in conns:
-                        conns[n].discard(r)
-                nbrs.clear()
+
+            for l in am1:
+                for l2 in conns.get(l, []):
+                    if l2 in lits:
+                        degree[l2] -= 1
+                        heapq.heappush(heap, (degree[l2], l2))
 
             if len(am1) > 1:
                 # treat the new atmost1 relation
                 self.process_am1(am1)
                 nof_am1 += 1
                 len_am1.append(len(am1))
+
+        # removing unnecessary assumptions (once for all the AM1s)
+        self.filter_assumps()
 
         # updating the set of selectors
         self.sels_set = set(self.sels)
@@ -873,9 +1031,6 @@ class RC2(object):
         :type am1: list(int)
         """
 
-        # assumptions to remove
-        self.garbage = set()
-
         while len(am1) > 1:
             # computing am1's weight
             self.minw = min(map(lambda l: self.wght[l], am1))
@@ -903,9 +1058,6 @@ class RC2(object):
             self.wght[selv] = self.minw
             self.smap[selv] = len(self.wght) - 1
 
-        # removing unnecessary assumptions
-        self.filter_assumps()
-
     def trim_core(self):
         """
         This method trims a previously extracted unsatisfiable
@@ -916,10 +1068,11 @@ class RC2(object):
         for i in range(self.trim):
             # call solver with core assumption only
             # it must return 'unsatisfiable'
-            self.oracle.solve(assumptions=self.core)
+            self._call_oracle(assumptions=self.core)
 
             # extract a new core
-            new_core = self.oracle.get_core()
+            # (there is none if the formula itself is unsatisfiable)
+            new_core = self.oracle.get_core() or []
 
             if len(new_core) == len(self.core):
                 # stop if new core is not better than the previous one
@@ -954,12 +1107,15 @@ class RC2(object):
             while i < len(self.core):
                 to_test = self.core[:i] + self.core[(i + 1) :]
 
-                if self.oracle.solve_limited(assumptions=to_test) == False:
+                if self._call_oracle(assumptions=to_test) == False:
                     self.core = to_test
                 elif self.oracle.get_status() == True:
                     i += 1
                 else:
                     break
+
+            # disabling the budget
+            self.oracle.conf_budget(budget=-1)
 
     def exhaust_core(self, tobj):
         """
@@ -986,7 +1142,7 @@ class RC2(object):
         """
 
         # the first case is simpler
-        if self.oracle.solve(assumptions=[-tobj.rhs[1]]):
+        if self._call_oracle(assumptions=self.filt + [-tobj.rhs[1]]):
             return 1
         else:
             self.cost += self.minw
@@ -999,7 +1155,7 @@ class RC2(object):
             # increasing the bound
             self.update_sum(-tobj.rhs[i - 1])
 
-            if self.oracle.solve(assumptions=[-tobj.rhs[i]]):
+            if self._call_oracle(assumptions=self.filt + [-tobj.rhs[i]]):
                 # the bound should be equal to i
                 return i
 
@@ -1175,10 +1331,9 @@ class RC2(object):
             # right-hand side is always equal to the number of input literals
             rhs = len(t.lits)
 
-            if b < rhs:
+            if b < rhs and not t.rhs[b]:
                 # creating an additional bound
-                if not t.rhs[b]:
-                    t.rhs[b] = self.pool.id()
+                t.rhs[b] = self.pool.id()
 
                 # a new at-most-b constraint
                 amb = [[-t.rhs[b]] * (rhs - b) + t.lits, rhs]
@@ -1227,19 +1382,22 @@ class RC2(object):
         :func:`process_sels`, and :func:`process_sums`.
         """
 
+        if not self.garbage:
+            return
+
         # updating the list of selectors and sums
         self.sels = [l for l in self.sels if l not in self.garbage]
         self.sums = [l for l in self.sums if l not in self.garbage]
 
         # cleaning the dictionaries
-        for l in self.garbage:
+        for l in list(self.garbage):
             if l in self.bnds:
                 del self.bnds[l]
             if l in self.wght:
                 del self.wght[l]
 
         # removing garbage from the set of selectors
-        self.sels_set.difference_update(self.garbage)
+        self.sels_set.difference_update(set(self.garbage))
 
         self.garbage.clear()
 
@@ -1274,14 +1432,73 @@ class RC2(object):
         v = abs(l)
 
         if v in self.vmap.e2i:
-            return int(copysign(self.vmap.e2i[v], l))
+            return self.vmap.e2i[v] if l > 0 else -self.vmap.e2i[v]
         else:
             i = self.pool.id()
 
             self.vmap.e2i[v] = i
             self.vmap.i2e[i] = v
 
-            return int(copysign(i, l))
+            return i if l > 0 else -i
+
+    def interrupt(self):
+        """
+        Interrupt the execution of the current *limited* SAT call in the
+        RC2 algorithm. Can be used to enforce time limits using timer
+        objects. The interrupt must be cleared before performing another
+        `compute` call (see :meth:`clear_interrupt`).
+
+        Importantly, interruption is implemented such that it can work
+        incrementally with multiple MaxSAT calls, i.e. upon an interrupted
+        invocation a user may extend the resources / time and call the
+        solver again. To make this work, none of the SAT calls used by the
+        heuristics are interrupted. For this reason, the solver may take
+        slightly more time than assumed (spent to properly finish the
+        processing of the last unsatisfiable core).
+
+        **Note** that this method can be called if the `compute` call was
+        made with the option ``expect_interrupt`` set to ``True``.
+        Behaviour is **undefined** if used to ``expect_interrupt`` was set
+        to ``False``.
+
+        Example:
+
+        .. code-block:: python
+
+            >>> from pysat.examples.rc2 import RC2
+            >>> from pysat.formula import WCNF
+            >>> from threading import Timer
+            >>>
+            >>> wcnf = WCNF(from_file='somefile.wcnf')
+            >>>
+            >>> with RC2(wcnf) as rc2:
+            >>>
+            >>>     def interrupt(s):
+            >>>         print('interrupted!')
+            >>>         s.interrupt()
+            >>>
+            >>>     timer = Timer(1, interrupt, [rc2])
+            >>>     timer.start()
+            >>>     print('computing...')
+            >>>     rc2.compute(expect_interrupt=True)
+            >>>     print('done')
+        """
+
+        if self.oracle:
+            self.oracle.interrupt()
+
+            # recording the interruption request
+            self.interrupted = True
+
+    def clear_interrupt(self):
+        """
+        Clears a previous interrupt. Technically, this method should be
+        used every time after the previous MaxSAT call gets interrupted.
+        **However**, the current implementation handles this on its own.
+        """
+
+        if self.oracle:
+            self.oracle.clear_interrupt()
 
 
 #
@@ -1307,6 +1524,10 @@ class RC2Stratified(RC2, object):
     - ``cluster`` ('BLO' + cluster-based stratification)
     - ``full`` ('BLO' + diversity- + cluster-based stratification)
 
+    By default the solver supports enumeration and later clause additions.
+    Set ``nohard=False`` only for a single optimization. Hardening permanently
+    excludes models that cannot improve the current objective.
+
     Except for the aforementioned additional techniques, every other
     component of the solver remains as in the base class :class:`RC2`.
     Therefore, a user is referred to the documentation of :class:`RC2` for
@@ -1322,7 +1543,8 @@ class RC2Stratified(RC2, object):
         exhaust=False,
         incr=False,
         minz=False,
-        nohard=False,
+        nohard=True,
+        process=0,
         trim=0,
         verbose=0,
         on_model=None,
@@ -1339,27 +1561,40 @@ class RC2Stratified(RC2, object):
             exhaust=exhaust,
             incr=incr,
             minz=minz,
+            process=process,
             trim=trim,
             verbose=verbose,
         )
 
         self.levl = 0  # initial optimization level
-        self.on_model = on_model
-        self.blop = []  # a list of blo levels
+        self.blop = None  # build levels on the first solve, after any additions
 
         # BLO strategy
         assert blo and blo in blomap, "Unknown BLO strategy"
         self.bstr = blomap[blo]
 
+        # called with each level's model, in terms of the original variables
+        self.on_model = on_model
+
         # do clause hardening
         self.hard = nohard == False
 
-        # backing up selectors
-        self.bckp, self.bckp_set = self.sels, self.sels_set
-        self.sels = []
+        # upper bound on the cost (trivial at first); it is not used with
+        # float weights, as a rounded gap may exclude all optimal solutions
+        self.exact = all(isinstance(w, int) for w in self.owgt.values())
+        self.ubnd = sum(self.owgt.values()) if self.exact else float("inf")
 
-        # initialize Boolean lexicographic optimization
-        self.init_wstr()
+    def add_clause(self, clause, weight=None):
+        """
+        Same as :func:`RC2.add_clause`. A new soft clause also raises
+        the upper bound, as the best known model may falsify it.
+        """
+
+        if weight:
+            self.exact = self.exact and isinstance(weight, int)
+            self.ubnd = self.ubnd + weight if self.exact else float("inf")
+
+        return super(RC2Stratified, self).add_clause(clause, weight=weight)
 
     def init_wstr(self):
         """
@@ -1386,7 +1621,7 @@ class RC2Stratified(RC2, object):
         # number of finished levels
         self.done = 0
 
-    def compute(self):
+    def compute(self, expect_interrupt=False):
         """
         This method solves the MaxSAT problem iteratively. Each
         optimization level is tackled the standard way, i.e. by
@@ -1397,8 +1632,20 @@ class RC2Stratified(RC2, object):
         :func:`activate_clauses`.
         """
 
+        # keeping the current interruption preference
+        self.expect_interrupt = expect_interrupt
+
+        if self.blop is None:
+            # A unit clause added before compute() can change an existing
+            # selector's weight. Group the final weights just once.
+            self.bckp_set = self.sels_set
+            self.sels = []
+            self.init_wstr()
+
         if not self.blop:
-            if not self.compute_():
+            self.done = -1
+            # no soft clauses: the hard clauses still have to be checked
+            if self.compute_() != True:
                 return
         elif self.done == 0 and self.levl != None:
             # it is a fresh start of the solver
@@ -1415,7 +1662,7 @@ class RC2Stratified(RC2, object):
                     print("c wght str:", self.blop[self.levl])
 
                 # call RC2
-                if self.compute_() == False:
+                if self.compute_() != True:  # can be either False or None
                     return
 
                 self._report_model()
@@ -1445,7 +1692,7 @@ class RC2Stratified(RC2, object):
             # i.e. all levels are finished and so all clauses are present
             # thus, we need to simply call RC2 for the next model
             self.done = -1  # we are done with stratification, disabling it
-            if self.compute_() == False:
+            if self.compute_() != True:
                 return
 
         # extracting a model
@@ -1456,27 +1703,37 @@ class RC2Stratified(RC2, object):
             # so let's transform the None model returned to []
             self.model = []
 
-        self.model = sorted(
-            [
-                int(copysign(self.vmap.i2e[abs(l)], l))
-                for l in self.model
-                if abs(l) in self.vmap.i2e
-            ],
-            key=lambda l: abs(l),
-        )
+        # if formula processing was used, we should restore the model
+        # for the original formula (before selectors are filtered out)
+        if self.processor:
+            self.model = self.processor.restore(self.model)
+
+        self.model = [
+            self.vmap.i2e[l] if l > 0 else -self.vmap.i2e[-l]
+            for l in self.model
+            if abs(l) in self.vmap.i2e
+        ]
+        self.model.sort(key=abs)
 
         return self.model
 
     def _report_model(self):
-        """Report the current SAT assignment in the original variable space."""
+        """
+        Report the current model in terms of the original variables.
+        """
+
         if self.on_model is None:
             return
+
         model = self.oracle.get_model()
         if model is not None:
+            if self.processor:
+                model = self.processor.restore(model)
+
             self.on_model(
                 sorted(
                     (
-                        int(copysign(self.vmap.i2e[abs(l)], l))
+                        self.vmap.i2e[l] if l > 0 else -self.vmap.i2e[-l]
                         for l in model
                         if abs(l) in self.vmap.i2e
                     ),
@@ -1486,70 +1743,71 @@ class RC2Stratified(RC2, object):
 
     def next_level(self):
         """
-        Behavior-identical optimized version of next_level_baseline.
+        Compute the next optimization level (starting from the
+        current one). The procedure represents a loop, each
+        iteration of which checks whether or not one of the
+        conditions holds:
 
-        Complexity:
-        - baseline: O(n^2) due to repeated suffix sums in loop.
-        - optimized: O(n) using precomputed suffix counts/sums and
-            incremental cluster aggregates.
+        - partial BLO condition
+        - diversity-based stratification condition
+        - cluster-based stratification condition
+
+        If any of these holds, the loop stops.
         """
+
         if self.levl >= len(self.blop):
             self.levl = None
             return
 
-        n = len(self.blop)
+        # determining which heuristics to use
         div_str, clu_str = (self.bstr >> 1) & 1, (self.bstr >> 2) & 1
 
-        # Precompute selector multiplicities per weight (len(self.wstr[w])).
-        cnt_by_weight: dict[int, int] = {}
-        for w in self.blop:
-            if w not in cnt_by_weight:
-                cnt_by_weight[w] = len(self.wstr[w])
-
-        # Suffix aggregates equivalent to:
-        # numr = sum(len(wstr[w]) for w in blop[(levl+1):])
-        # sumr = sum(w * len(wstr[w]) for w in blop[(levl+1):])
-        suffix_numr = [0] * n
-        suffix_sumr = [0] * n
-        run_numr = 0
-        run_sumr = 0
-        for i in range(n - 2, -1, -1):
-            w_next = self.blop[i + 1]
-            c_next = cnt_by_weight[w_next]
-            run_numr += c_next
-            run_sumr += w_next * c_next
-            suffix_numr[i] = run_numr
-            suffix_sumr[i] = run_sumr
-
-        # Cluster behavior must be identical to baseline
+        # cluster of weights to build (if needed)
         cluster = [self.levl]
-        first_w = self.blop[self.levl]
-        first_c = cnt_by_weight[first_w]
-        numc = first_c
-        sumc = first_w * first_c
 
-        while self.levl < n - 1:
+        # number of selectors with weight less than current weight
+        numr = sum([len(self.wstr[w]) for w in self.blop[(self.levl + 1) :]])
+
+        # sum of their weights
+        sumr = sum([w * len(self.wstr[w]) for w in self.blop[(self.levl + 1) :]])
+
+        # number of selectors in the cluster and the sum of their weights
+        numc = len(self.wstr[self.blop[self.levl]])
+        sumc = self.blop[self.levl] * numc
+
+        while self.levl < len(self.blop) - 1:
+            # current weight
             wght = self.blop[self.levl]
-            numr = suffix_numr[self.levl]
-            sumr = suffix_sumr[self.levl]
 
+            # partial BLO
             if wght > sumr and sumr != 0:
                 break
 
-            if div_str and numr / float(n - self.levl - 1) > self.sdiv:
+            # diversity-based stratification
+            if div_str and numr / float(len(self.blop) - self.levl - 1) > self.sdiv:
                 break
 
+            # last resort = cluster-based stratification
+            # note that the starting level is added to the cluster twice
             if clu_str:
+                # is the distance from current weight to the cluster
+                # being built larger than the distance to the mean of
+                # smaller weights?
                 if abs(wght - sumc / numc) > abs(wght - sumr / numr):
+                    # remaining weights are too far from the cluster; stop
+                    # here and report the splitting to be last-added weight
                     self.levl = cluster[-1]
                     break
 
                 cluster.append(self.levl)
-                c_cur = cnt_by_weight[wght]
-                numc += c_cur
-                sumc += wght * c_cur
+                numc += len(self.wstr[wght])
+                sumc += wght * len(self.wstr[wght])
 
             self.levl += 1
+
+            # the new level's selectors are no longer among the smaller ones
+            numr -= len(self.wstr[self.blop[self.levl]])
+            sumr -= self.blop[self.levl] * len(self.wstr[self.blop[self.levl]])
 
     def activate_clauses(self, beg):
         """
@@ -1557,14 +1815,17 @@ class RC2Stratified(RC2, object):
         to optimization levels up to the newly computed level. It
         also reactivates previously deactivated clauses (see
         :func:`process_sels` and :func:`process_sums` for
-        details).
+        details). Clauses whose weight exceeds the gap between
+        the upper and lower bounds are hardened instead.
         """
 
         end = min(self.levl + 1, len(self.blop))
 
         for l in range(beg, end):
             for sel in self.wstr[self.blop[l]]:
-                if sel in self.bckp_set:
+                if self.hard and self.blop[l] > self.ubnd - self.cost:
+                    self.oracle.add_clause([sel])
+                elif sel in self.bckp_set:
                     self.sels.append(sel)
                 else:
                     self.sums.append(sel)
@@ -1579,18 +1840,32 @@ class RC2Stratified(RC2, object):
         This method does postprocessing of the current
         optimization level after it is solved. This includes
         *hardening* some of the soft clauses (depending on their
-        remaining weights) and also garbage collection.
+        remaining weights) and also garbage collection. The
+        level's model is used to tighten the upper bound.
         """
 
         # assumptions to remove
         self.garbage = set()
 
         # sum of weights of the remaining levels
-        sumw = sum(w * len(self.wstr[w]) for w in self.blop[(self.levl + 1) :])
+        sumw = sum([w * len(self.wstr[w]) for w in self.blop[(self.levl + 1) :]])
+
+        # upper bound given by the current model;
+        # selectors unknown to the oracle are deemed to be falsified
+        if self.exact:
+            model = self.oracle.get_model()
+            cost = sum(
+                [
+                    w
+                    for s, w in six.iteritems(self.owgt)
+                    if abs(s) > len(model) or model[abs(s) - 1] != s
+                ]
+            )
+            self.ubnd = min(self.ubnd, cost)
 
         # trying to harden selectors and sums
         for s in self.sels + self.sums:
-            if self.wght[s] > sumw:
+            if self.wght[s] > min(sumw, self.ubnd - self.cost):
                 self.oracle.add_clause([s])
                 self.garbage.add(s)
 
@@ -1609,9 +1884,6 @@ class RC2Stratified(RC2, object):
         the base method :func:`RC2.process_am1` taking care of
         this.
         """
-
-        # assumptions to remove
-        self.garbage = set()
 
         # clauses to deactivate
         to_deactivate = set([])
@@ -1657,10 +1929,8 @@ class RC2Stratified(RC2, object):
                 to_deactivate.add(l)
 
         # deactivating unnecessary selectors
-        self.sels = [l for l in self.sels if l not in to_deactivate]
-
-        # removing unnecessary assumptions
-        self.filter_assumps()
+        if to_deactivate:
+            self.sels = [l for l in self.sels if l not in to_deactivate]
 
     def process_sels(self):
         """
@@ -1697,7 +1967,8 @@ class RC2Stratified(RC2, object):
             self.rels.append(-l)
 
         # deactivating unnecessary selectors
-        self.sels = [l for l in self.sels if l not in to_deactivate]
+        if to_deactivate:
+            self.sels = [l for l in self.sels if l not in to_deactivate]
 
     def process_sums(self):
         """
@@ -1740,7 +2011,8 @@ class RC2Stratified(RC2, object):
             self.rels.append(-l)
 
         # deactivating unnecessary sums
-        self.sums = [l for l in self.sums if l not in to_deactivate]
+        if to_deactivate:
+            self.sums = [l for l in self.sums if l not in to_deactivate]
 
 
 #
@@ -1753,7 +2025,7 @@ def parse_options():
     try:
         opts, args = getopt.getopt(
             sys.argv[1:],
-            "ab:c:e:hil:ms:t:vx",
+            "ab:c:e:hil:mp:s:t:T:vx",
             [
                 "adapt",
                 "block=",
@@ -1764,8 +2036,10 @@ def parse_options():
                 "incr",
                 "blo=",
                 "minimize",
+                "process=",
                 "solver=",
                 "trim=",
+                "timeout=",
                 "verbose",
                 "vnew",
             ],
@@ -1783,8 +2057,10 @@ def parse_options():
     incr = False
     blo = "none"
     minz = False
+    process = 0
     solver = "g3"
     trim = 0
+    timeout = None
     verbose = 1
     vnew = False
 
@@ -1810,10 +2086,15 @@ def parse_options():
             blo = str(arg)
         elif opt in ("-m", "--minimize"):
             minz = True
+        elif opt in ("-p", "--process"):
+            process = int(arg)
         elif opt in ("-s", "--solver"):
             solver = str(arg)
         elif opt in ("-t", "--trim"):
             trim = int(arg)
+        elif opt in ("-T", "--timeout"):
+            if str(arg) != "none":
+                timeout = float(arg)
         elif opt in ("-v", "--verbose"):
             verbose += 1
         elif opt == "--vnew":
@@ -1828,7 +2109,23 @@ def parse_options():
     assert block in bmap, "Unknown solution blocking"
     block = bmap[block]
 
-    return adapt, blo, block, cmode, to_enum, exhaust, incr, minz, solver, trim, verbose, vnew, args
+    return (
+        adapt,
+        blo,
+        block,
+        cmode,
+        to_enum,
+        exhaust,
+        incr,
+        minz,
+        process,
+        solver,
+        trim,
+        timeout,
+        verbose,
+        vnew,
+        args,
+    )
 
 
 #
@@ -1856,12 +2153,18 @@ def usage():
         "                                 Available values: basic, div, cluster, none, full (default = none)"
     )
     print("        -m, --minimize           Use a heuristic unsatisfiable core minimizer")
+    print("        -p, --process=<int>      Number of processing rounds")
+    print("                                 Available values: [0 .. INT_MAX] (default = 0)")
     print("        -s, --solver=<string>    SAT solver to use")
     print(
         "                                 Available values: cd15, cd19, g3, g4, lgl, mcb, mcm, mpl, m22, mc, mgh (default = g3)"
     )
     print("        -t, --trim=<int>         How many times to trim unsatisfiable cores")
     print("                                 Available values: [0 .. INT_MAX] (default = 0)")
+    print("        -T, --timeout=<float>    Set time limit for MaxSAT solver")
+    print(
+        "                                 Available values: [0 .. FLOAT_MAX], none (default: none)"
+    )
     print("        -v, --verbose            Be verbose")
     print("        --vnew                   Print v-line in the new format")
     print("        -x, --exhaust            Exhaust new unsatisfiable cores")
@@ -1870,13 +2173,27 @@ def usage():
 #
 # ==============================================================================
 if __name__ == "__main__":
-    adapt, blo, block, cmode, to_enum, exhaust, incr, minz, solver, trim, verbose, vnew, files = (
-        parse_options()
-    )
+    (
+        adapt,
+        blo,
+        block,
+        cmode,
+        to_enum,
+        exhaust,
+        incr,
+        minz,
+        process,
+        solver,
+        trim,
+        timeout,
+        verbose,
+        vnew,
+        files,
+    ) = parse_options()
 
     if files:
         # parsing the input formula
-        if re.search(r"\.wcnf[p|+]?(\.(gz|bz2|lzma|xz))?$", files[0]):
+        if re.search(r"\.wcnf[p|+]?(\.(gz|bz2|lzma|xz|zst))?$", files[0]):
             formula = WCNFPlus(from_file=files[0])
         else:  # expecting '*.cnf[,p,+].*'
             formula = CNFPlus(from_file=files[0]).weighted()
@@ -1902,6 +2219,12 @@ if __name__ == "__main__":
         else:
             MXS = RC2
 
+        if process and to_enum != 1 and block != -1:
+            # no formula processing in case we enumerate multiple models or
+            # MSSes, as blocking them refers to variables it may eliminate
+            print("c formula processing is disabled for model enumeration")
+            process = 0
+
         # starting the solver
         with MXS(
             formula,
@@ -1910,24 +2233,38 @@ if __name__ == "__main__":
             exhaust=exhaust,
             incr=incr,
             minz=minz,
+            process=process,
             trim=trim,
             verbose=verbose,
         ) as rc2:
             if isinstance(rc2, RC2Stratified):
                 rc2.bstr = blomap[blo]  # select blo strategy
+                rc2.hard = to_enum == 1
                 if to_enum != 1:
                     # no clause hardening in case we enumerate multiple models
                     print("c hardening is disabled for model enumeration")
-                    rc2.hard = False
+
+            # setting a timer if necessary
+            if timeout is not None:
+                if verbose > 1:
+                    print("c timeout: {0}".format(timeout))
+
+                timer = Timer(timeout, lambda s: s.interrupt(), [rc2])
+                timer.start()
+            else:
+                timer = None
 
             optimum_found = False
-            for i, model in enumerate(rc2.enumerate(block=block), 1):
+            for i, model in enumerate(
+                rc2.enumerate(block=block, expect_interrupt=timeout is not None), 1
+            ):
                 optimum_found = True
 
                 if verbose:
                     if i == 1:
-                        print("s OPTIMUM FOUND")
-                        print("o {0}".format(rc2.cost))
+                        if not rc2.interrupted:
+                            print("s OPTIMUM FOUND")
+                            print("o {0}".format(rc2.cost))
 
                     if verbose > 2:
                         if vnew:  # new format of the v-line
@@ -1943,10 +2280,14 @@ if __name__ == "__main__":
                     print("v")
 
             if verbose:
-                if not optimum_found:
+                if not optimum_found and not rc2.interrupted:
                     print("s UNSATISFIABLE")
                 elif to_enum != 1:
                     print("c models found:", i)
 
                 if verbose > 1:
                     print("c oracle time: {0:.4f}".format(rc2.oracle_time()))
+
+            # cancelling the timer (if any) because we are done
+            if timer:
+                timer.cancel()

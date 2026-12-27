@@ -4,13 +4,14 @@ import importlib.util
 import shutil
 import subprocess
 import sys
-import textwrap
 
 import pytest
 from pysat.examples.rc2 import RC2
 from hermax.core.coretrail_py import CoreTrailSolver
 from hermax.formula import WCNF
 from hermax.model import Model
+from tests.coretrail_import_probe import check_native_import_order
+from tests.isolated_runner import run_isolated
 
 
 @pytest.mark.parametrize("coefficient", [-3, 1, 4])
@@ -110,41 +111,4 @@ def test_coretrail_with_other_native_extensions(reverse):
         pytest.skip("CoreTrail unavailable")
     # Use a fresh process for each import order. A segfault is a test failure
     # rather than a crash of the pytest worker itself.
-    script = textwrap.dedent("""
-        import importlib
-        import importlib.util
-        import sys
-        from types import SimpleNamespace
-
-        names = ["pysolvers", "hermax.internal._pblib",
-                 "hermax.internal._integer_sum_native", "hermax.core._aperture_native"]
-        core_name = "hermax.core.coretrail_native"
-        if sys.argv[1] == "1":
-            names.insert(0, core_name)
-        else:
-            names.append(core_name)
-        for name in names:
-            if importlib.util.find_spec(name) is not None:
-                importlib.import_module(name)
-        module = importlib.import_module(core_name)
-        formula = SimpleNamespace(
-            nv=4, hard=[[-1, -3, -4], [-2, -3, -4]],
-            soft=[[1], [2], [3], [4]], wght=[3, 6, 12, 24], atms=[],
-        )
-        solver = module.CoreTrail(
-            formula, solver="g4", adapt=True, exhaust=True, minz=False,
-            blo="div", trim=0, full_stratified=True, nohard=True,
-        )
-        try:
-            assert solver.solve()
-            assert solver.get_status() == 30
-            assert solver.get_cost() == 9
-            assert {3, 4}.issubset(set(solver.get_model()))
-        finally:
-            solver.close()
-    """)
-    result = subprocess.run(
-        [sys.executable, "-X", "faulthandler", "-c", script, str(int(reverse))],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    run_isolated(check_native_import_order, reverse, timeout=30)

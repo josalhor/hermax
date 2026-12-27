@@ -10,8 +10,7 @@
 #include "../IncrementalData.h"
 #include "../helper.h"
 
-#include <map>
-#include <tuple>
+#include <unordered_map>
 
 // based on the publication of:
 // A Parametric Approach for Smaller and Better Encodings of Cardinality Constraints
@@ -39,9 +38,29 @@ namespace PBLib
     private:
       static std::vector<std::vector<int32_t> > s_auxs;
 
-      static std::map< std::pair<int32_t,int32_t>, int64_t> recursive_sorter_values;
-      static std::map< std::tuple<int32_t,int32_t,int32_t>, int64_t> recursive_sorter_l_values;
-      static std::map< std::tuple<int32_t,int32_t,int32_t>, int64_t> recursive_merger_values;
+      struct SizeKey
+      {
+        int32_t m, a, b;
+        bool operator==(SizeKey const & other) const { return m == other.m && a == other.a && b == other.b; }
+      };
+      struct SizeKeyHash
+      {
+        size_t operator()(SizeKey const & key) const
+        {
+          uint64_t hash = static_cast<uint32_t>(key.m);
+          hash = hash * 0x9E3779B97F4A7C15ULL + static_cast<uint32_t>(key.a);
+          hash = hash * 0x9E3779B97F4A7C15ULL + static_cast<uint32_t>(key.b);
+          return static_cast<size_t>(hash ^ (hash >> 32));
+        }
+      };
+      struct Split
+      {
+        int32_t left;
+        int64_t clauses;
+      };
+      // Sizes differ between directions, so each direction has its own table.
+      static std::unordered_map<SizeKey, Split, SizeKeyHash> sorter_splits[3];
+      static std::unordered_map<SizeKey, int64_t, SizeKeyHash> merger_sizes[3];
 
       static void counter_sorter(int m, std::vector<int32_t> const & input, ClauseDatabase & formula, AuxVarManager & auxvars, std::vector<int32_t> & output, ImplicationDirection direction);
       static void direct_sorter(int m, std::vector<int32_t> const & input, ClauseDatabase & formula, AuxVarManager & auxvars, std::vector<int32_t> & output, ImplicationDirection direction);
@@ -51,15 +70,16 @@ namespace PBLib
       static void direct_merger(int m, std::vector<int32_t> const & input_a, std::vector<int32_t> const & input_b, ClauseDatabase & formula, AuxVarManager & auxvars, std::vector<int32_t> & output, ImplicationDirection direction);
       static void recursive_merger(int m, std::vector<int32_t> const & input_a, int a, std::vector<int32_t> const & input_b, int b, ClauseDatabase & formula, AuxVarManager & auxvars, std::vector<int32_t> & output, ImplicationDirection direction);
 
-      static int64_t counter_sorter_value(int m, int n, ImplicationDirection direction);
-      static int64_t direct_sorter_value(int m, int n, ImplicationDirection direction);
-      static int64_t recursive_sorter_value(int m, int n, ImplicationDirection direction);
-      static int64_t recursive_sorter_value(int m, int n, int l, ImplicationDirection direction);
+      static int64_t counter_sorter_value(int64_t m, int64_t n);
+      static int64_t direct_sorter_value(int n);
+      static int64_t direct_merger_value(int64_t m, int64_t a, int64_t b);
 
-      static int64_t direct_merger_value(int m, int a, int b, ImplicationDirection direction);
-      static int64_t recursive_merger_value(int m, int a, int b, ImplicationDirection direction);
-
-      static int64_t value_function(int num_clauses, int num_variables);
+      // number of clauses each construction emits
+      static int64_t comparator_size(bool both_outputs, ImplicationDirection direction);
+      static int64_t sorter_size(int m, int n, ImplicationDirection direction);
+      static int64_t merger_size(int m, int a, int b, ImplicationDirection direction);
+      static int64_t recursive_merger_size(int c, int a, int b, ImplicationDirection direction);
+      static Split best_split(int m, int n, ImplicationDirection direction);
 
       static inline void comparator(const int32_t x1, const int32_t x2, const int32_t y1, const int32_t y2, ClauseDatabase & formula, ImplicationDirection direction);
       static inline void comparator(const int32_t x1, const int32_t x2, const int32_t y1, ClauseDatabase & formula, ImplicationDirection direction);

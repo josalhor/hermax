@@ -131,3 +131,64 @@ def test_cardinality_trivial_results_preserve_top_id():
             [1, 2, 3], bound=bound, top_id=100, encoding=CardType.kmtotalizer
         )
         assert cnf.nv >= 100
+
+
+def test_pool_remapping_matches_one_by_one_allocation():
+    import random
+    from hermax.encoder._vpool import update_vids
+    from hermax.formula import CNF
+
+    rng = random.Random(7)
+    for _ in range(300):
+        top, nv = rng.randint(0, 5), rng.randint(6, 40)
+        occupied, last = [], 0
+        for _ in range(rng.randint(0, 5)):
+            start = last + rng.randint(1, 9)
+            last = start + rng.randint(0, 6)
+            occupied.append([start, last])
+        if rng.random() < 0.2:  # the remaining IDs do not fit in 32 bits
+            occupied.append([last + 5, 2**31 + 3])
+        clauses = [
+            [rng.choice((1, -1)) * rng.randint(1, nv) for _ in range(rng.randint(0, 4))]
+            for _ in range(20)
+        ]
+        cnf = CNF(from_clauses=clauses)
+        cnf.nv = nv
+        pool, reference = (IDPool(occupied=[list(o) for o in occupied]) for _ in range(2))
+        reference.top = top
+        while reference._occupied and reference._occupied[0][0] <= reference.top:
+            reference.top = max(reference.top, reference._occupied.pop(0)[1])
+        ids = {var: reference._next() for var in range(top + 1, nv + 1)}
+        update_vids(cnf, top, pool)
+        assert cnf.clauses.to_lists() == [
+            [ids.get(abs(lit), abs(lit)) * (1 if lit > 0 else -1) for lit in clause]
+            for clause in clauses
+        ]
+        assert cnf.nv == pool.top == reference.top
+        assert pool.id() == reference.id()
+
+
+@pytest.mark.parametrize("segments", [[(0, 1)], [(3, 1), (3, 2)], [(1, -1)], [(1, 2**63 - 1)]])
+def test_clause_remapping_rejects_invalid_segments(segments):
+    from hermax.internal._clause_storage import ClauseStorage
+
+    with pytest.raises(ValueError):
+        ClauseStorage([[1, -2]]).remap(segments)
+
+
+def test_many_reservations_are_consumed_in_one_batch():
+    from hermax.encoder._vpool import update_vids
+    from hermax.formula import CNF
+
+    class Reservations(list):
+        def pop(self, index=-1):
+            assert index != 0, "shifting all remaining reservations is quadratic"
+            return super().pop(index)
+
+    pool = IDPool()
+    pool._occupied = Reservations([[i, i] for i in range(2, 2004, 2)])
+    cnf = CNF(from_clauses=[[1, -2, 1001]])
+    update_vids(cnf, 1, pool)
+    assert cnf.clauses.to_lists() == [[1, -3, 2001]]
+    assert pool.top == cnf.nv == 2001
+    assert pool._occupied == [[2002, 2002]]

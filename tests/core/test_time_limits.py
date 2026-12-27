@@ -181,7 +181,7 @@ def test_live_model_limit_interrupts_and_keeps_the_same_sat_backend(monkeypatch)
     assert len(_LiveInterruptiblePySAT.instances) == 1
     backend = _LiveInterruptiblePySAT.instances[0]
     assert backend.limited_calls == 1
-    assert backend.clear_calls == 1
+    assert backend.clear_calls == 2  # Support check before, cleanup after.
     assert backend.solve_calls == 1
 
 

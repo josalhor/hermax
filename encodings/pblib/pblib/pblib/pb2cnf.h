@@ -67,6 +67,14 @@ private:
     void encode_amo(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
     void encode_amk(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
     void encode_pb(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
+    using PBMethod = void (PB2CNF::*)(SimplePBConstraint&, ClauseDatabase&, AuxVarManager&);
+    // Exact number of clauses a method emits, without writing any of them.
+    int64_t count_clauses(PBMethod method, SimplePBConstraint const & constraint);
+    // Encode the two bounds of an equality or range separately.
+    void encode_halves(SimplePBConstraint & constraint, PB_ENCODER::PB2CNF_PB_Encoder encoder, ClauseDatabase& formula, AuxVarManager& auxVars);
+    void encode_with_native_swc(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
+    void encode_with_split_swc(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
+    void encode_pb_best(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
     void encode_bounded_bdd_adder(SimplePBConstraint & constraint, ClauseDatabase& formula, AuxVarManager& auxVars);
 
 	bool try_to_encode_in_threshold(SimplePBConstraint& constraint, ClauseDatabase& formula, AuxVarManager& auxVars, int clause_threshold);

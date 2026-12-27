@@ -62,6 +62,11 @@ OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWA
 #include "mtl/Clone.h"
 #include "core/SolverStats.h"
 
+namespace coretrail {
+class StateWriter;
+class StateReader;
+}
+
 
 namespace Glucose {
 // Core stats 
@@ -192,6 +197,11 @@ public:
     void    setTerminationCallback(void* state, int (*callback)(void*));
     void    clearTerminationRequest();
     bool    terminationRequested() const;
+
+    // Snapshots. Both require decision level 0, i.e. no solve in progress.
+    // loadState() must be called on a newly constructed solver.
+    void    saveState(coretrail::StateWriter& ar);
+    void    loadState(coretrail::StateReader& ar);
 
     // Memory managment:
     //
@@ -459,6 +469,8 @@ protected:
     void minimisationWithBinaryResolution(vec<Lit> &out_learnt);
 
     virtual void     relocAll         (ClauseAllocator& to);
+
+    template <class Archive> void transferScalars(Archive& ar);
 
     // Misc:
     //

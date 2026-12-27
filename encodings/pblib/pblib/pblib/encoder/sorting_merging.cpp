@@ -9,11 +9,8 @@ namespace PBLib
 {
     vector<vector<int32_t> > Sorting::s_auxs;
 
-    map< pair<int32_t,int32_t>, int64_t> Sorting::recursive_sorter_values;
-    map< tuple<int32_t,int32_t,int32_t>, int64_t> Sorting::recursive_sorter_l_values;
-    map< tuple<int32_t,int32_t,int32_t>, int64_t> Sorting::recursive_merger_values;
-
-
+    unordered_map<Sorting::SizeKey, Sorting::Split, Sorting::SizeKeyHash> Sorting::sorter_splits[3];
+    unordered_map<Sorting::SizeKey, int64_t, Sorting::SizeKeyHash> Sorting::merger_sizes[3];
 
 void Sorting::recursive_sorter(int m, int l, const vector< int32_t >& input, ClauseDatabase& formula, AuxVarManager& auxvars, vector< int32_t >& output, ImplicationDirection direction)
 {
@@ -59,23 +56,7 @@ void Sorting::recursive_sorter(int m, const vector< int32_t >& input, ClauseData
 
 
 
-  int l = 1;
-
-  if (n > 100) // avoid long calculations and stack overflows
-    l = n / 2;
-  else
-  {
-    int64_t min_value = recursive_sorter_value(m,n, l, direction);
-    for (int i = 2; i < n; ++i)
-    {
-      int64_t value = recursive_sorter_value(m,n, i, direction);
-      if (value < min_value)
-      {
-	l = i;
-	min_value = value;
-      }
-    }
-  }
+  const int l = best_split(m, n, direction).left;
 
   recursive_sorter(m,l,input, formula, auxvars, output, direction);
 }
@@ -235,9 +216,9 @@ void Sorting::sort(int m, const vector< int32_t >& input, ClauseDatabase& formul
     return;
   }
 
-  int64_t counter = counter_sorter_value(m,n, direction);
-  int64_t direct = direct_sorter_value(m,n, direction);
-  int64_t recursive = recursive_sorter_value(m,n, direction);
+  int64_t counter = counter_sorter_value(m,n);
+  int64_t direct = direct_sorter_value(n);
+  int64_t recursive = best_split(m,n, direction).clauses;
 
 
   if (counter < direct && counter < recursive)
@@ -437,8 +418,8 @@ void Sorting::merge(int m, const vector< int32_t >& input_a, const vector< int32
     return;
   }
 
-  int64_t direct = direct_merger_value(m,a,b, direction);
-  int64_t recursive = recursive_merger_value(m,a,b, direction);
+  int64_t direct = direct_merger_value(m,a,b);
+  int64_t recursive = recursive_merger_size(m,a,b, direction);
 
 
   if (direct < recursive)
@@ -489,107 +470,134 @@ void Sorting::comparator(const int32_t x1, const int32_t x2, const int32_t y1, c
 
 }
 
-int64_t Sorting::value_function(int num_clauses, int)
+// The functions below mirror the constructions above on sizes alone. Building
+// the circuits to measure them took far longer than encoding a constraint.
+
+int64_t Sorting::comparator_size(bool both_outputs, ImplicationDirection direction)
 {
-  return num_clauses;
+  const int64_t forward = both_outputs ? 3 : 2;
+  const int64_t backward = both_outputs ? 3 : 1;
+  return (direction != OUTPUT_TO_INPUT ? forward : 0) + (direction != INPUT_TO_OUTPUT ? backward : 0);
 }
 
-
-int64_t Sorting::direct_merger_value(int m, int a, int b, ImplicationDirection)
+int64_t Sorting::direct_merger_value(int64_t m, int64_t a, int64_t b)
 {
-  return value_function((a+b)*m-(m*m-m)/2-(a*a-a)/2-(b*b-b)/2, m);
+  return (a+b)*m-(m*m-m)/2-(a*a-a)/2-(b*b-b)/2;
 }
 
-int64_t Sorting::recursive_sorter_value(int m, int n, int l, ImplicationDirection direction)
+int64_t Sorting::counter_sorter_value(int64_t m, int64_t n)
 {
-  auto entry = recursive_sorter_l_values.find(tuple<int32_t,int32_t,int32_t>(m,n,l));
-
-  if (entry != recursive_sorter_l_values.end())
-    return entry->second;
-
-  PBConfig config = make_shared<PBConfigClass>();
-  CountingClauseDatabase formula(config);
-  AuxVarManager auxvars(n+1);
-
-  vector<int32_t> input, output;
-  for (int i = 0; i < n; ++i)
-    input.push_back(i+1);
-
-  recursive_sorter(m,l,input, formula, auxvars, output, direction);
-
-  int64_t value = value_function(formula.getNumberOfClauses(), auxvars.getBiggestReturnedAuxVar() - n);
-  recursive_sorter_l_values[tuple<int32_t,int32_t,int32_t>(m,n,l)] = value;
-
-  return value;
+  return 2*n+(m-1)*(2*(n-1)-1)-(m-2)-2*((m-1)*(m-2)/2);
 }
 
-
-int64_t Sorting::recursive_merger_value(int m, int a, int b, ImplicationDirection direction)
+int64_t Sorting::direct_sorter_value(int n)
 {
-  auto entry = recursive_merger_values.find(tuple<int32_t,int32_t,int32_t>(m,a,b));
-
-  if (entry != recursive_merger_values.end())
-    return entry->second;
-
-  PBConfig config = make_shared<PBConfigClass>();
-  CountingClauseDatabase formula(config);
-  AuxVarManager auxvars(a+b+1);
-
-  vector<int32_t> input_a, input_b, output;
-  for (int i = 0; i < a; ++i)
-    input_a.push_back(i+1);
-
-  for (int i = 0; i < b; ++i)
-    input_b.push_back(i+a+1);
-
-  recursive_merger(m,input_a, a, input_b, b, formula, auxvars, output, direction);
-
-  int64_t value = value_function(formula.getNumberOfClauses(), auxvars.getBiggestReturnedAuxVar() - a -b);
-  recursive_merger_values[tuple<int32_t,int32_t,int32_t>(m,a,b)] = value;
-
-  return value;
+  return n > 30 ? LLONG_MAX : (int64_t(1) << n) - 1;
 }
 
-
-int64_t Sorting::recursive_sorter_value(int m, int n, ImplicationDirection direction)
+int64_t Sorting::merger_size(int m, int a, int b, ImplicationDirection direction)
 {
-  auto entry = recursive_sorter_values.find(pair<int32_t,int32_t>(m,n));
+  m = min(m, a + b);
+  if (m == 0 || a == 0 || b == 0)
+    return 0;
 
-  if (entry != recursive_sorter_values.end())
-    return entry->second;
+  const int64_t recursive = recursive_merger_size(m, a, b, direction);
+  if (direction != INPUT_TO_OUTPUT || direct_merger_value(m, a, b) >= recursive)
+    return recursive;
 
-  PBConfig config = make_shared<PBConfigClass>();
-  CountingClauseDatabase formula(config);
-  AuxVarManager auxvars(n+1);
-
-  vector<int32_t> input, output;
-  for (int i = 0; i < n; ++i)
-    input.push_back(i+1);
-
-  recursive_sorter(m,input, formula, auxvars, output, direction);
-
-  int64_t value = value_function(formula.getNumberOfClauses(), auxvars.getBiggestReturnedAuxVar() - n);
-  recursive_sorter_values[pair<int32_t,int32_t>(m,n)] = value;
-
-  return value;
+  int64_t clauses = min(m, a) + min(m, b);
+  for (int i = 0; i < a && i + 1 < m; ++i)
+    clauses += min(b, m - 1 - i);
+  return clauses;
 }
 
-
-
-int64_t Sorting::counter_sorter_value(int m, int n, ImplicationDirection)
+int64_t Sorting::recursive_merger_size(int c, int a, int b, ImplicationDirection direction)
 {
-  return value_function(2*n+(m-1)*(2*(n-1)-1)-(m-2)-2*((m-1)*(m-2)/2), m*n-m*(m-1)/2);
+  a = min(a, c);
+  b = min(b, c);
+  if (c == 1)
+    return comparator_size(false, direction);
+  if (a == 1 && b == 1)
+    return comparator_size(true, direction);
+
+  const SizeKey key = {c, a, b};
+  const auto known = merger_sizes[direction].find(key);
+  if (known != merger_sizes[direction].end())
+    return known->second;
+
+  const auto outputs = [](int m, int x, int y) { return x == 0 || y == 0 ? x + y : min(m, x + y); };
+  const int odd_a = (a + 1) / 2, odd_b = (b + 1) / 2, even_a = a / 2, even_b = b / 2;
+  int64_t clauses = merger_size(c/2 + 1, odd_a, odd_b, direction) + merger_size(c/2, even_a, even_b, direction);
+
+  // The first odd output passes through; the rest are compared in pairs.
+  const int pairs = min(outputs(c/2 + 1, odd_a, odd_b) - 1, outputs(c/2, even_a, even_b));
+  const int full = min(pairs, (c - 1) / 2);
+  clauses += full * comparator_size(true, direction);
+  if (full < pairs && c % 2 == 0)
+    clauses += comparator_size(false, direction);
+
+  merger_sizes[direction].emplace(key, clauses);
+  return clauses;
 }
 
-int64_t Sorting::direct_sorter_value(int m, int n, ImplicationDirection)
+int64_t Sorting::sorter_size(int m, int n, ImplicationDirection direction)
 {
-  if (n > 30)
-    return LLONG_MAX;
+  m = min(m, n);
+  if (m == 0 || n <= 1)
+    return 0;
+  if (n == 2)
+    return comparator_size(m == 2, direction);
 
-  return value_function(pow(2,n) - 1, m);
+  const int64_t recursive = best_split(m, n, direction).clauses;
+  if (direction != INPUT_TO_OUTPUT)
+    return recursive;
+
+  const int64_t counter = counter_sorter_value(m, n);
+  const int64_t direct = direct_sorter_value(n);
+  if (counter < direct && counter < recursive)
+    return int64_t(m) * (2 * int64_t(n) - m);
+  if (direct < counter && direct < recursive)
+  {
+    // One clause for each nonempty set of at most m inputs.
+    int64_t clauses = 0, sets = 1;
+    for (int i = 1; i <= m; ++i)
+    {
+      sets = sets * (n - i + 1) / i;
+      clauses += sets;
+    }
+    return clauses;
+  }
+  return recursive;
 }
 
+Sorting::Split Sorting::best_split(int m, int n, ImplicationDirection direction)
+{
+  const SizeKey key = {m, n, 0};
+  const auto known = sorter_splits[direction].find(key);
+  if (known != sorter_splits[direction].end())
+    return known->second;
 
+  const auto size = [&](int l) {
+    return sorter_size(m, l, direction) + sorter_size(m, n - l, direction) +
+           merger_size(m, min(l, m), min(n - l, m), direction);
+  };
 
+  Split best;
+  if (n > 100) // avoid long calculations and stack overflows
+    best = {n / 2, size(n / 2)};
+  else
+  {
+    best = {1, size(1)};
+    for (int l = 2; l < n; ++l)
+    {
+      const int64_t clauses = size(l);
+      if (clauses < best.clauses)
+        best = {l, clauses};
+    }
+  }
+
+  sorter_splits[direction].emplace(key, best);
+  return best;
+}
 
 }

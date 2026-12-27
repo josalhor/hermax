@@ -26,3 +26,23 @@ def test_empty_load_is_numeric_zero():
     m = Model()
     encoding = _CumulativeEncoding(m, [], 1, "time")
     assert encoding._load(0) == 0
+
+
+@pytest.mark.parametrize("backend", ["time", "task"])
+def test_sparse_ticks_visit_only_possible_jobs(monkeypatch, backend):
+    m = Model()
+    # Each pair shares a window. The next pair starts exactly at its expiry.
+    starts = [m.int(f"s{i}", 3 * (i // 2), 3 * (i // 2) + 1) for i in reversed(range(100))]
+    encoding = _CumulativeEncoding(m, [(s, 2, 1) for s in starts], 1, backend)
+    calls = 0
+    original = type(starts[0]).in_range
+
+    def counted(start, lo, hi):
+        nonlocal calls
+        calls += 1
+        assert start.lb <= hi and lo <= start.ub
+        return original(start, lo, hi)
+
+    monkeypatch.setattr(type(starts[0]), "in_range", counted)
+    encoding.negative_parts()
+    assert calls == 2 * len(list(encoding._events()))

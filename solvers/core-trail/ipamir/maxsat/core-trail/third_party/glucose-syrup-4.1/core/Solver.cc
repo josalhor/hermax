@@ -52,6 +52,10 @@ OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWA
 #include "utils/System.h"
 #include "mtl/Sort.h"
 #include "core/Solver.h"
+#include "coretrail/state_archive.hpp"
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
 #include "core/Constants.h"
 #include"simp/SimpSolver.h"
 
@@ -2076,4 +2080,215 @@ bool Solver::parallelJobIsFinished() {
 
 
 void Solver::parallelImportClauseDuringConflictAnalysis(Clause &c, CRef confl) {
+}
+
+
+//=================================================================================================
+// Snapshots:
+//
+// Clauses are stored field by field and numbered in arena order; watchers,
+// reasons and clause lists refer to those numbers. The file therefore depends
+// neither on bit-field layout nor on arena offsets. Deleted clauses are not
+// stored. Resource limits, interrupts and callbacks belong to the process, not
+// to the search state, and are not stored either.
+
+namespace {
+const uint32_t no_clause = UINT32_MAX;
+
+void saveLits(coretrail::StateWriter& ar, const vec<Lit>& v) {
+    ar(static_cast<uint64_t>(v.size()));
+    for(int i = 0; i < v.size(); i++) ar(toInt(v[i]));
+}
+
+Lit loadLit(coretrail::StateReader& ar, int nvars) {
+    int x;
+    ar(x);
+    ar.require(x >= 0 && (x >> 1) < nvars);
+    return toLit(x);
+}
+
+void loadLits(coretrail::StateReader& ar, vec<Lit>& v, int nvars) {
+    v.clear();
+    for(size_t n = ar.count(4); n > 0; n--) v.push(loadLit(ar, nvars));
+}
+}
+
+template <class Archive>
+void Solver::transferScalars(Archive& ar) {
+    // Parameters; adaptSolver() changes several of them during search.
+    ar(verbosity, K, R, sizeLBDQueue, sizeTrailQueue, firstReduceDB, incReduceDB,
+       specialIncReduceDB, lbLBDFrozenClause, chanseokStrategy, coLBDBound,
+       lbSizeMinimizingClause, lbLBDMinimizingClause, var_decay, max_var_decay, clause_decay,
+       random_var_freq, random_seed, ccmin_mode, phase_saving, rnd_pol, rnd_init_act,
+       randomizeFirstDescent, garbage_frac, panicModeLastRemoved, panicModeLastRemovedShared,
+       useUnaryWatched, promoteOneWatchedClause);
+    // Counters and restart/reduction state.
+    ar(solves, starts, decisions, propagations, conflicts, conflictsRestarts, curRestart,
+       glureduce, restart_inc, luby_restart, adaptStrategies, luby_restart_factor,
+       randomize_on_restarts, fixed_randomize_on_restarts, newDescent,
+       randomDescentAssignments, forceUnsatOnNewDescent, ok, cla_inc, var_inc, qhead,
+       simpDB_assigns, simpDB_props, progress_estimate, remove_satisfied,
+       nbclausesbeforereduce, sumLBD, MYFLAG, incremental, nbVarsInitialFormula,
+       totalTime4Sat, totalTime4Unsat, nbSatCalls, nbUnsatCalls);
+    for(int i = 0; i < coreStatsSize; i++) ar(stats[i]);
+    lbdQueue.transfer(ar);
+    trailQueue.transfer(ar);
+    for(int v = 0; v < nVars(); v++)
+        ar(activity[v], polarity[v], forceUNSAT[v], decision[v], seen[v], permDiff[v]);
+}
+
+void Solver::saveState(coretrail::StateWriter& ar) {
+    if(decisionLevel() != 0)
+        throw std::logic_error("cannot save a SAT solver during search");
+    // Drop watchers of deleted clauses, as propagate() does on entry.
+    watches.cleanAll();
+    watchesBin.cleanAll();
+    unaryWatches.cleanAll();
+
+    ar(nVars());
+    transferScalars(ar);
+
+    // Number the live clauses.
+    vec<CRef>* lists[] = {&clauses, &learnts, &permanentLearnts, &unaryWatchedClauses};
+    std::vector<uint32_t> number(ca.size(), no_clause);
+    std::vector<CRef> live;
+    for(vec<CRef>* list : lists)
+        for(int i = 0; i < list->size(); i++)
+            if(number[(*list)[i]] == no_clause) {
+                number[(*list)[i]] = 0;
+                live.push_back((*list)[i]);
+            }
+    std::sort(live.begin(), live.end());
+    for(size_t i = 0; i < live.size(); i++) number[live[i]] = static_cast<uint32_t>(i);
+
+    ar(ca.extra_clause_field, static_cast<uint64_t>(live.size()));
+    for(CRef cr : live) {
+        Clause& c = ca[cr];
+        if(c.wasImported())
+            throw std::logic_error("cannot save clauses imported from another solver");
+        ar(c.learnt(), c.mark(), c.canBeDel(), c.getSeen(), c.getExported(), c.getOneWatched(),
+           c.lbd(), c.size());
+        for(int i = 0; i < c.size(); i++) ar(toInt(c[i]));
+        if(c.learnt()) ar(c.activity());
+    }
+    for(vec<CRef>* list : lists) {
+        ar(static_cast<uint64_t>(list->size()));
+        for(int i = 0; i < list->size(); i++) ar(number[(*list)[i]]);
+    }
+
+    for(auto* occ : {&watches, &watchesBin, &unaryWatches})
+        for(int l = 0; l < 2 * nVars(); l++) {
+            vec<Watcher>& ws = (*occ)[toLit(l)];
+            ar(static_cast<uint64_t>(ws.size()));
+            for(int i = 0; i < ws.size(); i++) {
+                if(number[ws[i].cref] == no_clause)
+                    throw std::logic_error("watcher refers to an unknown clause");
+                ar(number[ws[i].cref], toInt(ws[i].blocker));
+            }
+        }
+
+    // Assignments at level 0. A reason that was deleted meanwhile is dropped;
+    // conflict analysis never expands level-0 reasons.
+    ar(static_cast<uint64_t>(trail.size()));
+    for(int i = 0; i < trail.size(); i++) {
+        const CRef r = reason(var(trail[i]));
+        const uint32_t n = r == CRef_Undef || r >= number.size() ? no_clause : number[r];
+        ar(toInt(trail[i]), n);
+    }
+
+    ar(order_heap.size());
+    for(int i = 0; i < order_heap.size(); i++) ar(order_heap[i]);
+
+    ar(static_cast<uint64_t>(model.size()));
+    for(int i = 0; i < model.size(); i++) ar(toInt(model[i]));
+    saveLits(ar, conflict);
+}
+
+void Solver::loadState(coretrail::StateReader& ar) {
+    if(nVars() != 0 || decisionLevel() != 0)
+        throw std::logic_error("a SAT snapshot needs a new solver");
+    int nvars;
+    ar(nvars);
+    ar.require(nvars >= 0 && static_cast<size_t>(nvars) <= ar.remaining());
+    // Creates all per-variable arrays; their contents are overwritten below.
+    for(int v = 0; v < nvars; v++) newVar();
+    transferScalars(ar);
+
+    ar(ca.extra_clause_field);
+    const size_t nclauses = ar.count(8);
+    std::vector<CRef> refs;
+    refs.reserve(nclauses);
+    vec<Lit> lits;
+    for(size_t k = 0; k < nclauses; k++) {
+        bool learnt, canbedel, seen_flag, one_watched;
+        uint32_t mark, exported;
+        unsigned int lbd;
+        int size;
+        ar(learnt, mark, canbedel, seen_flag, exported, one_watched, lbd, size);
+        ar.require(size >= 2 && static_cast<size_t>(size) <= ar.remaining() / 4);
+        lits.clear();
+        for(int i = 0; i < size; i++) lits.push(loadLit(ar, nvars));
+        const CRef cr = ca.alloc(lits, learnt);
+        Clause& c = ca[cr];
+        c.mark(mark);
+        c.setCanBeDel(canbedel);
+        c.setSeen(seen_flag);
+        c.setExported(exported);
+        c.setOneWatched(one_watched);
+        c.setLBD(static_cast<int>(lbd));
+        if(learnt) ar(c.activity());
+        refs.push_back(cr);
+    }
+    auto loadRef = [&]() {
+        uint32_t n;
+        ar(n);
+        ar.require(n < refs.size());
+        return refs[n];
+    };
+    for(vec<CRef>* list : {&clauses, &learnts, &permanentLearnts, &unaryWatchedClauses})
+        for(size_t n = ar.count(4); n > 0; n--) list->push(loadRef());
+
+    for(auto* occ : {&watches, &watchesBin, &unaryWatches})
+        for(int l = 0; l < 2 * nvars; l++) {
+            vec<Watcher>& ws = (*occ)[toLit(l)];
+            const size_t n = ar.count(8);
+            ws.capacity(static_cast<int>(n));
+            for(size_t i = 0; i < n; i++) {
+                const CRef cr = loadRef();
+                ws.push(Watcher(cr, loadLit(ar, nvars)));
+            }
+        }
+
+    for(size_t n = ar.count(8); n > 0; n--) {
+        const Lit p = loadLit(ar, nvars);
+        uint32_t r;
+        ar(r);
+        ar.require(value(p) == l_Undef && (r == no_clause || r < refs.size()));
+        assigns[var(p)] = lbool(!sign(p));
+        vardata[var(p)] = mkVarData(r == no_clause ? CRef_Undef : refs[r], 0);
+        trail.push(p);
+    }
+    ar.require(qhead >= 0 && qhead <= trail.size());
+
+    int heap_size;
+    ar(heap_size);
+    ar.require(heap_size >= 0 && heap_size <= nvars);
+    vec<int> order;
+    for(int i = 0; i < heap_size; i++) {
+        int v;
+        ar(v);
+        order.push(v);
+    }
+    ar.require(order_heap.restore(order, nvars));
+    for(int v = 0; v < nvars; v++)
+        ar.require(value(v) != l_Undef || !decision[v] || order_heap.inHeap(v));
+
+    const size_t model_size = ar.count(4);
+    ar.require(model_size <= static_cast<size_t>(nvars));
+    for(size_t i = 0; i < model_size; i++) {
+        int x;
+        ar(x);
+        model.push(toLbool(x));
+    }
+    loadLits(ar, conflict, nvars);
 }

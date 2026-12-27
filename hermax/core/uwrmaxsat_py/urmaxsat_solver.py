@@ -92,16 +92,9 @@ class UWrMaxSATSolver(NativeIncrementalSolverBase):
                 v = self.solver.getValue(i)
                 if v is True:
                     model.append(i)
-                elif v is False:
-                    model.append(-i)
                 else:
-                    # check if assumptions
-                    if i in assumps:
-                        model.append(i)
-                    elif -i in assumps:
-                        model.append(-i)
-                    else:
-                        model.append(-i)
+                    # Default undefined values to false. The pass below applies assumptions.
+                    model.append(-i)
 
             # Force assumptions in exposed model; some backends may return
             # partial/relaxed values even when assumptions were used for solve.

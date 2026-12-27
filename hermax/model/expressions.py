@@ -168,6 +168,15 @@ def sum_expr(iterable, start=0):
     )
 
 
+def _no_truth_value(self):
+    """Reject Python syntax that would silently discard part of a constraint."""
+    raise TypeError(
+        f"{type(self).__name__} has no truth value while modeling. Python's and, or, not, in "
+        "and chained comparisons cannot build constraints. Post each constraint separately, "
+        "or use &, |, ~, in_range() or is_in()."
+    )
+
+
 class ClauseGroup:
     """Model-relative enforcement clauses, stored in DIMACS form.
 
@@ -181,6 +190,8 @@ class ClauseGroup:
 
     _amo_groups: list[tuple[int, ...]]
     _eo_groups: list[tuple[int, ...]]
+
+    __bool__ = _no_truth_value
 
     def __init__(
         self,
@@ -908,6 +919,8 @@ class Clause:
 
     __slots__ = ("_model", "_dimacs", "_literals_cache")
 
+    __bool__ = _no_truth_value
+
     def __init__(self, model: "Model", literals: Sequence["Literal"]):
         self._model = model
         dims: list[int] = []
@@ -1116,6 +1129,8 @@ class Literal:
     __slots__ = ("_model", "id", "name", "polarity", "_neg")
     __hash__ = object.__hash__
 
+    __bool__ = _no_truth_value
+
     def __init__(self, model: "Model", id_: int, name: str, polarity: bool = True):
         self._model = model
         self.id = id_
@@ -1315,6 +1330,8 @@ class _PBComparable:
     """Comparison operators shared by numeric PB-compatible expressions."""
 
     __slots__ = ()
+
+    __bool__ = _no_truth_value
 
     def __abs__(self):
         if isinstance(self, PBExpr) and self._model is None:
@@ -2005,12 +2022,8 @@ class PBExpr(_PBComparable):
         right: Sequence[tuple[int, IntVar | _LazyIntExpr]],
         sign: int,
     ) -> list[tuple[int, IntVar | _LazyIntExpr]]:
-        out = [*left]
-        if sign == 1:
-            out.extend((int(c), v) for c, v in right if int(c) != 0)
-        else:
-            out.extend((-int(c), v) for c, v in right if int(c) != 0)
-        return out
+        # Both lists belong to expressions, whose coefficients are nonzero ints.
+        return [*left, *(right if sign == 1 else ((-c, v) for c, v in right))]
 
     @staticmethod
     def _signed_terms(terms: Sequence[Term], sign: int) -> list[Term]:
@@ -2165,14 +2178,15 @@ class PBExpr(_PBComparable):
         int_terms = self._merge_int_terms(self.int_terms, other.int_terms, sign)
         terms, collapsed = self._merge_terms_immutable(self, other, sign)
         if collapsed:
-            return PBExpr._from_terms_trusted(
+            result = PBExpr._from_terms_trusted(
                 model,
                 terms,
                 self.constant + sign * other.constant,
-                int_terms=int_terms,
                 collapsed=True,
                 literal_ceiling=max(self._literal_ceiling, other._literal_ceiling),
             )
+            result.int_terms = int_terms
+            return result
         return PBExpr(model, terms, self.constant + sign * other.constant, int_terms=int_terms)
 
     def _realize_int_terms(self, model: "Model") -> "PBExpr":
@@ -2347,6 +2361,8 @@ class PBConstraint:
     """
 
     __slots__ = ("_model", "_lhs", "_op", "_rhs", "_conditions", "_compiled")
+
+    __bool__ = _no_truth_value
 
     def __init__(
         self,

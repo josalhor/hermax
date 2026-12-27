@@ -34,6 +34,30 @@ changes and interrupted queries can be resumed.
    :no-members:
    :class-doc-from: both
 
+   .. automethod:: save
+
+   .. automethod:: load
+
+``CoreTrail`` can pause a solve and continue it in another process:
+
+.. code-block:: python
+
+   solver.solve(assumptions=[x], time_limit=60)
+   solver.save("schedule.ctstate")
+
+   # Later, possibly in another process:
+   solver = CoreTrail.load("schedule.ctstate")
+   solver.solve(assumptions=[x])  # the same query: continues where it stopped
+
+Assumptions apply only to the ``solve()`` call that receives them, also after
+loading. Calling ``solver.solve()`` in the last line would start a new query
+*without* ``x``.
+
+Clauses, weights and assumptions can be changed after loading, as on the
+original solver. A reloaded solver reaches the same optimum, but may return a
+different optimal model. The file holds the solver state only: keep the mapping
+from your own variables to literals separately.
+
 .. warning::
    In Hermax package builds, both ``UWrMaxSAT`` and ``UWrMaxSATCompetition``
    are compiled with SCIP integration disabled.
@@ -99,6 +123,9 @@ These solvers may return a feasible solution that is not proven optimal
 (``INTERRUPTED_SAT``). The wrappers cache the formula in Python and rebuild
 it on each solve. Current implementations use subprocess isolation around
 native bindings; see :doc:`incomplete_subprocess`.
+
+``SPBMaxSATCFPS`` and ``NuWLSCIBR`` may keep searching indefinitely without a
+time limit, even on small formulas. Always pass ``time_limit``.
 
 .. autoclass:: hermax.non_incremental.incomplete.OpenWBOInc
    :no-members:

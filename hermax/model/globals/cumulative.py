@@ -24,6 +24,10 @@ from .common import _defined, _flatten, _group, _integer_items, _physical_value,
 from ..compilation.presolve.native_metadata import GlobalFacts
 
 
+# Horizon, in ticks per job, up to which "auto" checks ticks for binary starts.
+_TICKS_PER_JOB = 8
+
+
 def _activity_indicator(model, start, duration, time):
     begins = _order_indicator(model, start, time)
     if begins is False:
@@ -33,23 +37,30 @@ def _activity_indicator(model, start, duration, time):
         return circuit.and2(begins, ends)
 
 
-def _active_job_windows(jobs):
+def _active_job_windows(jobs, ticks=None):
     """Sweep possible activity intervals [lb, ub + duration).
 
     The active mapping is borrowed until the next iteration. All jobs
     beginning at the same tick enter together, including repeated starts.
+    Optional sorted ticks must include every earliest start.
     """
     order = sorted(range(len(jobs)), key=lambda i: jobs[i][0].lb)
     active = {}
     expiry = []
-    for tick, indices in groupby(order, key=lambda i: jobs[i][0].lb):
+    if ticks is None:
+        ticks = (tick for tick, _ in groupby(jobs[i][0].lb for i in order))
+    pos = 0
+    for tick in ticks:
         while expiry and expiry[0][0] <= tick:
             _, i = heappop(expiry)
             del active[i]
-        entering = list(indices)
+        first = pos
+        while pos < len(order) and jobs[order[pos]][0].lb == tick:
+            pos += 1
+        entering = order[first:pos]
         for i in entering:
             start, duration, _ = jobs[i]
-            active[i] = None
+            active[i] = jobs[i]
             heappush(expiry, (start.ub + duration, i))
         yield tick, active, entering
 
@@ -158,6 +169,19 @@ class _CumulativeEncoding:
         ):
             self._residual = _residual_plan(jobs, capacity)
 
+        # On short horizons checking every tick is smaller than comparing
+        # binary starts for each pair of jobs. Purely disjunctive plans need
+        # only the pairwise orders, so they keep them on any horizon.
+        disjunctive = self._residual is not None and not self._residual[1]
+        if (
+            backend == "auto"
+            and self._variable_events
+            and not disjunctive
+            and self.end - self.begin <= _TICKS_PER_JOB * len(jobs)
+        ):
+            self._variable_events = False
+            self._residual = None
+
     def _residual_parts(self):
         model, jobs, capacity = self.model, self.jobs, self.capacity
         pairs, checks = self._residual
@@ -201,7 +225,17 @@ class _CumulativeEncoding:
                         break
         return self._redundant
 
-    def _load(self, time):
+    def _loads(self):
+        if self._variable_events:
+            for start in self._events():
+                yield self._load(start)
+            return
+        # Both tick backends visit all earliest starts in increasing order.
+        # Only jobs whose activity windows cover the tick can contribute.
+        for tick, active, _ in _active_job_windows(self.jobs, self._events()):
+            yield self._load(tick, active.values())
+
+    def _load(self, time, jobs=None):
         if isinstance(time, IntVar):
             key = id(time)
             if key not in self._point_loads:
@@ -211,7 +245,7 @@ class _CumulativeEncoding:
         m = self.model
         true = m._get_bool_constant_literal(True)
         false = m._get_bool_constant_literal(False)
-        for start, duration, demand in self.jobs:
+        for start, duration, demand in self.jobs if jobs is None else jobs:
             active = start.in_range(time - duration + 1, time)
             dim = m._lit_to_dimacs(active)
             if dim == m._lit_to_dimacs(false):
@@ -263,21 +297,22 @@ class _CumulativeEncoding:
             return self._positive
         largest = nlargest(2, demands)
         if len(largest) == 2 and sum(largest) > self.capacity:
-            for i, (si, di, ri) in enumerate(self.jobs):
-                for sj, dj, rj in self.jobs[i + 1 :]:
-                    if ri + rj <= self.capacity:
-                        continue
-                    left = si._relop_intvar(sj, "<=", di)
-                    right = sj._relop_intvar(si, "<=", dj)
-                    if left.is_empty() or right.is_empty():
-                        continue
-                    if left.single_clause_or_none() == ():
-                        parts.append(right)
-                    elif right.single_clause_or_none() == ():
-                        parts.append(left)
-                    else:
-                        selector = m.bool()
-                        parts.extend((left.only_if(selector), right.only_if(~selector)))
+            for i, j in _overlapping_job_pairs(self.jobs):
+                si, di, ri = self.jobs[i]
+                sj, dj, rj = self.jobs[j]
+                if ri + rj <= self.capacity:
+                    continue
+                left = si._relop_intvar(sj, "<=", di)
+                right = sj._relop_intvar(si, "<=", dj)
+                if left.is_empty() or right.is_empty():
+                    continue
+                if left.single_clause_or_none() == ():
+                    parts.append(right)
+                elif right.single_clause_or_none() == ():
+                    parts.append(left)
+                else:
+                    selector = m.bool()
+                    parts.extend((left.only_if(selector), right.only_if(~selector)))
         if exclusive and largest[0] <= self.capacity:
             # Pairwise exclusion is sufficient when every pair overloads.
             # The selector is only a witness. Reification needs exact signals,
@@ -285,8 +320,8 @@ class _CumulativeEncoding:
             return parts
         # A load increase can occur only at an actual job start, which is
         # included in the union of possible start times.
-        for time in self._events():
-            parts.append(self._load(time) <= self.capacity)
+        for load in self._loads():
+            parts.append(load <= self.capacity)
         self._positive = parts
         return parts
 
@@ -302,8 +337,8 @@ class _CumulativeEncoding:
             return self._negative
         m, parts, witnesses = self.model, [], []
         # Overload is witnessed at a time tick, or at an actual job start.
-        for time in self._events():
-            cut = self._load(time) > self.capacity
+        for load in self._loads():
+            cut = load > self.capacity
             if cut is False:
                 continue
             witness = m.bool()

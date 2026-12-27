@@ -23,7 +23,8 @@ def probe_command(function, *args):
     ]
 
 
-def run_isolated(function, *args, timeout):
+def run_isolated(function, *args, timeout) -> str:
+    """Require a successful probe and return its captured stdout."""
     result = subprocess.run(
         probe_command(function, *args),
         capture_output=True,
@@ -33,6 +34,7 @@ def run_isolated(function, *args, timeout):
     assert result.returncode == 0, (
         f"{function.__name__} exited with {result.returncode}\n{result.stdout}\n{result.stderr}"
     )
+    return result.stdout
 
 
 def main():

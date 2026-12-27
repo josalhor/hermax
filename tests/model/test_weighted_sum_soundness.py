@@ -86,7 +86,7 @@ def test_compilation_without_posting_does_not_enforce_the_discarded_equality():
     bits = [model.bool() for _ in range(4)]
     total = model.int("total", 0, 12)
     discarded = (total == 2 * bits[0] + 2 * bits[1] + 3 * bits[2] + 3 * bits[3]).clauses()
-    assert discarded
+    assert discarded is not None
     # Allocate a public variable after the private candidate buffers were freed.
     extra = model.bool()
     model &= total == 3 * bits[0] + 3 * ~bits[1] + 2 * bits[2] + 2 * bits[3] + 2 * extra

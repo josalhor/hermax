@@ -1,6 +1,7 @@
 #include "coretrail/glucose_backend.hpp"
 
 #include "core/Solver.h"
+#include "coretrail/state_archive.hpp"
 
 namespace coretrail {
 
@@ -197,6 +198,17 @@ bool GlucoseBackend::termination_requested() const { return p_->solver.terminati
 void GlucoseBackend::reset() {
     delete p_;
     p_ = new Impl();
+}
+
+void GlucoseBackend::save(StateWriter& ar) const {
+    ar(p_->last_status, p_->inconsistent);
+    p_->solver.saveState(ar);
+}
+
+void GlucoseBackend::load(StateReader& ar) {
+    reset();
+    ar(p_->last_status, p_->inconsistent);
+    p_->solver.loadState(ar);
 }
 
 } // namespace coretrail

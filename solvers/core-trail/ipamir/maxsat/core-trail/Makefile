@@ -33,6 +33,7 @@ OBJDIR=build
 OBJS=$(OBJDIR)/ipamircoretrailglue.o \
      $(OBJDIR)/coretrail_solver.o \
      $(OBJDIR)/glucose_backend.o \
+     $(OBJDIR)/state_file.o \
      $(OBJDIR)/glucose_solver.o \
      $(OBJDIR)/glucose_options.o \
      $(OBJDIR)/glucose_system.o
@@ -44,8 +45,12 @@ test-ipamir: $(TARGET) tests/ipamir_smoke.cc
 	$(OBJDIR)/ipamir_smoke
 
 test-glucose: tests/glucose_resume.cc | $(OBJDIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/glucose_resume.cc src/core/glucose_backend.cc third_party/glucose-syrup-4.1/core/Solver.cc third_party/glucose-syrup-4.1/utils/Options.cc third_party/glucose-syrup-4.1/utils/System.cc -o $(OBJDIR)/glucose_resume
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/glucose_resume.cc src/core/glucose_backend.cc src/core/state_file.cc third_party/glucose-syrup-4.1/core/Solver.cc third_party/glucose-syrup-4.1/utils/Options.cc third_party/glucose-syrup-4.1/utils/System.cc -o $(OBJDIR)/glucose_resume
 	$(OBJDIR)/glucose_resume
+
+test-state: tests/state_file.cc | $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/state_file.cc src/core/coretrail_solver.cc src/core/glucose_backend.cc src/core/state_file.cc third_party/glucose-syrup-4.1/core/Solver.cc third_party/glucose-syrup-4.1/utils/Options.cc third_party/glucose-syrup-4.1/utils/System.cc -o $(OBJDIR)/state_file
+	cd $(OBJDIR) && ./state_file
 
 $(JEMALLOC_LIB):
 	@test -d "$(JEMALLOC_ROOT)" || (echo "Missing vendored jemalloc at $(JEMALLOC_ROOT)" >&2; exit 2)
@@ -76,6 +81,9 @@ $(OBJDIR)/coretrail_solver.o: $(NATIVE_CORETRAIL)/src/core/coretrail_solver.cc |
 $(OBJDIR)/glucose_backend.o: $(NATIVE_CORETRAIL)/src/core/glucose_backend.cc | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
+$(OBJDIR)/state_file.o: $(NATIVE_CORETRAIL)/src/core/state_file.cc | $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
 $(OBJDIR)/glucose_solver.o: $(NATIVE_CORETRAIL)/third_party/glucose-syrup-4.1/core/Solver.cc | $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
@@ -95,7 +103,7 @@ $(LIBS_FILE): $(JEMALLOC_LIB)
 clean:
 	rm -rf $(OBJDIR) $(TARGET) $(LIBS_FILE)
 
-.PHONY: all clean test-ipamir test-glucose
+.PHONY: all clean test-ipamir test-glucose test-state
 
 
 compile-coretrail:

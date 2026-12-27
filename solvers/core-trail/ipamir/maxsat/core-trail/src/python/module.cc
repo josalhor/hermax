@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <cerrno>
 #include <exception>
 #include <optional>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "coretrail/coretrail_solver.hpp"
@@ -576,16 +578,16 @@ static PyObject* m_get_model(PyCoreTrail* self, PyObject* args) {
     if (s == nullptr) return nullptr;
     try {
         std::vector<int> m = s->get_model();
-        PyObject* out = PyList_New(0);
+        const auto size = static_cast<Py_ssize_t>(m.size());
+        PyObject* out = PyList_New(size);
         if (out == nullptr) return nullptr;
-        for (int l : m) {
-            PyObject* o = PyLong_FromLong(l);
-            if (o == nullptr || PyList_Append(out, o) < 0) {
-                Py_XDECREF(o);
+        for (Py_ssize_t i = 0; i < size; ++i) {
+            PyObject* value = PyLong_FromLong(m[i]);
+            if (value == nullptr) {
                 Py_DECREF(out);
                 return nullptr;
             }
-            Py_DECREF(o);
+            PyList_SET_ITEM(out, i, value);
         }
         return out;
     } catch (const std::runtime_error& e) {
@@ -623,7 +625,119 @@ static PyObject* m_flush(PyCoreTrail* self, PyObject*) {
     Py_RETURN_NONE;
 }
 
+// Convert a str, bytes or os.PathLike argument to the native path type.
+static bool py_to_path(PyObject* value, coretrail::StatePath* out) {
+    PyObject* converted = nullptr;
+#ifdef _WIN32
+    if (!PyUnicode_FSDecoder(value, &converted)) return false;
+    Py_ssize_t size = 0;
+    wchar_t* text = PyUnicode_AsWideCharString(converted, &size);
+    Py_DECREF(converted);
+    if (text == nullptr) return false;
+    out->assign(text, static_cast<std::size_t>(size));
+    PyMem_Free(text);
+#else
+    if (!PyUnicode_FSConverter(value, &converted)) return false;
+    out->assign(PyBytes_AS_STRING(converted),
+                static_cast<std::size_t>(PyBytes_GET_SIZE(converted)));
+    Py_DECREF(converted);
+#endif
+    return true;
+}
+
+static void set_os_error(const std::system_error& e, PyObject* path) {
+#ifdef _WIN32
+    if (e.code().category() == std::system_category()) {
+        PyErr_SetExcFromWindowsErrWithFilenameObject(PyExc_OSError, e.code().value(), path);
+        return;
+    }
+#endif
+    errno = e.code().value();
+    PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, path);
+}
+
+static PyObject* m_save(PyCoreTrail* self, PyObject* path_object) {
+    auto* solver = get_solver(self);
+    if (!solver) return nullptr;
+    coretrail::StatePath path;
+    if (!py_to_path(path_object, &path)) return nullptr;
+    try {
+        solver->save(path);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::system_error& e) {
+        set_os_error(e, path_object);
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject* m_load(PyObject* cls, PyObject* path_object) {
+    coretrail::StatePath path;
+    if (!py_to_path(path_object, &path)) return nullptr;
+    try {
+        auto solver = coretrail::CoreTrailSolver::load(path);
+        PyTypeObject* type = reinterpret_cast<PyTypeObject*>(cls);
+        PyObject* result = type->tp_alloc(type, 0);
+        if (result) reinterpret_cast<PyCoreTrail*>(result)->solver = solver.release();
+        return result;
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::system_error& e) {
+        set_os_error(e, path_object);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    }
+    return nullptr;
+}
+
+static PyObject* m_num_vars(PyCoreTrail* self, PyObject*) {
+    auto* solver = get_solver(self);
+    return solver ? PyLong_FromLong(solver->num_vars()) : nullptr;
+}
+
+static PyObject* m_new_var(PyCoreTrail* self, PyObject*) {
+    auto* solver = get_solver(self);
+    if (!solver) return nullptr;
+    try {
+        return PyLong_FromLong(solver->new_var());
+    } catch (const std::overflow_error& e) {
+        PyErr_SetString(PyExc_OverflowError, e.what());
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    }
+    return nullptr;
+}
+
+static PyObject* m_reserve_vars(PyCoreTrail* self, PyObject* arg) {
+    auto* solver = get_solver(self);
+    if (!solver) return nullptr;
+    const long count = PyLong_AsLong(arg);
+    if (PyErr_Occurred()) return nullptr;
+    if (count < 0 || count > INT32_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "Variable count exceeds CoreTrail's signed int32 range.");
+        return nullptr;
+    }
+    try {
+        solver->reserve_vars(static_cast<int>(count));
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 static PyMethodDef CoreTrail_methods[] = {
+    {"save", (PyCFunction)m_save, METH_O, "Save the complete solver state to a file."},
+    {"load", (PyCFunction)m_load, METH_O | METH_CLASS, "Create a solver from a saved state file."},
+    {"num_vars", (PyCFunction)m_num_vars, METH_NOARGS, "Number of external variables."},
+    {"new_var", (PyCFunction)m_new_var, METH_NOARGS, "Allocate an external variable."},
+    {"reserve_vars", (PyCFunction)m_reserve_vars, METH_O, "Raise the number of external variables."},
     {"flush", (PyCFunction)m_flush, METH_NOARGS, "Submit buffered hard clauses without search."},
 #ifdef HERMAX_NATIVE_CLAUSE_READ
     {"_add_hard_packed", (PyCFunction)m_add_hard_packed, METH_O, nullptr},

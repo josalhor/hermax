@@ -51,6 +51,10 @@ class BinaryMerge : public Encoder {
     void binary_merge(const SimplePBConstraint& constraint, ClauseDatabase& formula,
                       AuxVarManager& auxvars, int32_t gac_lit = 0);
 
+    // Requires leq == geq.
+    void equality_merge(const SimplePBConstraint& constraint, ClauseDatabase& formula,
+                        AuxVarManager& auxvars);
+
     void totalizer(std::vector<int32_t> const& input, std::vector<int32_t>& output,
                    ClauseDatabase& formula, AuxVarManager& auxvars,
                    size_t limit); // needed for the watchdog instantiation

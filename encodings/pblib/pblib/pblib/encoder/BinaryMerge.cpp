@@ -148,12 +148,97 @@ void BinaryMerge::binary_merge(const SimplePBConstraint& constraint, ClauseDatab
     }
 }
 
+// Column i counts the weights with bit i plus the carries of column i - 1. With
+// S == K, that count has the parity of bit i of K, and the last count is K >> p.
+// The circuit is defined in both directions, so the parities round lower and
+// upper bounds on the counts to K: propagation detects every partial assignment
+// that already exceeds K or can no longer reach it.
+void BinaryMerge::equality_merge(const SimplePBConstraint& constraint, ClauseDatabase& formula,
+                                 AuxVarManager& auxvars) {
+    const int64_t bound = constraint.getLeq();
+    int p = 0;
+    while ((constraint.getMaxWeight() >> p) > 1)
+        ++p;
+
+    const auto require = [&](const vector<int32_t>& clause) {
+        formula.addConditionals(constraint.getConditionals());
+        formula.addClause(clause);
+        for (size_t i = 0; i < constraint.getConditionals().size(); ++i)
+            formula.getConditionals().pop_back();
+    };
+
+    vector<int32_t> carries;
+    for (int i = 0; i <= p; ++i) {
+        vector<int32_t> bucket, card, count;
+        int64_t higher = 0; // largest contribution of the higher bits, in units of 2^i
+        for (const auto& input : constraint.getWeightedLiterals()) {
+            if ((input.weight >> i) & 1)
+                bucket.push_back(input.lit);
+            higher += (input.weight >> i) & ~int64_t(1);
+        }
+        const int64_t upper = bound >> i;
+        const int64_t lower = i == p ? upper : max<int64_t>(0, upper - higher);
+
+        // One output past the upper bound is enough to refute larger counts.
+        const auto outputs = [upper](size_t inputs) {
+            return static_cast<int>(min<int64_t>(upper + 1, static_cast<int64_t>(inputs)));
+        };
+        Sorting::sort(outputs(bucket.size()), bucket, formula, auxvars, card, Sorting::BOTH);
+        if (carries.empty())
+            count = card;
+        else if (card.empty())
+            count = carries;
+        else
+            Sorting::merge(outputs(card.size() + carries.size()), card, carries, formula, auxvars,
+                           count, Sorting::BOTH);
+
+        const auto size = static_cast<int64_t>(count.size());
+        if (lower > size) {
+            require({});
+            return;
+        }
+        if (lower > 0)
+            require({count[lower - 1]});
+        if (upper < size)
+            require({-count[upper]});
+        if (i == p)
+            return;
+
+        const int64_t odd = upper & 1;
+        if (odd && lower == 0) {
+            if (size == 0) {
+                require({});
+                return;
+            }
+            require({count[0]});
+        }
+        // Rule out counts j + 1 of the wrong parity between both bounds.
+        for (int64_t j = odd; j < min(size, upper); j += 2) {
+            if (j + 1 <= lower)
+                continue;
+            if (j + 1 < size)
+                require({-count[j], count[j + 1]});
+            else
+                require({-count[j]});
+        }
+
+        carries.clear();
+        for (int64_t j = 1; j < size; j += 2)
+            carries.push_back(count[j]);
+    }
+}
+
 void BinaryMerge::encode(const SimplePBConstraint& pbconstraint, ClauseDatabase& formula,
                          AuxVarManager& auxvars) {
     if (config->print_used_encodings)
         cout << "c encode with binary merge encoding" << endl;
 
-    assert(pbconstraint.getComparator() == LEQ);
+    if (pbconstraint.getComparator() == BOTH) {
+        assert(pbconstraint.getLeq() == pbconstraint.getGeq());
+        equality_merge(pbconstraint, formula, auxvars);
+        return;
+    }
+
     true_lit = 0;
     first_token = next_token = static_cast<int64_t>(auxvars.getBiggestReturnedAuxVar()) + 1;
     watchdog_nodes.clear();

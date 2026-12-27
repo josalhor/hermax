@@ -130,6 +130,22 @@ public:
 
     void clear(bool dealloc = false)   { elems.clear(dealloc); first = 0; maxsize=0; queuesize=0;sumofqueue=0;}
 
+    // Snapshot support: one field list for both directions.
+    template <class Archive> void transfer(Archive& ar) {
+        int n = elems.size();
+        ar(n, first, last, sumofqueue, maxsize, queuesize, expComputed, exp);
+        if constexpr (Archive::loading) {
+            ar.require(n >= 0 && n == maxsize && static_cast<size_t>(n) <= ar.remaining() &&
+                       first >= 0 && last >= 0 && first < n && last < n &&
+                       queuesize >= 0 && queuesize <= n);
+            elems.clear();
+            elems.growTo(n);
+        }
+        for (int i = 0; i < n; i++) ar(elems[i]);
+        // 'value' is a cache and is uninitialized until first computed.
+        if (expComputed) ar(value);
+    }
+
     void copyTo(bqueue &dest) const {
         dest.last = last;
         dest.sumofqueue = sumofqueue;

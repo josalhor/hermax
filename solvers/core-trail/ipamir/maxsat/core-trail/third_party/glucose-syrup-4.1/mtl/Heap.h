@@ -87,6 +87,22 @@ class Heap {
 
     void copyTo(Heap& copy) const {heap.copyTo(copy.heap);indices.copyTo(copy.indices);}
 
+    // Restore a saved heap order for the integers 0..n-1. Returns false if
+    // 'order' is not a list of distinct integers in that range.
+    bool restore(const vec<int>& order, int n)
+    {
+        heap.clear();
+        indices.clear();
+        indices.growTo(n, -1);
+        for (int i = 0; i < order.size(); i++) {
+            int x = order[i];
+            if (x < 0 || x >= n || indices[x] != -1) return false;
+            indices[x] = i;
+            heap.push(x);
+        }
+        return true;
+    }
+
     // Safe variant of insert/decrease/increase:
     void update(int n)
     {

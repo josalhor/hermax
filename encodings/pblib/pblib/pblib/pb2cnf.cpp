@@ -398,17 +398,82 @@ void PB2CNF::encode_amk(SimplePBConstraint& constraint, ClauseDatabase& formula,
     }
 }
 
+int64_t PB2CNF::count_clauses(PBMethod method, SimplePBConstraint const& constraint) {
+    // Dense private IDs cannot run out, unlike those of a caller whose
+    // namespace is almost full.
+    unordered_map<int32_t, int32_t> dense;
+    const auto rename = [&dense](int32_t lit) {
+        const auto id =
+            dense.emplace(abs(lit), static_cast<int32_t>(dense.size()) + 1).first->second;
+        return lit < 0 ? -id : id;
+    };
+    auto inputs = constraint.getWeightedLiterals();
+    for (auto& input : inputs)
+        input.lit = rename(input.lit);
+    auto conditionals = constraint.getConditionals();
+    for (auto& lit : conditionals)
+        lit = rename(lit);
+
+    const bool both = constraint.getComparator() == BOTH;
+    SimplePBConstraint local =
+        both ? SimplePBConstraint(constraint.getMaxSum(), constraint.getMaxWeight(),
+                                  constraint.getType(), inputs, BOTH, constraint.getLeq(),
+                                  constraint.getGeq())
+             : SimplePBConstraint(constraint.getMaxSum(), constraint.getMaxWeight(),
+                                  constraint.getType(), inputs, LEQ, constraint.getLeq());
+    local.addConditionals(conditionals);
+
+    CountingClauseDatabase counter(config);
+    AuxVarManager vars(static_cast<int64_t>(dense.size()) + 1);
+    (this->*method)(local, counter, vars);
+    return counter.getNumberOfClauses();
+}
+
+void PB2CNF::encode_halves(SimplePBConstraint& constraint, PB_ENCODER::PB2CNF_PB_Encoder encoder,
+                           ClauseDatabase& formula, AuxVarManager& auxVars) {
+    // Either half can turn out to be trivial, AMO or AMK, so each one goes
+    // through preencoding again. Keep the encoder fixed meanwhile.
+    struct Restore {
+        PBConfigClass& config;
+        PB_ENCODER::PB2CNF_PB_Encoder previous;
+        ~Restore() { config.pb_encoder = previous; }
+    } restore{*config, config->pb_encoder};
+    config->pb_encoder = encoder;
+    encode(constraint.getGeqConstraint(), formula, auxVars);
+    encode(constraint.getLeqConstraint(), formula, auxVars);
+}
+
 void PB2CNF::encode_with_binary_merge(SimplePBConstraint& constraint, ClauseDatabase& formula,
                                       AuxVarManager& auxVars) {
-    if (constraint.getComparator() == BOTH) {
-        // since the LEQ or GEQ could be a DONTCARE (result in an error) or a AMO / AMK constraint,
-        // we call the encode methode again (for an other preencoding) and probably end up here
-        // again
-        encode(constraint.getGeqConstraint(), formula, auxVars);
-        encode(constraint.getLeqConstraint(), formula, auxVars);
-    } else {
+    // Ranges have no fixed parity, and the GAC variant is defined for upper
+    // bounds only.
+    const bool native = constraint.getLeq() == constraint.getGeq() && !config->use_gac_binary_merge;
+    if (constraint.getComparator() == BOTH && !native)
+        encode_halves(constraint, PB_ENCODER::BINARY_MERGE, formula, auxVars);
+    else
         binary_merge.encode(constraint, formula, auxVars);
+}
+
+void PB2CNF::encode_pb_best(SimplePBConstraint& constraint, ClauseDatabase& formula,
+                            AuxVarManager& auxVars) {
+    // The BDD propagates more, but it can grow with the number of terms times
+    // the bound. Binary merge stays compact and still detects every violated
+    // upper bound. In solving tests the BDD paid off up to about three times
+    // the size of binary merge.
+    constexpr int64_t bdd_size_factor = 3;
+    const int64_t merge_size = count_clauses(&PB2CNF::encode_with_binary_merge, constraint);
+    const int64_t budget =
+        min<int64_t>(bdd_size_factor * merge_size, config->MAX_CLAUSES_PER_CONSTRAINT);
+    const auto trial = bdd_encoder.prepareTrial(constraint, budget);
+    if (!trial.complete || trial.score() > budget) {
+        encode_with_binary_merge(constraint, formula, auxVars);
+        return;
     }
+    stats->num_bdd_gates_encodings++;
+    if (config->use_recursive_bdd_test)
+        bdd_encoder.encode(constraint, formula, auxVars);
+    else
+        trial.emit(constraint, formula, auxVars);
 }
 
 void PB2CNF::encode_bounded_bdd_adder(SimplePBConstraint& constraint, ClauseDatabase& formula,
@@ -453,17 +518,8 @@ void PB2CNF::encode_pb(SimplePBConstraint& constraint, ClauseDatabase& formula,
     } else if (config->pb_encoder == PB_ENCODER::SWC) {
         encode_with_swc(constraint, formula, auxVars);
         return;
-    } else // TODO this way bdds are calculated twice: first time during clause counting, secound
-           // time if selected as best encoding
-        if (!encodeWithBestEncoder(
-                vector<Encoder*>{&sorting_networks, &adder_encoder, &bdd_encoder, &binary_merge},
-                constraint, formula, auxVars)) {
-            cerr << "c [pblib] error: could not encode a constraint" << endl;
-            cout << "c [pblib] current constraint: ";
-            constraint.printNoNL();
-            cout << endl;
-            assert(false);
-        }
+    }
+    encode_pb_best(constraint, formula, auxVars);
 }
 
 void PB2CNF::encode_with_adder(SimplePBConstraint& constraint, ClauseDatabase& formula,
@@ -472,9 +528,27 @@ void PB2CNF::encode_with_adder(SimplePBConstraint& constraint, ClauseDatabase& f
     adder_encoder.encode(constraint, formula, auxVars);
 }
 
+void PB2CNF::encode_with_native_swc(SimplePBConstraint& constraint, ClauseDatabase& formula,
+                                    AuxVarManager& auxVars) {
+    swc_encoder.encode(constraint, formula, auxVars);
+}
+
+void PB2CNF::encode_with_split_swc(SimplePBConstraint& constraint, ClauseDatabase& formula,
+                                   AuxVarManager& auxVars) {
+    encode_halves(constraint, PB_ENCODER::SWC, formula, auxVars);
+}
+
 void PB2CNF::encode_with_swc(SimplePBConstraint& constraint, ClauseDatabase& formula,
                              AuxVarManager& auxVars) {
-    swc_encoder.encode(constraint, formula, auxVars);
+    // Two one-sided counters propagate more than the two-sided one and are
+    // usually smaller. The two-sided one can still win on small constraints,
+    // for example when no assignment reaches the bound.
+    if (constraint.getComparator() == BOTH &&
+        count_clauses(&PB2CNF::encode_with_split_swc, constraint) <=
+            count_clauses(&PB2CNF::encode_with_native_swc, constraint))
+        encode_with_split_swc(constraint, formula, auxVars);
+    else
+        encode_with_native_swc(constraint, formula, auxVars);
 }
 
 void PB2CNF::encode_with_bdd(SimplePBConstraint& constraint, ClauseDatabase& formula,

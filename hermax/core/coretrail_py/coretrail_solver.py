@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import math
+import os
 from typing import List, Optional
 from itertools import chain
 
@@ -11,7 +12,6 @@ from hermax.internal._clause_storage import ClauseStorage
 from hermax.formula import WCNF
 
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
-from hermax.core.ipamir_state_mixin import IPAMIRStateMixin
 from hermax.core.time_limits import validate_time_limit
 from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 
@@ -19,8 +19,12 @@ _MAX_I32 = (1 << 31) - 1
 _MAX_I64 = (1 << 63) - 1
 
 
-class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
-    """Thin IPAMIR adapter for the native resumable CoreTrail backend."""
+class CoreTrailSolver(IPAMIRSolver):
+    """Thin IPAMIR adapter for the native resumable CoreTrail backend.
+
+    All state, including the variable count and the last result, belongs to the
+    native solver. ``solver`` is its handle, or ``None`` after :meth:`close`.
+    """
 
     @classmethod
     def version(cls):
@@ -33,9 +37,6 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
         return importlib.util.find_spec("hermax.core.coretrail_native") is not None
 
     def __init__(self, formula: Optional[WCNF] = None):
-        IPAMIRSolver.__init__(self)
-        self._init_ipamir_state()
-        self._num_vars = 0
         self.solver = self._create_backend()
         formula = normalize_wcnf_formula(formula)
         if formula is not None:
@@ -56,13 +57,14 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
             nohard=True,
         )
 
+    def _require_open(self) -> None:
+        if self.solver is None:
+            raise RuntimeError("Solver is closed")
+
     @property
     def num_vars(self) -> int:
-        return self._num_vars
-
-    def _ensure_var(self, var: int) -> None:
-        while int(var) > self._num_vars:
-            self.new_var()
+        self._require_open()
+        return self.solver.num_vars()
 
     def _normalize_lit(self, lit: int) -> int:
         if isinstance(lit, bool) or not isinstance(lit, int):
@@ -96,16 +98,10 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
     def _normalize_clause(self, clause: List[int]) -> List[int]:
         if not isinstance(clause, list):
             raise ValueError("Clause must be a list.")
-        out = [self._normalize_lit(lit) for lit in clause]
-        for lit in out:
-            self._ensure_var(abs(lit))
-        return out
+        return [self._normalize_lit(lit) for lit in clause]
 
     def _normalize_assumptions(self, assumptions: Optional[List[int]]) -> List[int]:
-        out = [self._normalize_lit(lit) for lit in assumptions] if assumptions else []
-        for lit in out:
-            self._ensure_var(abs(lit))
-        return out
+        return [self._normalize_lit(lit) for lit in assumptions] if assumptions else []
 
     def _load_initial_formula(self, formula: WCNF) -> None:
         data = extract_wcnf_data(formula)
@@ -118,7 +114,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
                 max_var = max(max_var, abs(self._normalize_lit(lit)))
         if max_var > _MAX_I32:
             raise OverflowError("Variable count exceeds CoreTrail's int32 range.")
-        self._ensure_var(max_var)
+        self.solver.reserve_vars(max_var)
         self.add_clauses(data.hard)
         for clause, weight in merged_wcnf_soft_units(data.soft):
             if not clause:
@@ -130,14 +126,11 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
 
     def new_var(self) -> int:
         self._require_open()
-        self._num_vars += 1
-        self._invalidate_solution()
-        return self._num_vars
+        return self.solver.new_var()
 
     def add_clause(self, clause: List[int]) -> None:
         self._require_open()
         self.solver.add_clause(self._normalize_clause(clause))
-        self._invalidate_solution()
 
     def add_clauses(self, clauses) -> None:
         self._require_open()
@@ -146,9 +139,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
             max_var = clauses.max_var
             if max_var > _MAX_I32:
                 raise OverflowError("Literal exceeds CoreTrail's int32 range.")
-            self._ensure_var(max_var)
             bulk(clauses._storage)
-            self._invalidate_solution()
         else:
             super().add_clauses(clauses)
 
@@ -156,9 +147,7 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
         self._require_open()
         ilit = self._normalize_lit(lit)
         w = self._normalize_nonnegative_weight(weight)
-        self._ensure_var(abs(ilit))
         self.solver.set_soft(ilit, w)
-        self._invalidate_solution()
 
     def add_soft_unit(self, lit: int, weight: int) -> None:
         self.set_soft(lit, self._normalize_positive_weight(weight))
@@ -171,25 +160,74 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
         self._require_open()
         limit = validate_time_limit(time_limit)
         assumps = self._normalize_assumptions(assumptions)
-        self._invalidate_solution()
         self.solver.solve(assumptions=assumps, time_limit=limit)
-        status = SolveStatus(int(self.solver.get_status()))
+        status = self.get_status()
+        if raise_on_abnormal and status in (SolveStatus.INTERRUPTED, SolveStatus.ERROR):
+            raise RuntimeError(f"Solver terminated with abnormal status: {status.name}")
+        return is_feasible(status)
 
-        if is_feasible(status):
-            native_cost = self.solver.get_cost()
-            self._set_result(
-                status=status,
-                model=self.solver.get_model(),
-                cost=native_cost,
-                num_vars=self.num_vars,
-            )
-        elif status in {SolveStatus.UNSAT, SolveStatus.INTERRUPTED}:
-            self._set_result(status=status)
-        else:
-            self._set_result(status=SolveStatus.ERROR)
+    def get_status(self) -> SolveStatus:
+        if self.solver is None:
+            return SolveStatus.UNKNOWN
+        return SolveStatus(self.solver.get_status())
 
-        self._maybe_raise_on_abnormal(bool(raise_on_abnormal))
-        return is_feasible(self._status)
+    def get_cost(self) -> int | float:
+        self._require_open()
+        return self.solver.get_cost()
+
+    def get_model(self) -> List[int]:
+        self._require_open()
+        return self.solver.get_model()
+
+    def val(self, lit: int) -> int:
+        self._require_open()
+        if not is_feasible(self.get_status()):
+            raise RuntimeError("No model available")
+        if isinstance(lit, bool) or not isinstance(lit, int):
+            raise TypeError("Literal must be an integer.")
+        if lit == 0:
+            raise ValueError("Literal 0 is invalid.")
+        if abs(lit) > self.num_vars:
+            raise ValueError("Invalid literal for val().")
+        return self.solver.val(lit)
+
+    def save(self, path) -> None:
+        """Save the complete MaxSAT and SAT solver state to a file.
+
+        The state includes the formula, learnt clauses, cores, totalizers,
+        search heuristics and the last result. The solver remains usable. An
+        existing file is replaced only after the new state has been written
+        completely.
+
+        If the last solve stopped at its time limit, calling :meth:`solve` after
+        :meth:`load` with the same assumptions continues it. Assumptions are
+        never applied implicitly: a call with other assumptions, or with none,
+        is a new query that uses only the assumptions passed to it.
+
+        Raises:
+            RuntimeError: If the solver is closed or currently solving.
+            OSError: If the file cannot be written.
+        """
+        self._require_open()
+        # Resolve links so that the file they point to is replaced.
+        self.solver.save(os.path.realpath(path))
+
+    @classmethod
+    def load(cls, path) -> "CoreTrailSolver":
+        """Create a solver from a file written by :meth:`save`.
+
+        Only load files from a trusted source. The checksum detects accidental
+        damage, not deliberate manipulation.
+
+        Raises:
+            ValueError: If the file is damaged, is not a CoreTrail state, or has
+                an unsupported format version.
+            OSError: If the file cannot be read.
+        """
+        backend = importlib.import_module("hermax.core.coretrail_native")
+        solver = cls.__new__(cls)
+        solver.solver = backend.CoreTrail.load(path)
+        return solver
 
     def signature(self) -> str:
         self._require_open()
@@ -199,4 +237,3 @@ class CoreTrailSolver(IPAMIRStateMixin, IPAMIRSolver):
         if self.solver is not None:
             self.solver.close()
             self.solver = None
-        super().close()

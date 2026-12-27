@@ -944,6 +944,7 @@ class PortfolioSolver(IPAMIRSolver):
 
         best: Optional[dict[str, Any]] = None
         saw_trusted_unsat = False
+        saw_untrusted_unsat = False
         active = set(range(len(workers)))
         next_callback_s = t0 + float(self.CALLBACK_HEARTBEAT_S)
         pending_incumbent_event: Optional[PortfolioEvent] = None
@@ -1029,10 +1030,11 @@ class PortfolioSolver(IPAMIRSolver):
                                     is_optimal=(best.get("status") == SolveStatus.OPTIMUM),
                                 )
                             st = cand["status"]
-                            if st == SolveStatus.UNSAT and _solver_proves_unsat(
-                                w.worker_class_path
-                            ):
-                                saw_trusted_unsat = True
+                            if st == SolveStatus.UNSAT:
+                                if _solver_proves_unsat(w.worker_class_path):
+                                    saw_trusted_unsat = True
+                                else:
+                                    saw_untrusted_unsat = True
                             if self._should_early_stop(cand, w.worker_class_path):
                                 for j in list(active):
                                     if j != i:
@@ -1110,7 +1112,12 @@ class PortfolioSolver(IPAMIRSolver):
 
         # No valid result found.
         any_timeout = any(d.get("status") == "TIMEOUT" for d in self._last_run_details)
-        self._status = SolveStatus.INTERRUPTED if any_timeout else SolveStatus.ERROR
+        if any_timeout:
+            self._status = SolveStatus.INTERRUPTED
+        elif saw_untrusted_unsat:
+            self._status = SolveStatus.UNKNOWN
+        else:
+            self._status = SolveStatus.ERROR
         self._last_error = "No valid portfolio result"
         if raise_on_abnormal:
             raise RuntimeError(self._last_error)

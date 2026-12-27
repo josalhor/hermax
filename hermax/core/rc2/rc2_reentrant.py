@@ -17,7 +17,7 @@ class RC2Reentrant(ReplayFormulaSolverBase):
 
     @classmethod
     def version(cls):
-        return "modified PySAT (2026-02)"
+        return "modified PySAT (2026-11)"
 
     nonunit_soft_policy = "store"
     supports_float_weights = True
@@ -108,6 +108,7 @@ class RC2Reentrant(ReplayFormulaSolverBase):
             solver="g4",
             adapt=True,
             exhaust=True,
+            nohard=False,  # Each replay builds a fresh, single-use solver.
             on_model=report if self._incumbent_callback else None,
         ) as rc2:
             # A single weight level has no intermediate stages. Obtain a

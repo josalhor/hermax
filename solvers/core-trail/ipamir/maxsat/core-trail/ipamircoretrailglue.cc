@@ -136,8 +136,8 @@ uint64_t ipamir_val_obj(void* solver) {
     if (!h) return 0;
 
     try {
-        long c = h->solver.get_cost();
-        return c < 0 ? 0 : (uint64_t)c;
+        // IPAMIR weights are integers, and so is their sum.
+        return static_cast<uint64_t>(h->solver.get_cost().as_integer());
     } catch (...) {
         return 0;
     }

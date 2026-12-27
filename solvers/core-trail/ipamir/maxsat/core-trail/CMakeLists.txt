@@ -4,6 +4,7 @@ project(coretrail_native LANGUAGES CXX)
 set(CORETRAIL_CORE_SOURCES
   src/core/coretrail_solver.cc
   src/core/glucose_backend.cc
+  src/core/state_file.cc
   third_party/glucose-syrup-4.1/core/Solver.cc
   third_party/glucose-syrup-4.1/utils/Options.cc
   third_party/glucose-syrup-4.1/utils/System.cc)

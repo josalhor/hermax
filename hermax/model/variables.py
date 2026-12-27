@@ -55,6 +55,7 @@ from .expressions import (
     _compare_pb_operands,
     _unsupported_comparison_error,
     _LazyIntExpr,
+    _no_truth_value,
     _ReifiableClauseGroup,
     _BooleanComposition,
     _PredicateLiteral,
@@ -100,10 +101,17 @@ def _integer_runs(values: Sequence[int]) -> list[tuple[int, int]]:
     return runs
 
 
+def _no_identity_comparison(self, other):
+    """Python would otherwise compare object identity and return a plain bool."""
+    raise TypeError(f"{type(self).__name__} does not support == or !=; compare its items instead.")
+
+
 class IntSetVar:
     """Finite set variable over integers, encoded as one membership literal per value."""
 
     __slots__ = ("_model", "name", "universe", "_member_lits", "_contains_cache")
+
+    __bool__ = _no_truth_value
 
     def __init__(self, model: "Model", name: str, universe: Sequence[int]):
         self._model = model
@@ -496,6 +504,8 @@ class EnumVar:
 
     __slots__ = ("_model", "name", "choices", "nullable", "_choice_lits")
 
+    __bool__ = _no_truth_value
+
     def __init__(self, model: "Model", name: str, choices: Sequence[str | int], nullable: bool):
         self._model = model
         self.name = name
@@ -698,6 +708,8 @@ class _IndexedInt:
     _index_var: IntVar
     _model: Model
 
+    __bool__ = _no_truth_value
+
     def _item_at(self, index: int) -> int | IntVar:
         raise NotImplementedError
 
@@ -866,6 +878,8 @@ class IntVar:
         "_encoding_source",
         "_binary_comparisons",
     )
+
+    __bool__ = _no_truth_value
 
     def __init__(self, model: "Model", name: str, lb: int, ub: int, *, lazy=False):
         if (
@@ -2026,6 +2040,9 @@ class IntervalVar:
 
     __slots__ = ("_model", "name", "start", "end", "duration", "earliest_start", "latest_end")
 
+    __eq__ = __ne__ = _no_identity_comparison
+    __hash__ = object.__hash__
+
     def __init__(self, model: "Model", name: str, *, start: int, duration: int, end: int):
         if (
             isinstance(start, bool)
@@ -2102,6 +2119,9 @@ class _BaseVector:
 
     __slots__ = ("_model", "name", "_items")
     _item_type: ClassVar[type[object]] = object
+
+    __eq__ = __ne__ = _no_identity_comparison
+    __hash__ = object.__hash__
 
     def __init__(self, model: "Model", name: str, items: Sequence):
         self._model = model
@@ -2281,6 +2301,9 @@ class _BaseDict:
 
     __slots__ = ("_model", "name", "_map")
     _item_type: ClassVar[type[object]] = object
+
+    __eq__ = __ne__ = _no_identity_comparison
+    __hash__ = object.__hash__
 
     def __init__(self, model: "Model", name: str, mapping: dict):
         self._model = model
@@ -2841,6 +2864,9 @@ class _BaseMatrixView:
     _vector_type = _BaseVector
     _matrix_view_type: ClassVar[type[_BaseMatrixView] | None] = None
 
+    __eq__ = __ne__ = _no_identity_comparison
+    __hash__ = object.__hash__
+
     def __init__(self, model: "Model", name: str, grid: Sequence[Sequence]):
         self._model = model
         self.name = name
@@ -2982,8 +3008,15 @@ class AssignmentView:
         self._model = model
         self._top_id = model._top_id()
         self._integer_declarations = model._variable_state.integer_declarations
+        raw_model = list(raw_model)
+        if set(map(type, raw_model)) <= {int}:
+            truth = dict(zip(map(abs, raw_model), map((0).__lt__, raw_model)))
+            if len(truth) == len(raw_model) and 0 not in truth:
+                self._raw_model = raw_model
+                self._true_vars = truth
+                return
         normalized: list[int] = []
-        truth: dict[int, bool] = {}
+        truth = {}
         for raw_lit in raw_model:
             if isinstance(raw_lit, bool) or not isinstance(raw_lit, int):
                 raise TypeError("Raw model literals must be integers.")

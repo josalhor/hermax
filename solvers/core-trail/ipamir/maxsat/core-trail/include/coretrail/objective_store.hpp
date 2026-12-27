@@ -1,6 +1,7 @@
 #pragma once
 
 #include "coretrail/weight.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -59,19 +60,16 @@ public:
         return it == terms_.end() ? Weight(0) : it->second.weight;
     }
 
-    Weight evaluate(const std::vector<int>& model) const {
-        std::unordered_map<int, bool> values;
-        values.reserve(model.size());
-        for (int lit : model) values[lit < 0 ? -lit : lit] = lit > 0;
-
+    // 'values' maps a variable to 1 (true), -1 (false) or 0 (unknown).
+    Weight evaluate(const std::vector<signed char>& values) const {
         Weight cost = 0;
         for (const auto& [selector, term] : terms_) {
             (void)selector;
             if (term.weight == 0) continue;
             bool satisfied = false;
             for (int lit : term.clause) {
-                const auto value = values.find(lit < 0 ? -lit : lit);
-                if (value != values.end() && value->second == (lit > 0)) {
+                const auto v = static_cast<std::size_t>(lit < 0 ? -lit : lit);
+                if (v < values.size() && values[v] == (lit > 0 ? 1 : -1)) {
                     satisfied = true;
                     break;
                 }
@@ -84,6 +82,29 @@ public:
     void clear() noexcept {
         terms_.clear();
         total_weight_ = 0;
+    }
+
+    // Snapshot support: one field list for both directions.
+    template <class Archive> void transfer(Archive& ar) {
+        std::vector<int> selectors;
+        if constexpr (!Archive::loading) {
+            selectors.reserve(terms_.size());
+            for (const auto& entry : terms_)
+                selectors.push_back(entry.first);
+            std::sort(selectors.begin(), selectors.end());
+        }
+        ar(selectors);
+        for (int selector : selectors) {
+            if constexpr (Archive::loading) {
+                Term term;
+                ar(term.clause, term.weight);
+                terms_.emplace(selector, std::move(term));
+            } else {
+                const auto& term = terms_.at(selector);
+                ar(term.clause, term.weight);
+            }
+        }
+        ar(total_weight_);
     }
 
 private:

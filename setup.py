@@ -2074,7 +2074,7 @@ SOLVER_EXTENSIONS = _filter_solver_extensions(
 
 setup(
     name="hermax",
-    version="1.4.0",
+    version="1.4.1",
     author="Josep Maria Salvia Hornos",
     author_email="josh.salvia@gmail.com",
     description="A Python library of incremental MaxSAT",

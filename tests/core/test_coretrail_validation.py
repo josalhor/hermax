@@ -6,6 +6,9 @@ from hermax.core.coretrail_py.coretrail_solver import CoreTrailSolver
 
 
 class _BackendProbe:
+    def reserve_vars(self, count):
+        return None
+
     def add_clause(self, clause):
         return None
 
@@ -15,8 +18,6 @@ class _BackendProbe:
 
 def _load(formula):
     solver = object.__new__(CoreTrailSolver)
-    solver._init_ipamir_state()
-    solver._num_vars = 0
     solver.solver = _BackendProbe()
     solver._load_initial_formula(formula)
 

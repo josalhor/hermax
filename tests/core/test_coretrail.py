@@ -148,12 +148,13 @@ def test_coretrail_sigint_interrupts_and_restores_the_python_handler():
 
     original_handler = signal.signal(signal.SIGINT, previous_handler)
     try:
-        for var in range(1, 1001):
+        # Large enough that the signal arrives during the solve.
+        for var in range(1, 50_001):
             solver.add_clause([var])
             solver.set_soft(-var, 1)
 
         interrupter = threading.Thread(
-            target=lambda: (time.sleep(0.001), os.kill(os.getpid(), signal.SIGINT)),
+            target=lambda: (time.sleep(0.02), os.kill(os.getpid(), signal.SIGINT)),
         )
         interrupter.start()
         returned = solver.solve()
@@ -166,7 +167,7 @@ def test_coretrail_sigint_interrupts_and_restores_the_python_handler():
 
         assert solver.solve()
         assert solver.get_status() == SolveStatus.OPTIMUM
-        assert solver.get_cost() == 1000
+        assert solver.get_cost() == 50_000
     finally:
         signal.signal(signal.SIGINT, original_handler)
         solver.close()
