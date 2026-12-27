@@ -464,9 +464,14 @@ void CoreTrailSolver::filter_assumps() {
     if (garbage_.empty())
         return;
 
+    // Few literals are removed from long lists.  Marking them avoids a hash
+    // table lookup for every literal which stays.  Callers still use 'marks_'.
+    garbage_marks_.clear();
+    for (int l : garbage_)
+        garbage_marks_.insert(l);
     auto remove_garbage = [this](std::vector<int>& lits) {
         lits.erase(std::remove_if(lits.begin(), lits.end(),
-                                  [this](int l) { return garbage_.find(l) != garbage_.end(); }),
+                                  [this](int l) { return garbage_marks_.contains(l); }),
                    lits.end());
     };
     remove_garbage(sels_);
@@ -481,9 +486,7 @@ void CoreTrailSolver::filter_assumps() {
         wght_.erase(l);
     }
 
-    wght_order_.erase(std::remove_if(wght_order_.begin(), wght_order_.end(),
-                                     [this](int l) { return garbage_.find(l) != garbage_.end(); }),
-                      wght_order_.end());
+    remove_garbage(wght_order_);
 
     for (int l : garbage_) {
         sels_set_.erase(l);
@@ -2294,6 +2297,7 @@ void CoreTrailSolver::close() noexcept {
     sels_.clear();
     marks_ = {};
     impossible_marks_ = {};
+    garbage_marks_ = {};
     smap_.clear();
     sall_.clear();
     s2cl_.clear();
@@ -2408,7 +2412,7 @@ void ConsequenceMap::load(StateReader& ar, std::shared_ptr<Consequence>& current
 
 // Fields without pointers, in one list for both directions. Not stored:
 //  - opts_ and its copies: the constructor restores them;
-//  - marks_ and impossible_marks_: scratch space;
+//  - marks_, impossible_marks_ and garbage_marks_: scratch space;
 //  - stop requests, the interrupt probe and the busy flag.
 template <class Archive> void CoreTrailSolver::transfer_state(Archive& ar) {
     ar(num_calls_, status_, last_assumptions_, core_history_, model_, am1_sel_cache_,

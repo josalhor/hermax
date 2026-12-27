@@ -312,6 +312,7 @@ class CoreTrailSolver {
     std::unordered_set<int> garbage_{};
     // Scratch space, never read across calls.
     mutable LiteralMarks marks_{}, impossible_marks_{};
+    LiteralMarks garbage_marks_{}; // only in filter_assumps()
     std::unordered_set<int> sels_set_{};
 
     // SAT backend state
