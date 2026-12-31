@@ -71,6 +71,10 @@ class ClauseStorage:
     def iter_from(self, first):
         return self._storage.iter_from(first)
 
+    def tail(self, first):
+        """Return the clauses from position ``first`` on."""
+        return self._wrap(self._storage.tail(first))
+
     def to_lists(self):
         return self._storage.to_lists()
 

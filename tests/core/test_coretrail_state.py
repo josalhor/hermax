@@ -409,3 +409,51 @@ def test_save_rejects_closed_and_running_solver(tmp_path):
         native.save(tmp_path / "state")
     thread.join()
     solver.save(tmp_path / "state")
+
+
+def test_other_threads_cannot_use_the_solver_during_solve(tmp_path):
+    solver = CoreTrail()
+
+    def x(p, h):
+        return 11 * p + h + 1
+
+    for p in range(12):
+        solver.add_clause([x(p, h) for h in range(11)])
+    for h in range(11):
+        for p, q in itertools.combinations(range(12), 2):
+            solver.add_clause([-x(p, h), -x(q, h)])
+    native = solver.solver
+    thread = threading.Thread(target=lambda: native.solve(time_limit=30.0))
+    thread.start()
+    time.sleep(0.3)  # let the solve start
+    calls = [
+        lambda: native.add_clause([1]),
+        lambda: native.add_clause([1, 2], 3),
+        lambda: native.set_soft(1, 1),
+        lambda: native.add_soft_unit(1, 1),
+        lambda: native.new_var(),
+        lambda: native.reserve_vars(1000),
+        lambda: native.flush(),
+        lambda: native.solve(),
+        lambda: native.get_model(),
+        lambda: native.get_cost(),
+        lambda: native.val(1),
+        lambda: native.save(tmp_path / "state"),
+        lambda: solver.close(),
+    ]
+    try:
+        for call in calls:
+            with pytest.raises(RuntimeError, match="during solve"):
+                call()
+        assert thread.is_alive()
+        assert native.num_vars() == 132
+        native.get_status()
+    finally:
+        native.request_stop()
+        thread.join(timeout=20)
+    assert not thread.is_alive()
+    assert solver.get_status() == SolveStatus.INTERRUPTED
+    # The rejected calls changed nothing, and the solver works again.
+    assert solver.num_vars == 132
+    solver.add_clause([1])
+    solver.close()

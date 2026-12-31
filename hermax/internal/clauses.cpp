@@ -405,6 +405,17 @@ PyObject *storage_iter_from(Storage *self, PyObject *first) {
     if (i < 0) i = std::max<Py_ssize_t>(0, storage_length(self) + i);
     return iterator_new(self, i);
 }
+PyObject *storage_tail(Storage *self, PyObject *first) {
+    return checked([&]() -> PyObject * {
+        size_t i = PyLong_AsSize_t(first);
+        if (PyErr_Occurred()) return nullptr;
+        SharedData source = self->data;
+        if (!i) return wrap(&StorageType, source);
+        SharedData result = empty_data();
+        for (; i < source->size(); ++i) result->append_row(*source, i);
+        return wrap(&StorageType, result);
+    });
+}
 PyObject *iterator_next(Iterator *self) {
     if (self->index >= self->data->size()) return nullptr;
     PyObject *row = self->data->row(self->index);
@@ -618,6 +629,7 @@ PyMethodDef methods[] = {
     {"with_literal", reinterpret_cast<PyCFunction>(storage_with_literal), METH_VARARGS, nullptr},
     {"remap", reinterpret_cast<PyCFunction>(storage_remap), METH_O, nullptr},
     {"iter_from", reinterpret_cast<PyCFunction>(storage_iter_from), METH_O, nullptr},
+    {"tail", reinterpret_cast<PyCFunction>(storage_tail), METH_O, nullptr},
     {"to_lists", reinterpret_cast<PyCFunction>(storage_to_lists), METH_NOARGS, nullptr},
     {"export", reinterpret_cast<PyCFunction>(storage_export), METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}

@@ -182,6 +182,7 @@ class CoreTrailSolver {
 
     // Query-1 helpers and base loop skeleton
     int map_extlit(int lit);
+    void queue_clause(std::vector<int> clause);
     CoreSplit split_core_assumptions(const std::vector<int>& core) const;
     void filter_assumps();
     std::shared_ptr<Consequence> new_consequence(std::optional<Weight> weight = std::nullopt);
@@ -319,6 +320,7 @@ class CoreTrailSolver {
     // Clauses produced since the last SAT call. They are inserted once and
     // then released; CoreTrail never rebuilds an already-live SAT backend.
     std::vector<std::vector<int>> pending_clauses_{};
+    std::size_t pending_literals_{0};
     GlucoseBackend sat_{};
     bool closed_{false};
     std::atomic<bool> stop_requested_{false};

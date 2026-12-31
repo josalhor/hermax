@@ -161,10 +161,10 @@ class _IncrementalCoordinator:
             return
         if self.mode == "maxsat":
             assert self.ip_solver is not None
-            for c in m._hard.iter_from(hard_from):
-                clause = m._clause_to_dimacs_list(c)
-                self._reserve_ip_vars(max((abs(int(l)) for l in clause), default=0))
-                self.ip_solver.add_clause(clause)
+            if hard_from < len(m._hard):
+                added = m._hard.tail(hard_from)
+                self._reserve_ip_vars(added.max_var)
+                self.ip_solver.add_clauses(added)
             for i in range(soft_from, len(m._soft_store.rows)):
                 self._route_soft_index(i)
             self.hard_routed = len(m._hard)

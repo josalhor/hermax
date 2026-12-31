@@ -22,6 +22,7 @@
 typedef struct {
     PyObject_HEAD
     coretrail::CoreTrailSolver* solver;
+    bool solving;  // protected by the GIL
 } PyCoreTrail;
 
 namespace {
@@ -348,6 +349,17 @@ static inline coretrail::CoreTrailSolver* get_solver(PyCoreTrail* self) {
     return self->solver;
 }
 
+// solve() runs without the GIL, so other threads can call methods meanwhile.
+// Everything that touches the solver's data uses this check. Call it after
+// converting the arguments, since that can run Python code and switch threads.
+static inline coretrail::CoreTrailSolver* get_idle_solver(PyCoreTrail* self) {
+    if (self->solving) {
+        PyErr_SetString(PyExc_RuntimeError, "the solver cannot be used during solve");
+        return nullptr;
+    }
+    return get_solver(self);
+}
+
 #ifdef HERMAX_NATIVE_CLAUSE_READ
 static int add_packed_hard(void* context, const int32_t* values, size_t count) {
     try {
@@ -368,17 +380,15 @@ static int add_packed_hard(void* context, const int32_t* values, size_t count) {
 }
 
 static PyObject* m_add_hard_packed(PyCoreTrail* self, PyObject* storage) {
-    auto* solver = get_solver(self);
-    if (!solver) return nullptr;
     const auto* api = hermax::clauses::import_read_api();
-    if (!api || api->visit(storage, solver, add_packed_hard) < 0) return nullptr;
+    if (!api) return nullptr;
+    auto* solver = get_idle_solver(self);
+    if (!solver || api->visit(storage, solver, add_packed_hard) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 #endif
 
 static PyObject* m_add_clause(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
-    coretrail::CoreTrailSolver* s = get_solver(self);
-    if (s == nullptr) return nullptr;
     PyObject* clause_obj = nullptr;
     PyObject* weight_obj = Py_None;
     if (!PyArg_ParseTuple(args, "O|O", &clause_obj, &weight_obj)) return nullptr;
@@ -402,6 +412,8 @@ static PyObject* m_add_clause(PyCoreTrail* self, PyObject* args, PyObject* kwarg
         if (py_to_weight(weight_obj, &wi) < 0) return nullptr;
         w = wi;
     }
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
     try {
         s->add_clause(clause, w);
     } catch (const std::invalid_argument& e) {
@@ -418,8 +430,6 @@ static PyObject* m_add_clause(PyCoreTrail* self, PyObject* args, PyObject* kwarg
 }
 
 static PyObject* m_set_soft(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
-    coretrail::CoreTrailSolver* s = get_solver(self);
-    if (s == nullptr) return nullptr;
     PyObject* lit_object = nullptr;
     PyObject* weight_obj = nullptr;
     int lit;
@@ -429,6 +439,8 @@ static PyObject* m_set_soft(PyCoreTrail* self, PyObject* args, PyObject* kwargs)
     if (py_to_literal(lit_object, &lit) < 0) return nullptr;
     coretrail::Weight weight;
     if (py_to_weight(weight_obj, &weight) < 0) return nullptr;
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
     try {
         s->set_soft(lit, weight);
     } catch (const std::invalid_argument& e) {
@@ -445,8 +457,6 @@ static PyObject* m_set_soft(PyCoreTrail* self, PyObject* args, PyObject* kwargs)
 }
 
 static PyObject* m_add_soft_unit(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
-    coretrail::CoreTrailSolver* s = get_solver(self);
-    if (s == nullptr) return nullptr;
     PyObject* lit_object = nullptr;
     PyObject* weight_obj = nullptr;
     int lit;
@@ -456,6 +466,8 @@ static PyObject* m_add_soft_unit(PyCoreTrail* self, PyObject* args, PyObject* kw
     if (py_to_literal(lit_object, &lit) < 0) return nullptr;
     coretrail::Weight weight;
     if (py_to_weight(weight_obj, &weight) < 0) return nullptr;
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
     try {
         s->add_soft_unit(lit, weight);
     } catch (const std::invalid_argument& e) {
@@ -472,8 +484,6 @@ static PyObject* m_add_soft_unit(PyCoreTrail* self, PyObject* args, PyObject* kw
 }
 
 static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
-    coretrail::CoreTrailSolver* s = get_solver(self);
-    if (s == nullptr) return nullptr;
     PyObject* assumptions_obj = Py_None;
     int raise_on_abnormal = 0;
     PyObject* time_limit_obj = Py_None;
@@ -498,9 +508,12 @@ static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
         }
         time_limit = value;
     }
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
     try {
         bool sat = false;
         std::exception_ptr solve_eptr;
+        self->solving = true;
         Py_BEGIN_ALLOW_THREADS
         try {
             SigintRelay sigint_relay(s);
@@ -509,6 +522,7 @@ static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
             solve_eptr = std::current_exception();
         }
         Py_END_ALLOW_THREADS
+        self->solving = false;
         if (solve_eptr) {
             std::rethrow_exception(solve_eptr);
         }
@@ -548,7 +562,7 @@ static PyObject* m_clear_stop(PyCoreTrail* self, PyObject* args) {
 
 static PyObject* m_get_cost(PyCoreTrail* self, PyObject* args) {
     (void)args;
-    coretrail::CoreTrailSolver* s = get_solver(self);
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
     if (s == nullptr) return nullptr;
     try {
         const coretrail::Weight cost = s->get_cost();
@@ -560,10 +574,10 @@ static PyObject* m_get_cost(PyCoreTrail* self, PyObject* args) {
 }
 
 static PyObject* m_val(PyCoreTrail* self, PyObject* args) {
-    coretrail::CoreTrailSolver* s = get_solver(self);
-    if (s == nullptr) return nullptr;
     long lit = 0;
     if (!PyArg_ParseTuple(args, "l", &lit)) return nullptr;
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
     try {
         return PyLong_FromLong(s->val(static_cast<int>(lit)));
     } catch (const std::runtime_error& e) {
@@ -574,7 +588,7 @@ static PyObject* m_val(PyCoreTrail* self, PyObject* args) {
 
 static PyObject* m_get_model(PyCoreTrail* self, PyObject* args) {
     (void)args;
-    coretrail::CoreTrailSolver* s = get_solver(self);
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
     if (s == nullptr) return nullptr;
     try {
         std::vector<int> m = s->get_model();
@@ -605,14 +619,14 @@ static PyObject* m_signature(PyCoreTrail* self, PyObject* args) {
 
 static PyObject* m_close(PyCoreTrail* self, PyObject* args) {
     (void)args;
-    coretrail::CoreTrailSolver* s = get_solver(self);
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
     if (s == nullptr) return nullptr;
     s->close();
     Py_RETURN_NONE;
 }
 
 static PyObject* m_flush(PyCoreTrail* self, PyObject*) {
-    auto* solver = get_solver(self);
+    auto* solver = get_idle_solver(self);
     if (!solver) return nullptr;
     try {
         solver->flush();
@@ -657,10 +671,10 @@ static void set_os_error(const std::system_error& e, PyObject* path) {
 }
 
 static PyObject* m_save(PyCoreTrail* self, PyObject* path_object) {
-    auto* solver = get_solver(self);
-    if (!solver) return nullptr;
     coretrail::StatePath path;
     if (!py_to_path(path_object, &path)) return nullptr;
+    auto* solver = get_idle_solver(self);
+    if (!solver) return nullptr;
     try {
         solver->save(path);
     } catch (const std::bad_alloc&) {
@@ -702,7 +716,7 @@ static PyObject* m_num_vars(PyCoreTrail* self, PyObject*) {
 }
 
 static PyObject* m_new_var(PyCoreTrail* self, PyObject*) {
-    auto* solver = get_solver(self);
+    auto* solver = get_idle_solver(self);
     if (!solver) return nullptr;
     try {
         return PyLong_FromLong(solver->new_var());
@@ -715,14 +729,14 @@ static PyObject* m_new_var(PyCoreTrail* self, PyObject*) {
 }
 
 static PyObject* m_reserve_vars(PyCoreTrail* self, PyObject* arg) {
-    auto* solver = get_solver(self);
-    if (!solver) return nullptr;
     const long count = PyLong_AsLong(arg);
     if (PyErr_Occurred()) return nullptr;
     if (count < 0 || count > INT32_MAX) {
         PyErr_SetString(PyExc_OverflowError, "Variable count exceeds CoreTrail's signed int32 range.");
         return nullptr;
     }
+    auto* solver = get_idle_solver(self);
+    if (!solver) return nullptr;
     try {
         solver->reserve_vars(static_cast<int>(count));
     } catch (const std::exception& e) {

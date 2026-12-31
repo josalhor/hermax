@@ -300,6 +300,17 @@ void CoreTrailSolver::ensure_backend_synced() {
         (void)sat_.add_clause(cl);
     }
     pending_clauses_.clear();
+    pending_literals_ = 0;
+}
+
+// Hand clauses to the SAT solver in groups, so that a large formula is never
+// held twice. The order is the same as with a single flush before solving.
+void CoreTrailSolver::queue_clause(std::vector<int> clause) {
+    constexpr std::size_t max_pending_literals = 4096;
+    pending_literals_ += clause.size() + 1; // empty clauses count as well
+    pending_clauses_.push_back(std::move(clause));
+    if (pending_literals_ >= max_pending_literals)
+        ensure_backend_synced();
 }
 
 std::vector<int> CoreTrailSolver::canonical_assumptions(const std::vector<int>& assumptions) const {
@@ -2050,7 +2061,7 @@ void CoreTrailSolver::add_hard_clause(const std::vector<int>& clause) {
         }
         mapped.push_back(map_extlit(l));
     }
-    pending_clauses_.push_back(std::move(mapped));
+    queue_clause(std::move(mapped));
     mark_query_dirty();
 }
 
@@ -2083,7 +2094,7 @@ void CoreTrailSolver::add_clause(const std::vector<int>& clause, std::optional<W
         selv = ++pool_top_;
         s2cl_[selv] = mapped;
         mapped.push_back(-selv);
-        pending_clauses_.push_back(std::move(mapped));
+        queue_clause(std::move(mapped));
         objective_.add_clause(selv, objective_clause, *weight);
     } else {
         objective_.add_unit(selv, clause.front(), *weight);
@@ -2339,6 +2350,7 @@ void CoreTrailSolver::close() noexcept {
     garbage_.clear();
     sels_set_.clear();
     pending_clauses_.clear();
+    pending_literals_ = 0;
     sat_.reset();
     closed_ = true;
 }

@@ -3237,8 +3237,7 @@ class Model:
             except NotImplementedError:
                 next_vid = int(formula_obj.nv)
 
-            for c in formula_obj.hard:
-                ip_solver.add_clause([int(l) for l in c])
+            ip_solver.add_clauses(formula_obj.hard)
 
             for w, c in zip(formula_obj.wght, formula_obj.soft):
                 clause = [int(l) for l in c]

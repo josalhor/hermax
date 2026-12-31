@@ -96,3 +96,32 @@ def test_native_flush_and_incremental_updates_match_brute_force():
         finally:
             direct.close()
             flushed.close()
+
+
+@pytest.mark.parametrize("flush_every", [None, 1, 1000])
+def test_large_formula_does_not_depend_on_when_clauses_are_flushed(flush_every):
+    # Many more literals than CoreTrail queues before it passes them on.
+    n = 4000
+    rng = random.Random(7)
+    pairs = [[v, v + 1] for v in range(1, n, 2)]
+    wider = [pair + [-lit for lit in rng.sample(range(1, n + 1), 4)] for pair in pairs]
+    clauses = pairs + wider
+    rng.shuffle(clauses)
+    solver = CoreTrailSolver()
+    try:
+        for i, clause in enumerate(clauses, 1):
+            solver.add_clause(clause)
+            if flush_every and i % flush_every == 0:
+                solver.flush()
+        for v in range(1, n + 1):
+            solver.add_soft_unit(-v, 1)
+        assert solver.solve()
+        model = set(solver.get_model())
+        assert all(any(lit in model for lit in clause) for clause in clauses)
+        assert solver.get_cost() == sum(v in model for v in range(1, n + 1)) == n // 2
+        solver.add_clause([1])
+        solver.add_clause([])
+        assert not solver.solve()
+        assert solver.get_status() == SolveStatus.UNSAT
+    finally:
+        solver.close()

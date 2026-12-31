@@ -23,6 +23,20 @@ def test_storage_preserves_empty_clauses_order_and_plain_python_results():
         _ = storage[len(rows)]
 
 
+def test_storage_tail_keeps_wide_and_empty_clauses_and_is_independent():
+    rows = [(1, 2), (), (-3, 1 << 40), (4,)]
+    storage = ClauseStorage(rows)
+    for first in range(len(rows) + 2):
+        tail = storage.tail(first)
+        assert isinstance(tail, ClauseStorage)
+        assert list(tail) == rows[first:]
+        assert tail.max_var == ClauseStorage(rows[first:]).max_var
+        tail.append((9,))
+        assert list(storage) == rows
+    with pytest.raises(OverflowError):
+        storage.tail(-1)
+
+
 def test_storage_copy_concatenation_iteration_and_self_extension_are_snapshots():
     storage = ClauseStorage([(1000, -1001), ()])
     copied = ClauseStorage(storage)
