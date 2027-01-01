@@ -29,10 +29,17 @@ sys.modules[spec.name] = package
 spec.loader.exec_module(package)
 
 from _presolve_test_target.guarded import AnalysisPolicy, GuardedRow, infer as infer_engine, Result
-from _presolve_test_target.engine import Domain, Engine, Exhausted, Row, ceildiv
+from _presolve_test_target.engine import Domain, Engine, Exhausted, Row
 from _presolve_test_target.queries import project_equalities
 from _presolve_test_target.guarded import Block as CompiledBlock, Partitions, affine_case
-from _presolve_test_target.queries import WitnessBounds
+from _presolve_test_target.queries import WitnessBounds, classify, interval_bounds
+
+
+def ask(facts, row):
+    """What the committed facts alone say about a row."""
+    if facts.inconsistent:
+        return "INCONSISTENT"
+    return classify(row, *interval_bounds(row.a, facts.domains, facts.ranges.get(row.a)))
 
 
 def Block(variables, guards, cases):
@@ -640,19 +647,6 @@ class ArithmeticTests(unittest.TestCase):
                 assert_sound(self, e.d, e.conflict, good)
                 self.assertLessEqual(e.work, work)
 
-    def test_cover_definitions_use_general_witness_queries(self):
-        # The lower bounds are independent; their sum determines the minimum
-        # of a defined result, although ordinary box propagation cannot.
-        ds = [Domain(0, 5)] * 6 + [Domain(0, 30)]
-        rows = [Row.make({i: 1, i + 1: 1}, lo=3) for i in (0, 2, 4)]
-        rows += [eq({**{i: 1 for i in range(6)}, 6: -1}, 0)]
-        e = Engine(ds, cover=True, work=10000)
-        for r in rows:
-            e.learn(r)
-        e.saturate()
-        self.assertFalse(e.conflict)
-        self.assertEqual(e.d[6].lo, 9)
-
     def test_difference_graph_snapshot_exact_interval_closure(self):
         from _presolve_test_target.kernels import DifferenceGraph, Budget
 
@@ -688,20 +682,20 @@ class ArithmeticTests(unittest.TestCase):
         e = Engine([Domain(0, 20)] * 3, algebra=False)
         e.learn(Row.make({0: 1, 1: -1}, hi=-2))
         e.learn(Row.make({1: 1, 2: -1}, hi=-3))
-        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-5)), "TRUE")
-        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-6)), "UNKNOWN")
+        # The distance from 2 to 0 is the best upper bound on x0 - x2.
+        self.assertEqual(e._graph_snapshot().distances(2)[0], -5)
         e.learn(Row.make({0: 1, 1: -1}, hi=-4))
-        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-7)), "TRUE")
+        self.assertEqual(e._graph_snapshot().distances(2)[0], -7)
         e.set_domain(0, hi=0)
         e.set_domain(2, lo=10)
-        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-10)), "TRUE")
+        self.assertEqual(e._graph_snapshot().distances(2)[0], -10)
 
     def test_graph_table_distinct_and_congruence(self):
         e = Engine([Domain(0, 10)] * 3)
         e.learn(Row.make({0: 1, 1: -1}, hi=-2))
         e.learn(Row.make({1: 1, 2: -1}, hi=-3))
         e.saturate()
-        self.assertEqual(e.ask(Row.make({0: 1, 2: -1}, hi=-5)), "TRUE")
+        self.assertEqual((e.d[0].hi, e.d[2].lo), (5, 5))
         e.learn(Row.make({0: 1, 2: -1}, lo=-4))
         self.assertTrue(e.saturate().conflict)
         e = Engine([Domain(0, 2), Domain(0, 2), Domain(1, 1)])
@@ -714,24 +708,9 @@ class ArithmeticTests(unittest.TestCase):
         e.saturate()
         self.assertEqual(e.d[1].small(16), (-1, 1))
 
-    def test_reduction_cache_respects_budget_and_domains(self):
-        e = Engine([Domain(-10, 10)] * 3, graph=False)
-        e.basis = {0: eq({0: 2, 1: -3}, 1), 1: eq({1: 3, 2: -2}, 2)}
-        a = ((0, 1), (2, -1))
-        expected = e._bound(a), e.work
-        e.work = 0
-        self.assertEqual((e._bound(a), e.work), expected)
-        e.work, e.limit = 0, expected[1] - 1
-        with self.assertRaises(Exhausted):
-            e._bound(a)
-        e.work, e.limit = 0, 400_000
-        e.set_domain(2, 0, 0)
-        fresh = Engine(e.d, graph=False)
-        fresh.basis = e.basis.copy()
-        self.assertEqual(e._bound(a), fresh._bound(a))
-        self.assertEqual(e.work, fresh.work)
-
     def test_sparse_reduction_matches_fraction_reference(self):
+        from _presolve_test_target.kernels import reduce_query
+
         rng = random.Random(72)
         for _ in range(120):
             e = Engine([Domain(-9, 9)] * 8, graph=False)
@@ -750,16 +729,9 @@ class ArithmeticTests(unittest.TestCase):
                     p[j] = p.get(j, 0) - q * v
                     if not p[j]:
                         del p[j]
-            lo, hi = e.activity(a)
-            l, h = e.activity(p.items())
-            l, h = l + c, h + c
-            self.assertEqual(
-                e._bound(a),
-                (
-                    max(lo, ceildiv(l.numerator, l.denominator)),
-                    min(hi, h.numerator // h.denominator),
-                ),
-            )
+            terms, shift, scale = reduce_query(a, e.basis, 32, 128, e.tick)
+            self.assertEqual({i: Fraction(v, scale) for i, v in terms}, p)
+            self.assertEqual(Fraction(shift, scale), c)
             self.assertEqual(e.work, work)
 
     def test_exhaustive_small_models_and_queries(self):
@@ -779,15 +751,7 @@ class ArithmeticTests(unittest.TestCase):
                 e.saturate()
                 assert_sound(self, e.d, e.conflict, solutions)
                 self.assertLessEqual(e.work, limit)
-                target = Row.make({0: 2, 3: -1}, hi=k % 5 - 2)
-                answer = e.ask(target)
-                if solutions:
-                    self.assertNotEqual(answer, "INCONSISTENT")
-                    if answer in ("TRUE", "FALSE"):
-                        self.assertTrue(
-                            all(target.holds(x) == (answer == "TRUE") for x in solutions)
-                        )
-                exact = Engine(ds, work=limit, progressions=True, primes=(2, 3))
+                exact = Engine(ds, work=limit, progressions=True)
                 for row in rows:
                     exact.learn(row)
                 exact.saturate()

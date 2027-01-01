@@ -1,5 +1,6 @@
 """Exact bounded integer sets: interval, progression, or explicit support."""
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from math import gcd
 from collections import Counter
@@ -47,7 +48,7 @@ class Domain:
         return (
             self.lo <= x <= self.hi
             and (self.step == 1 or (x - self.lo) % self.step == 0)
-            and (self.vals is None or x in self.vals)
+            and (self.vals is None or self.vals[bisect_left(self.vals, x)] == x)
         )
 
     def progression(self):
@@ -150,7 +151,6 @@ class Propagation(Budget):
         state = tuple(self.d[i] for i in members)
         key = operation.__name__, key
         if self._stable.replay(key, self, lambda old: old == state) is not None:
-            self.stats["stable_visits"] += 1
             return
         version, start = self.version, self.work
         if operation(*args) is not False and not self.conflict and version == self.version:
@@ -165,13 +165,12 @@ class Propagation(Budget):
         return True
 
     def repeat(self, operation):
-        """True only when all rounds were spent without reaching stability."""
+        """Repeat until a conflict, stability or the round limit."""
         for _ in range(self.rounds):
             old = self.version
             operation()
             if self.conflict or old == self.version:
-                return False
-        return True
+                return
 
     def run_phase(self, operation, *, work=None, rounds=None, prepare=None):
         """One deterministic bounded phase on the existing propagation state."""
@@ -182,8 +181,8 @@ class Propagation(Budget):
         try:
             if prepare is not None:
                 prepare()
-            if not self.conflict and self.repeat(operation):
-                self.stats["round_limit"] += 1
+            if not self.conflict:
+                self.repeat(operation)
         except Exhausted:
             pass
         finally:
@@ -205,7 +204,6 @@ class Propagation(Budget):
             return False
         self.d[i] = new
         self.version += 1
-        self.stats["values_removed"] += old.size - new.size
         self.domain_updated(i, new, why)
         return True
 

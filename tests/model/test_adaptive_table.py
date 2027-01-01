@@ -67,7 +67,8 @@ def test_random_table_keeps_direct_selector_encoding():
     m &= m.table(xs, allowed=rows)
     cnf = m.to_cnf()
     assert m._top_id() - top == len(rows)
-    assert len(cnf.clauses) == len(rows) * len(xs) + 1
+    # One support per column value, after the rows and their disjunction.
+    assert len(cnf.clauses) == len(rows) * len(xs) + 1 + 2 * len(xs)
 
 
 @pytest.mark.parametrize("kind", ["mdd", "cubes", "one_hole", "mixed", "aliases"])
@@ -382,6 +383,12 @@ def test_direct_table_emits_prepared_cells_without_row_decoding(monkeypatch, wid
             expected = [tuple(selectors)] + [
                 (-s, a) for s, row in zip(selectors, rows) for i, a in enumerate(row) if i != anchor
             ]
+            # Each column omits one value and lists each other value once.
+            for i, x in enumerate(xs):
+                (absent,) = {-1, 0, 1, 2} - {row[i] for row in values}
+                expected.append(x.forbid_value(absent).dimacs)
+                if i != anchor:
+                    expected += [(-row[i], s) for s, row in zip(selectors, rows)]
 
         def reject(*args):
             raise AssertionError("decoded a prepared row again")

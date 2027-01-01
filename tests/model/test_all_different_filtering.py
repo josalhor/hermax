@@ -133,6 +133,17 @@ def test_matching_does_not_expand_unrelated_wide_domains():
     assert all(a is b for a, b in zip(domains, supported))
 
 
+def test_matching_filters_explicit_domains_in_one_pass():
+    class Explicit(tuple):
+        def __contains__(self, value):
+            raise AssertionError("rescanned the entire domain for a mandatory value")
+
+    untouched = Explicit(range(10, 20))
+    result = filter_domains([(0,), (1,), Explicit(range(5)), untouched])
+    assert result[2] == [2, 3, 4]
+    assert result[3] is untouched
+
+
 @pytest.mark.parametrize("backend", ["pairwise", "bipartite", "auto"])
 @pytest.mark.parametrize("mode", ["plain", "only_if", "iff", "implies"])
 def test_mixed_nullable_enum_filtering_truth_table(backend, mode):

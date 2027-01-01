@@ -33,13 +33,11 @@ class CooperativeTests(unittest.TestCase):
         ds = [Domain(0, 20)] * 3 + [Domain(0, 1)]
         rows = (Row.make({0: 1, 1: -1}, hi=-2), Row.make({1: 1, 2: -1}, hi=-3))
         bad = GuardedRow(((3, 1),), Row.make({2: 1, 0: -1}, hi=-1))
-        out = infer(ds, rows, guarded=(bad,), policy=AnalysisPolicy(cover=False, lattice=False))
+        out = infer(ds, rows, guarded=(bad,), policy=AnalysisPolicy(lattice=False))
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[3], Domain(0, 0))
         active = GuardedRow(((3, 0),), Row.make({0: 1, 1: -1}, hi=-7))
-        out = infer(
-            ds, rows, guarded=(bad, active), policy=AnalysisPolicy(cover=False, lattice=False)
-        )
+        out = infer(ds, rows, guarded=(bad, active), policy=AnalysisPolicy(lattice=False))
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[3], Domain(0, 0))
         self.assertEqual(out.domains[2].lo, 10)
@@ -96,7 +94,7 @@ class CooperativeTests(unittest.TestCase):
                     e,
                     eos=eos,
                     guarded=guards,
-                    policy=AnalysisPolicy(cover=False, lattice=False, work=work),
+                    policy=AnalysisPolicy(lattice=False, work=work),
                 )
                 self.assertIs(e.d, state)
                 self.assertEqual(tuple(e.d), result.domains)
@@ -164,9 +162,7 @@ class CooperativeTests(unittest.TestCase):
         e.learn(rows[0])
         e.saturate()
         self.assertEqual(e.d[4], Domain(0, 1))
-        cold = infer(
-            e.d, rows, eos=eos, guarded=guards, policy=AnalysisPolicy(cover=False, lattice=False)
-        )
+        cold = infer(e.d, rows, eos=eos, guarded=guards, policy=AnalysisPolicy(lattice=False))
         self.assertEqual(cold.domains[4], Domain(0, 1))
         out = infer(
             e.d,
@@ -174,7 +170,7 @@ class CooperativeTests(unittest.TestCase):
             eos=eos,
             guarded=guards,
             engine=e,
-            policy=AnalysisPolicy(cover=False, lattice=False),
+            policy=AnalysisPolicy(lattice=False),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[4], Domain(1, 1))
@@ -206,7 +202,7 @@ class CooperativeTests(unittest.TestCase):
                 eos=(((n + 2, 0), (n + 2, 1)),),
                 guarded=guards,
                 engine=e,
-                policy=AnalysisPolicy(cover=False, lattice=False, work=work),
+                policy=AnalysisPolicy(lattice=False, work=work),
             )
             good = [
                 w
@@ -242,7 +238,7 @@ class CooperativeTests(unittest.TestCase):
             eos=eos,
             guarded=guards,
             engine=e,
-            policy=AnalysisPolicy(cover=False, lattice=False),
+            policy=AnalysisPolicy(lattice=False),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[7], Domain(1, 1))
@@ -282,7 +278,7 @@ class CooperativeTests(unittest.TestCase):
                     eos=(((5, 0), (5, 1)),),
                     guarded=guards,
                     engine=e,
-                    policy=AnalysisPolicy(cover=False, lattice=False, work=work),
+                    policy=AnalysisPolicy(lattice=False, work=work),
                 )
                 assert_sound(self, out.domains, out.conflict, worlds)
                 self.assertLessEqual(out.stats["work"], work)
@@ -304,7 +300,7 @@ class CooperativeTests(unittest.TestCase):
             rows,
             eos=eos,
             guarded=guards,
-            policy=AnalysisPolicy(cover=False, lattice=False, cooperation_rounds=1),
+            policy=AnalysisPolicy(lattice=False, cooperation_rounds=1),
         )
         self.assertEqual(baseline.domains[5].size, 5)
         out = infer(
@@ -313,7 +309,7 @@ class CooperativeTests(unittest.TestCase):
             eos=eos,
             guarded=guards,
             engine=e,
-            policy=AnalysisPolicy(cover=False, lattice=False, work=10000),
+            policy=AnalysisPolicy(lattice=False, work=10000),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[0].lo, 2)
@@ -353,11 +349,9 @@ class CooperativeTests(unittest.TestCase):
         )
         eos = (((4, 0), (4, 1)),)
         kwargs = dict(eos=eos, guarded=guards)
-        old = infer(
-            ds, rows, **kwargs, policy=AnalysisPolicy(cover=False, lattice=False, work=5000)
-        )
+        old = infer(ds, rows, **kwargs, policy=AnalysisPolicy(lattice=False, work=5000))
         self.assertEqual(old.domains[4].size, 2)
-        out = infer(ds, rows, **kwargs, policy=AnalysisPolicy(cover=False, lattice=True, work=5000))
+        out = infer(ds, rows, **kwargs, policy=AnalysisPolicy(lattice=True, work=5000))
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[4], Domain(1, 1))
         self.assertEqual(out.domains[0].step, 2)
@@ -388,9 +382,7 @@ class CooperativeTests(unittest.TestCase):
         # The output is even, but its parity is not encoded by another row.
         ds[3] = Domain(0, 2 * n + 2, step=2)
         eos = (((4, 0), (4, 1)), ((5, 0), (5, 1)))
-        out = infer(
-            ds, rows, eos=eos, guarded=guards, policy=AnalysisPolicy(cover=False, work=10000)
-        )
+        out = infer(ds, rows, eos=eos, guarded=guards, policy=AnalysisPolicy(work=10000))
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[1].step, 2)
         self.assertEqual(out.domains[2].step, 2)
@@ -405,7 +397,7 @@ class CooperativeTests(unittest.TestCase):
             (),
             eos=(((2, 0), (2, 1)),),
             guarded=tuple(GuardedRow(((2, i),), g.row) for i, g in enumerate(mixed)),
-            policy=AnalysisPolicy(cover=False, work=10000),
+            policy=AnalysisPolicy(work=10000),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[1].step, 1)
@@ -459,7 +451,7 @@ class CooperativeTests(unittest.TestCase):
             (),
             eos=(((2, 0), (2, 1)), ((4, 0), (4, 1))),
             guarded=guarded,
-            policy=AnalysisPolicy(cover=False, work=10000),
+            policy=AnalysisPolicy(work=10000),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[0].step, 3)
@@ -490,7 +482,7 @@ class CooperativeTests(unittest.TestCase):
                     rows,
                     eos=(((3, 0), (3, 1)),),
                     guarded=guards,
-                    policy=AnalysisPolicy(work=work, cover=False),
+                    policy=AnalysisPolicy(work=work),
                 )
                 assert_sound(self, result.domains, result.conflict, good)
                 self.assertLessEqual(result.stats["work"], work)

@@ -5,7 +5,7 @@ from names or clauses. All IDs here are semantic IDs, except Predicate.dim.
 """
 
 from dataclasses import dataclass
-from collections import defaultdict, Counter
+from collections import defaultdict
 from bisect import bisect_left
 from math import gcd
 from functools import reduce
@@ -28,13 +28,6 @@ class Representations(Budget):
         super().__init__(work)
         self.functions = {}
         self.partitions = set()
-        self.stats = Counter()
-
-    def charge(self, n):
-        if super().charge(n):
-            return True
-        self.stats["metadata_cap"] += 1
-        return False
 
     def reset_budget(self):
         self.work = 0
@@ -71,7 +64,6 @@ class Representations(Budget):
             i = self.facts.atom(Domain.finite(normalized))
             self.functions[key] = i
             self.facts.record_table(owner, i, zip(vals, normalized))
-            self.stats["virtual_functions"] += 1
         return self.functions[key], g, base
 
     def partition(self, owner, values_to_atoms):
@@ -104,7 +96,6 @@ class Representations(Budget):
         self.facts.record_committed(Row.make(one, 1 - c1, 1 - c1))
         self.facts.record_committed(Row.make(moment, c2, c2))
         self.partitions.add(owner)
-        self.stats["partitions"] += 1
         return True
 
 
@@ -263,7 +254,7 @@ def evaluate_function(values, terms, linear=0):
     return tuple(out)
 
 
-def compact_function(values, terms, linear=0):
+def compact_function(values, terms):
     """Cofactor a univariate weighted expression on an explicitly enforced domain.
     Reuses only existing predicates. Returns (constant, [(weight,signed literal)]).
     If a required transition lacks an existing cut, return None. No new definitions.
@@ -271,7 +262,7 @@ def compact_function(values, terms, linear=0):
     values = tuple(values)
     if not values:
         return None
-    f = evaluate_function(values, terms, linear)
+    f = evaluate_function(values, terms)
     base = f[0]
     out = []
     cuts = sorted((p.value, p.dim) for _, p in terms if p.kind == "ge")
@@ -287,13 +278,7 @@ def compact_function(values, terms, linear=0):
 
 
 def forbidden_runs(declared, allowed):
-    """Bounded explicit support, coalesced forbidden gaps."""
-    if allowed.vals is None:
-        if declared.lo < allowed.lo:
-            yield declared.lo, allowed.lo - 1
-        if allowed.hi < declared.hi:
-            yield allowed.hi + 1, declared.hi
-        return
+    """Coalesced gaps of an explicit support."""
     start = declared.lo
     for v in allowed.vals:
         if not declared.lo <= v <= declared.hi:

@@ -7,14 +7,20 @@ Planning allocates no SAT variables and emits no clauses.
 
 from dataclasses import dataclass
 from .presolve.kernels import linear_congruence, align_interval, isolate, combine_owned
-from operator import le, lt, ge, gt, eq, ne
 
-from ..expressions import AbsExpr, DivExpr, ModExpr, ScaleExpr, _LazyIntExpr, ClauseGroup
-from ..variables import IntVar
+from ..expressions import (
+    AbsExpr,
+    DivExpr,
+    ModExpr,
+    ScaleExpr,
+    _LazyIntExpr,
+    ClauseGroup,
+    _NEGATED_COMPARISONS,
+)
+from ..variables import IntVar, _INTEGER_COMPARISONS
 from ..integer.binary import equal_relation, ladder_ready, order_relation
 from .domain_frontier import monotone_leq_cuts, complement_leq_cuts
 
-_COMPARE = {"<=": le, "<": lt, ">=": ge, ">": gt, "==": eq, "!=": ne}
 _SCAN_LIMIT = 4096
 
 
@@ -150,7 +156,7 @@ class ShiftedOrderPlan(_ComparisonPlan):
     def emit(self, model, *, negate=False):
         x, y, c, op = self.left, self.right, self.target, self.comparator
         if negate:
-            op = {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="}[op]
+            op = _NEGATED_COMPARISONS[op]
         if op in ("<=", "<"):
             return x._ladder_order_implications(y, c - (op == "<"))
         if op in (">=", ">"):
@@ -175,7 +181,7 @@ class DirectLadderPlan(_ComparisonPlan):
         x, y = self.left._lowering_integer(), self.right._lowering_integer()
         op = self.comparator
         if negate:
-            op = {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="}[op]
+            op = _NEGATED_COMPARISONS[op]
         if op != "!=":
             return ShiftedOrderPlan(x, y, self.target, op).emit(model)
         lo = max(x.lb, y.lb + self.target)
@@ -205,7 +211,7 @@ class DirectBinaryPlan(_ComparisonPlan):
     def emit(self, model, *, negate=False):
         x, y, c, op = self.left, self.right, self.target, self.comparator
         if negate:
-            op = {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="}[op]
+            op = _NEGATED_COMPARISONS[op]
         if op in ("==", "!="):
             return equal_relation(x, y, negate=op == "!=")
         if op in ("<=", "<"):
@@ -220,7 +226,7 @@ def _ready_shifted_order(model, lhs, op, rhs):
     binary representations instead use the direct bit comparator, with no
     threshold ladder or general weighted-sum circuit.
     """
-    if op not in _COMPARE or lhs.terms or rhs.terms:
+    if op not in _INTEGER_COMPARISONS or lhs.terms or rhs.terms:
         return None
     if len(lhs.int_terms) + len(rhs.int_terms) < 2:
         return None
@@ -259,7 +265,7 @@ def _ready_shifted_order(model, lhs, op, rhs):
 
 
 def analyze(model, lhs, op, rhs):
-    if lhs.terms or rhs.terms or op not in _COMPARE:
+    if lhs.terms or rhs.terms or op not in _INTEGER_COMPARISONS:
         return None
     if not any(isinstance(v, _LazyIntExpr) for expr in (lhs, rhs) for _, v in expr.int_terms):
         return None
@@ -311,7 +317,7 @@ def _unary_plan(comparison):
     for lo, hi, v in segments:
         if lo > hi:
             continue
-        truth = _COMPARE[comparison.comparator](v, 0)
+        truth = _INTEGER_COMPARISONS[comparison.comparator](v, 0)
         if runs and runs[-1][2] == truth:
             runs[-1] = (runs[-1][0], hi, truth)
         else:

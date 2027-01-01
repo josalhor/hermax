@@ -10,6 +10,7 @@ Version 1.4.1
 * Faster cardinality and PB encodings when an ``IDPool`` has occupied ranges.
 * Improvements in automatic PB encoding for equalities
 * Improvements in ``cumulative()``
+* Improved Model compilation capabilities.
 * Other improvements.
 * Better error messages
 

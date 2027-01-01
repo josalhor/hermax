@@ -784,16 +784,8 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
     Only accepted unconditional consequences enter the batch. Scoped bounds
     use private overlays. Preserve the existing inference and emission order.
     """
-    stats = dict(
-        affine_batch_work=0,
-        conservation_rows=0,
-        conservation_work=0,
-        demand_projection_work=0,
-        gated_product_work=0,
-        conditional_product_work=0,
-    )
     counts = Counter()
-    batch, stats["affine_batch_work"] = prepare_batch(
+    batch, _ = prepare_batch(
         entries,
         integers,
         booleans,
@@ -801,7 +793,7 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
         pending=pending,
     )
     if batch is None:
-        return (), (), stats, counts
+        return (), (), counts
     accepted = []
 
     def accept(row, kind):
@@ -811,18 +803,17 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
         batch.add_hard(row)
         return True
 
-    rows, stats["conservation_work"] = gated_conservation(
+    rows, _ = gated_conservation(
         batch,
         integers,
         booleans,
         work=min(work // 8, 30000),
     )
     for row in rows:
-        if accept(row, "gated_conservation"):
-            stats["conservation_rows"] += 1
+        accept(row, "gated_conservation")
     limit = min(work // 16, 30000)
     index = ProjectionIndex(batch, domains, integers, booleans)
-    projected, stats["demand_projection_work"] = project_demands(
+    projected, _ = project_demands(
         batch,
         domains,
         integers,
@@ -830,7 +821,7 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
         work=limit,
         _index=index,
     )
-    products, stats["gated_product_work"] = product_bounds(
+    products, _ = product_bounds(
         batch,
         domains,
         integers,
@@ -841,7 +832,7 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
     for row, kind in (*projected, *products):
         if accept(row, kind):
             counts[kind] += 1
-    scopes, stats["conditional_product_work"] = product_bounds(
+    scopes, _ = product_bounds(
         batch,
         domains,
         integers,
@@ -857,7 +848,7 @@ def derive_guarded_rows(entries, domains, integers, booleans, committed, *, work
         if cuts:
             filtered.append((cutoff, cuts))
             counts["conditional_product_cuts"] += len(cuts)
-    return tuple(accepted), tuple(filtered), stats, counts
+    return tuple(accepted), tuple(filtered), counts
 
 
 def affine_case(rows, x, y):
@@ -934,12 +925,6 @@ class Segment:
                 return None
         return self.with_rank(rank)
 
-    def contains(self, value, which):
-        a, b = self.y if which else self.x
-        return (
-            value == b if not a else (value - b) % a == 0 and self.rank.contains((value - b) // a)
-        )
-
 
 def affine_line(c, d, rhs, domain):
     """Integer solutions of c*x+d*y=rhs, parameterized by x's residue.
@@ -960,12 +945,11 @@ def affine_line(c, d, rhs, domain):
 class Partitions:
     """Private affine relation state. Domains, budget and propagation belong to Engine."""
 
-    def __init__(self, engine, blocks, *, pair_cap=4096, holes=False):
+    def __init__(self, engine, blocks, *, pair_cap=4096):
         self.engine = engine
         self.blocks = tuple(blocks)
         self.pair_cap = pair_cap
         self.s = [None] * len(blocks)
-        self.holes = holes
         self.neighbors = None
         self.prepared = False
         self._candidates = None
@@ -1032,27 +1016,15 @@ class Partitions:
                 out.append(s)
         return out
 
-    def bound(self, i, lo, hi, segments=None, which=0):
+    def bound(self, i, lo, hi):
         d = self.engine.d[i]
         lo = max(lo, d.lo)
         hi = min(hi, d.hi)
         if lo > hi:
             self.engine.fail("affine partition")
             return
-        vs = d.small(self.engine.domain_cap) if self.holes and segments is not None else None
-        if vs is None:
-            self.engine.tick(len(d.vals or ()))
-            self.engine.set_domain(i, lo, hi)
-        else:
-            self.engine.tick(len(vs) * len(segments))
-            self.engine.set_domain(
-                i,
-                lo,
-                hi,
-                vals=(
-                    v for v in vs if lo <= v <= hi and any(s.contains(v, which) for s in segments)
-                ),
-            )
+        self.engine.tick(len(d.vals or ()))
+        self.engine.set_domain(i, lo, hi)
 
     def share_progression(self, i, segments, c, d):
         """Smallest progression containing the union of affine images."""
@@ -1106,7 +1078,7 @@ class Partitions:
             return
         for i, atom in enumerate((x, y)):
             bs = [s.bounds(1 - i, i) for s in out]
-            self.bound(atom, min(v[0] for v in bs), max(v[1] for v in bs), out, i)
+            self.bound(atom, min(v[0] for v in bs), max(v[1] for v in bs))
         if self.engine.progressions and not self.engine.conflict:
             self.share_progression(x, out, 1, 0)
             if not self.engine.conflict:
@@ -1150,7 +1122,6 @@ class Partitions:
                         if r not in seen:
                             out.append(r)
                             seen.add(r)
-        self.engine.stats["row_pairs"] = len(pairs)
         return out
 
     def _matching_block(self, x, co, used):
@@ -1175,7 +1146,6 @@ class Partitions:
         if out != self.s[j]:
             self.s[j] = out
             self.engine.version += 1
-            self.engine.stats["segments_tightened"] += 1
         return True
 
     def project(self, activity):
@@ -1205,7 +1175,6 @@ class Partitions:
             (
                 b,
                 tuple(self.s[j] or ()),
-                self.holes,
                 self.engine.domain_cap,
                 self.engine.progressions,
             ),
@@ -1263,9 +1232,7 @@ class AnalysisPolicy:
     work: int = 400_000
     rounds: int = 4
     partitions: bool = True
-    cover: bool = True
     lattice: bool = True
-    primes: tuple = ()  # extra cross-row finite-field closure is opt-in
     block_cap: int = 2048
     cooperation_rounds: int = 3  # maximum exchanges between inference strategies
 
@@ -1334,12 +1301,9 @@ def blocks_from_metadata(eos, index, *, work=50_000, cap=2048):
 
 def infer(e, *, eos=(), guarded=(), policy=AnalysisPolicy()):
     """Run guarded relations on the caller's single private propagation state."""
-    rows = tuple(e.rows.values())
     stats = Counter()
     left = policy.work
     e.progressions = progressions = policy.lattice or any(d.step > 1 for d in e.d)
-    e.cover = cover = policy.cover and any(r.eq and len(r.a) >= 3 for r in rows)
-    e.primes = policy.primes
 
     def finish():
         return Result(tuple(e.d), e.conflict, dict(stats, work=policy.work - left))
@@ -1358,26 +1322,22 @@ def infer(e, *, eos=(), guarded=(), policy=AnalysisPolicy()):
     meter = Budget(max(partition_work, graph_work))
     cases = GuardedIndex.from_rows(guarded, meter)
     left -= meter.work
-    stats.update(intake_work=meter.work, intake_exhausted=int(meter.exhausted))
+    stats["intake_work"] = meter.work
     if partition_work and meter.work < partition_work:
         blocks, st = blocks_from_metadata(
             eos, cases, work=max(0, partition_work - meter.work), cap=policy.block_cap
         )
         left -= st["intake_work"]
-        stats.update(
-            intake_work=meter.work + st["intake_work"],
-            intake_exhausted=int(meter.exhausted or st["intake_exhausted"]),
-        )
+        stats["intake_work"] += st["intake_work"]
 
     before_graph = e.version
     if cases.graph_guards:
         meter = Budget(max(0, min(graph_work, left // 4) - max(0, meter.work - partition_work)))
         conditional_graph(e, cases, meter)
         left -= meter.work
-        stats["conditional_graph_work"] = meter.work
         if e.conflict:
             return finish()
-    pending_feedback = e.version != before_graph or progressions or cover
+    pending_feedback = e.version != before_graph or progressions
     partition = Partitions(e, blocks) if blocks else None
     last = -1
     for round_index in range(max(1, policy.cooperation_rounds)):
@@ -1407,9 +1367,6 @@ def infer(e, *, eos=(), guarded=(), policy=AnalysisPolicy()):
                 rounds=min(e.rounds, policy.rounds),
             )
             left -= e.work
-            stats["feedback_work"] += e.work
-            stats["feedback_passes"] += 1
-            stats["feedback_exhausted"] += int(e.exhausted)
             if e.conflict:
                 return finish()
         stats["cooperation_rounds"] += 1

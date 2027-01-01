@@ -465,12 +465,12 @@ def size_cost(a, c, l):
     return 4 * a + c + l
 
 
-def choose_balanced(vertices, arcs, domains, entries, exits, *, path_bias=False):
+def choose_balanced(vertices, arcs, domains, entries, exits):
     """Return (strategy, topology schedule) without constructing losing CNFs.
 
     Admit only candidates that save >=10% of each estimated compact-order
     size dimension. Base selection minimizes the combined size proxy.
-    A CE reinforcement can spend up to 25% (80% with path_bias) extra
+    A CE reinforcement can spend up to 25% extra
     proxy cost over the cheapest eligible base, but still must pass the
     compact-order size gate. Prefer full path, then endpoint pins, then base.
     Propagation priors are empirical; no claim of dominance over arbitrary
@@ -498,7 +498,7 @@ def choose_balanced(vertices, arcs, domains, entries, exits, *, path_bias=False)
     # The old CE cutoff is a lower bound on our size_cost. Allow headroom
     # for the reinforcement preference, including when VEE is cheapest.
     cheapest = min(x[0] for x in candidates)
-    percent = 180 if path_bias else 125
+    percent = 125
     ce = plan_ce(vertices, arcs, max_score=min(baseline, cheapest * percent // 100))
     if ce is not None and eligible(ce.auxiliaries, ce.clauses, ce.literals):
         candidates.append((size_cost(ce.auxiliaries, ce.clauses, ce.literals), "ce", ce))

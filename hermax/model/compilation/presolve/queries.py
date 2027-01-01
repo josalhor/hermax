@@ -368,31 +368,18 @@ class AffineWitness:
         self.prior_ranges = prior_ranges or {}
         self.ranges, self.basis = {}, {}
 
-    def add(self, r, *, skip_implied=False):
-        residual = None
+    def add(self, r):
         if r.eq and bounded_equality(r, self.support, self.bits):
-            residual = learn_equality(Row, r, self.basis, self.support, self.bits, self.meter.tick)
-        if (
-            skip_implied
-            and residual is not None
-            and residual.eq
-            and not residual.a
-            and residual.lo == 0
-        ):
-            return True
+            learn_equality(Row, r, self.basis, self.support, self.bits, self.meter.tick)
         record_row(self.ranges, r)
-        return False
 
     def covers(self, r):
         return covers_bounds(*range_bounds(self.ranges, r.a, self.prior_ranges), r.lo, r.hi)
 
-    def implies(self, r, *, retain=False, indexes=()):
+    def implies(self, r, *, indexes=()):
         if self.covers(r):
             return True
         if self.basis and len(r.a) <= self.support:
-            if retain and r.eq and bounded_equality(r, self.support, self.bits):
-                # Preserve the forward basis's original pivot priority.
-                return self.add(r, skip_implied=True)
             form = reduce_query(r.a, self.basis, self.support, self.bits, self.meter.tick)
             if form is not None:
                 p, c, d = form
@@ -405,11 +392,7 @@ class AffineWitness:
                     return True
                 if residual.a != r.a and relation_covers(residual, indexes, self.meter):
                     return True
-        if relation_covers(r, indexes, self.meter):
-            return True
-        if retain:
-            self.add(r)
-        return False
+        return relation_covers(r, indexes, self.meter)
 
 
 def relation_covers(row, indexes, meter):
@@ -482,34 +465,6 @@ def subsume_globals(candidates, committed, work=20000, *, prior_ranges=None, ent
     except Exhausted:
         pass
     return dropped, arithmetic, meter.work
-
-
-def prune_affine(entries, keep, history, budget=20000, support=128, bits=256):
-    """Only matching ranges and exact equality span of retained rows."""
-    mask = list(keep)
-    meter = Budget(budget)
-    witness = AffineWitness(meter, support, bits)
-    skips = 0
-    try:
-        for e in history:
-            meter.tick(1 + len(e.row.a))
-            if e.hard:
-                witness.add(e.row)
-        for k, e in enumerate(entries):
-            meter.tick(1 + len(e.row.a))
-            if mask[k] and e.hard and (e.order or e.label):
-                witness.add(e.row)
-        for k, e in enumerate(entries):
-            meter.tick(1 + len(e.row.a))
-            if mask[k] and e.hard and not (e.order or e.label):
-                if witness.implies(e.row, retain=True):
-                    mask[k] = False
-                    skips += 1
-    except Exhausted:
-        pass
-    return tuple(mask), dict(
-        affine_removed=skips, affine_work=meter.work, affine_budget_exit=int(meter.exhausted)
-    )
 
 
 def prune_inequalities(entries, keep, history, domains, *, budget=20000):

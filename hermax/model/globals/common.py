@@ -15,7 +15,7 @@ from ..expressions import (
     _requires_deferred_dependencies,
     PBExpr,
 )
-from ..variables import IntVar
+from ..variables import IntVar, _selected_bounds
 from ..compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
 
 
@@ -66,7 +66,19 @@ def _or_indicator(model, literals):
     return model._get_bool_constant_literal(result) if isinstance(result, bool) else result
 
 
+def _constant_value(model, literal):
+    """The truth of a model-owned constant literal, or None."""
+    for truth, constant in model._const_lits.items():
+        if literal.id == constant.id:
+            return truth == (literal.polarity == constant.polarity)
+    return None
+
+
 def _and_indicator(model, left, right):
+    for literal, other in ((left, right), (right, left)):
+        truth = _constant_value(model, literal)
+        if truth is not None:
+            return other if truth else literal
     with ExactCircuit(model, shared=True) as circuit:
         result = circuit.and2(left, right)
     return model._get_bool_constant_literal(result) if isinstance(result, bool) else result
@@ -74,6 +86,13 @@ def _and_indicator(model, left, right):
 
 def _excluded(model, x, values):
     return _or_indicator(model, [x == value for value in values if x.lb <= value <= x.ub])
+
+
+def _post_selected_bounds(model, items, out):
+    """Propagate what all candidates for a selected value agree on."""
+    model.__iand__(
+        _defer_global(model, lambda: ClauseGroup(model, _selected_bounds(model, items, "==", out)))
+    )
 
 
 def _integer_items(model, items):

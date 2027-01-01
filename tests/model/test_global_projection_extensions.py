@@ -164,6 +164,24 @@ def test_repeated_exception_and_inverse_with_forced_pair(model):
     check_projection(m, [x, y], m.inverse([x, 0], [1, y]), lambda a, b: a == 1 and b == 0)
 
 
+def test_inverse_with_holes_in_supported_rows(model):
+    xs = list(model.int_vector("x", 4, 0, 3))
+    ys = [model.int(f"y{i}", lo, lo + 1) for i, lo in enumerate((0, 2, 0, 2))]
+    check_projection(
+        model,
+        xs + ys,
+        model.inverse(xs, ys),
+        lambda *v: all(v[4 + j] == i for i, j in enumerate(v[:4])),
+    )
+
+
+def test_pairwise_windows_use_maximum_duration_and_allow_touching(model):
+    d = model.int("d", 0, 4)
+    s = model.int("s", 1, 3)
+    relation = model.no_overlap([4, s, 9], [2, d, 1], backend="pairwise")
+    check_projection(model, [s, d], relation, lambda start, duration: start + duration <= 4)
+
+
 def test_among_large_descending_range(model):
     x = model.int("x", -2, 2)
     count = model.among([x, x], range(10**12, -1, -1))

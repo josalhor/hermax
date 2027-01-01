@@ -170,7 +170,7 @@ class ComplementaryPartitionTests(unittest.TestCase):
             [hard.row],
             eos=s.groups,
             guarded=s.rows,
-            policy=AnalysisPolicy(cover=False, lattice=False),
+            policy=AnalysisPolicy(lattice=False),
         )
         self.assertFalse(out.conflict)
         self.assertEqual(out.domains[0].lo, 2)

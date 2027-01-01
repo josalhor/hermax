@@ -3,9 +3,12 @@ import math
 import operator as _operator
 import sys
 import time
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
+from heapq import merge
+from itertools import groupby
 from numbers import Integral
 from typing import (
     Callable,
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
     from .core import Model
 
 from .expressions import (
+    _NEGATED_COMPARISONS,
     AbsExpr,
     Clause,
     ClauseGroup,
@@ -61,6 +65,7 @@ from .expressions import (
     _PredicateLiteral,
     _deferred_constant_constraint,
 )
+from .compilation.circuit import ExactCircuit
 from .integer.thresholds import ThresholdLiterals
 from .integer import binary as _binary_integer
 from .globals.all_different import (
@@ -81,17 +86,10 @@ _INTEGER_COMPARISONS = {
     "==": _operator.eq,
     "!=": _operator.ne,
 }
-_OPPOSITE_INTEGER_COMPARISONS = {
-    "<=": ">",
-    "<": ">=",
-    ">=": "<",
-    ">": "<=",
-    "==": "!=",
-    "!=": "==",
-}
 
 
-def _integer_runs(values: Sequence[int]) -> list[tuple[int, int]]:
+def _integer_runs(values: Iterable[int]) -> list[tuple[int, int]]:
+    """Coalesce strictly increasing values into closed intervals."""
     runs: list[tuple[int, int]] = []
     for value in values:
         if runs and value == runs[-1][1] + 1:
@@ -114,20 +112,29 @@ class IntSetVar:
     __bool__ = _no_truth_value
 
     def __init__(self, model: "Model", name: str, universe: Sequence[int]):
-        self._model = model
-        self.name = name
-        seen: set[int] = set()
-        vals: list[int] = []
-        for v in universe:
+        self._initialize(model, name, self._normalize_universe(universe))
+
+    @staticmethod
+    def _normalize_universe(values):
+        unique = set()
+        for v in values:
             if isinstance(v, bool) or not isinstance(v, int):
                 raise TypeError("IntSetVar universe values must be integers.")
-            iv = int(v)
-            if iv in seen:
-                continue
-            seen.add(iv)
-            vals.append(iv)
-        vals.sort()
-        self.universe = tuple(vals)
+            unique.add(int(v))
+        return tuple(sorted(unique))
+
+    @classmethod
+    def _from_universe(cls, model, name, universe):
+        """Share a validated sorted tuple, with independent membership literals."""
+        model._reserve_container_name(name)
+        result = cls.__new__(cls)
+        result._initialize(model, name, universe)
+        return result
+
+    def _initialize(self, model, name, universe):
+        self._model = model
+        self.name = name
+        self.universe = universe
         self._member_lits: dict[int, Literal] = {
             v: model.bool(f"{name}::in[{v}]") for v in self.universe
         }
@@ -139,6 +146,9 @@ class IntSetVar:
             return lit
         return self._model._get_bool_constant_literal(False)
 
+    def _combined_universe(self, other):
+        return (value for value, _ in groupby(merge(self.universe, other.universe)))
+
     @staticmethod
     def _coerce_constant_values(values) -> set[int]:
         if not isinstance(values, (set, frozenset, list, tuple)):
@@ -149,33 +159,6 @@ class IntSetVar:
                 raise TypeError("Set constants must contain integers only.")
             out.add(int(v))
         return out
-
-    def _xor_indicator(self, a: Literal, b: Literal) -> tuple[Literal, list[Clause]]:
-        m = self._model
-        true_lit = m._get_bool_constant_literal(True)
-        false_lit = m._get_bool_constant_literal(False)
-
-        if a is b:
-            return false_lit, []
-        if a is ~b:
-            return true_lit, []
-        if a is false_lit:
-            return b, []
-        if b is false_lit:
-            return a, []
-        if a is true_lit:
-            return ~b, []
-        if b is true_lit:
-            return ~a, []
-
-        d = m.bool()
-        clauses = [
-            Clause(m, [a, b, ~d]),  # both false -> d false
-            Clause(m, [~a, ~b, ~d]),  # both true -> d false
-            Clause(m, [~a, b, d]),  # a=false,b=true -> d true
-            Clause(m, [a, ~b, d]),  # a=true,b=false -> d true
-        ]
-        return d, clauses
 
     def contains(self, value: int | "IntVar") -> Literal:
         """Return an indicator for membership in the selected set value.
@@ -191,13 +174,12 @@ class IntSetVar:
             if cached is not None:
                 return cached
 
-            candidate_vals = [v for v in self.universe if value.lb <= v <= value.ub]
-            if not candidate_vals:
-                lit = self._model._get_bool_constant_literal(False)
-                self._contains_cache[key] = lit
-                return lit
             if value.lb == value.ub:
-                lit = self._member_lits[value.lb]
+                return self._lit_for_value(value.lb)
+            universe = self.universe
+            first = bisect_left(universe, value.lb)
+            if first == len(universe) or universe[first] > value.ub:
+                lit = self._model._get_bool_constant_literal(False)
                 self._contains_cache[key] = lit
                 return lit
 
@@ -205,7 +187,8 @@ class IntSetVar:
 
             def definition():
                 physical = value._lowering_integer() if type(value) is IntVar else value
-                candidates = [v for v in candidate_vals if physical.lb <= v <= physical.ub]
+                lo = bisect_left(universe, physical.lb, first)
+                candidates = universe[lo : bisect_right(universe, physical.ub, lo)]
                 if not candidates:
                     return ClauseGroup(self._model, [Clause(self._model, [~b])])
                 if physical.lb == physical.ub:
@@ -233,9 +216,8 @@ class IntSetVar:
                         [~atom for atom in physical._exact_value_atoms(candidate)]
                         for candidate in candidates
                     )
-                    clauses = list(
-                        physical._allowed_values(candidates).only_if(b)._enforcement_rows()
-                    )
+                    allowed = physical._allowed_runs(_integer_runs(candidates))
+                    clauses = list(allowed.only_if(b)._enforcement_rows())
                 for candidate, guard in zip(candidates, guards):
                     member = self._member_lits[candidate]
                     clauses.append(Clause(self._model, [*guard, ~b, member]))
@@ -293,14 +275,7 @@ class IntSetVar:
         return other.subset_of(self)
 
     def _eq_group_set(self, other: "IntSetVar") -> ClauseGroup:
-        _ensure_same_model_pair_fast(self, other)
-        vals = sorted(set(self.universe) | set(other.universe))
-        clauses: list[Clause] = []
-        for v in vals:
-            a = self._lit_for_value(v)
-            b = other._lit_for_value(v)
-            clauses.extend(self._model._equiv_literals_group(a, b)._enforcement_rows())
-        return ClauseGroup(self._model, clauses)
+        return self.subset_of(other) & other.subset_of(self)
 
     def _eq_group_constant(self, values) -> ClauseGroup:
         const_vals = self._coerce_constant_values(values)
@@ -314,26 +289,20 @@ class IntSetVar:
 
     def _neq_group_set(self, other: "IntSetVar") -> ClauseGroup:
         _ensure_same_model_pair_fast(self, other)
-        vals = tuple(sorted(set(self.universe) | set(other.universe)))
+        if self is other:
+            return _deferred_constant_constraint(self._model, False)
 
         def _build() -> ClauseGroup:
-            true_lit = self._model._get_bool_constant_literal(True)
-            false_lit = self._model._get_bool_constant_literal(False)
-            diff_lits: list[Literal] = []
-            clauses: list[Clause] = []
-            for v in vals:
-                d, defs = self._xor_indicator(self._lit_for_value(v), other._lit_for_value(v))
-                clauses.extend(defs)
-                if d is true_lit:
-                    return ClauseGroup(self._model, clauses)
-                if d is false_lit:
-                    continue
-                diff_lits.append(d)
-            if not diff_lits:
-                clauses.append(Clause(self._model, []))
-            else:
-                clauses.append(Clause(self._model, diff_lits))
-            return ClauseGroup(self._model, clauses)
+            circuit = ExactCircuit(self._model, packed=True)
+            left, right = self._member_lits, other._member_lits
+            differences = (
+                circuit.xor2(left.get(v, False), right.get(v, False))
+                for v in self._combined_universe(other)
+            )
+            circuit.clauses.append(
+                tuple(self._model._lit_to_dimacs(d) for d in differences if d is not False)
+            )
+            return ClauseGroup._from_dimacs_trusted(self._model, circuit.clauses)
 
         return _ReifiableClauseGroup(self._model, _build, lambda: self._eq_group_set(other))
 
@@ -362,10 +331,9 @@ class IntSetVar:
         _ensure_same_model_pair_fast(self, other)
         if op not in ("union", "intersection", "difference", "symdiff"):
             raise ValueError(f"Unknown set op {op!r}")
-        vals = sorted(set(self.universe) | set(other.universe))
+        vals = tuple(self._combined_universe(other))
         out_name = self._model._reserve_name(None) if name is None else name
-        self._model._reserve_container_name(out_name)
-        out = IntSetVar(self._model, out_name, vals)
+        out = IntSetVar._from_universe(self._model, out_name, vals)
         for v in vals:
             a = self._member_lits.get(v)
             b = other._member_lits.get(v)
@@ -377,43 +345,18 @@ class IntSetVar:
                     source = b if a is None else a
                     assert source is not None
                     group = self._model._equiv_literals_group(r, source)
-            elif op == "union":
-                group = ClauseGroup(
-                    self._model,
-                    [
-                        Clause(self._model, [~r, a, b]),
-                        Clause(self._model, [~a, r]),
-                        Clause(self._model, [~b, r]),
-                    ],
-                )
-            elif op == "intersection":
-                group = ClauseGroup(
-                    self._model,
-                    [
-                        Clause(self._model, [~r, a]),
-                        Clause(self._model, [~r, b]),
-                        Clause(self._model, [~a, ~b, r]),
-                    ],
-                )
-            elif op == "difference":
-                group = ClauseGroup(
-                    self._model,
-                    [
-                        Clause(self._model, [~r, a]),
-                        Clause(self._model, [~r, ~b]),
-                        Clause(self._model, [~a, b, r]),
-                    ],
-                )
+            elif op == "symdiff":
+                rows = ([a, b, ~r], [~a, ~b, ~r], [~a, b, r], [a, ~b, r])
+                group = ClauseGroup(self._model, [Clause(self._model, row) for row in rows])
             else:
-                group = ClauseGroup(
-                    self._model,
-                    [
-                        Clause(self._model, [a, b, ~r]),
-                        Clause(self._model, [~a, ~b, ~r]),
-                        Clause(self._model, [~a, b, r]),
-                        Clause(self._model, [a, ~b, r]),
-                    ],
-                )
+                # The others are one OR gate, up to the signs of its literals.
+                out_lit, x, y = {
+                    "union": (r, a, b),
+                    "intersection": (~r, ~a, ~b),
+                    "difference": (~r, ~a, b),
+                }[op]
+                rows = ([~out_lit, x, y], [~x, out_lit], [~y, out_lit])
+                group = ClauseGroup(self._model, [Clause(self._model, row) for row in rows])
             self._model._register_literal_definition(r, group)
         return out
 
@@ -699,6 +642,76 @@ class _EnumRelation(ClauseGroup):
         return self
 
 
+def _selected_bounds(model, items, op, rhs):
+    """Bounds on ``rhs`` shared by all items, for ``items[i] op rhs`` and any ``i``.
+
+    The guarded branches only propagate once the index is known. Without it,
+    all items being at least k still forces rhs to be at least k. Aligned
+    binary integers share single bits instead. Call only during lowering.
+    """
+
+    def physical(x):
+        x = x._lowering_integer() if type(x) is IntVar else x
+        return x.lb if isinstance(x, IntVar) and x.lb == x.ub else x
+
+    items, rhs = [physical(x) for x in items], physical(rhs)
+    variables = [x for x in (rhs, *items) if not isinstance(x, int)]
+    if isinstance(rhs, int) or any(type(x) is not IntVar for x in variables):
+        return []
+    clauses = []
+
+    def add(row):
+        dims = {
+            model._lit_to_dimacs(x) if isinstance(x, Literal) else x for x in row if x is not False
+        }
+        if not any(x is True for x in row) and not any(-dim in dims for dim in dims):
+            clauses.append(Clause._from_dimacs_trusted(model, tuple(sorted(dims))))
+
+    encodings = {x.encoding for x in variables}
+    if encodings == {"binary"}:
+        width = len(rhs._binary_view)
+        if op != "==" or any(
+            not 0 <= x - rhs.lb < 1 << width if isinstance(x, int) else x.lb != rhs.lb
+            for x in items
+        ):
+            return []
+
+        def bit(x, j, positive):
+            if isinstance(x, int):
+                return bool((x - rhs.lb) >> j & 1) == positive
+            if j >= len(x._binary_view):
+                return not positive
+            return x._binary_view[j] if positive else -x._binary_view[j]
+
+        for j in range(width):
+            for value in (True, False):
+                add([*(bit(x, j, not value) for x in items), bit(rhs, j, value)])
+        return clauses
+    if encodings != {"order"}:
+        return []
+
+    def at_least(x, k, positive):
+        lo, hi = (x, x) if isinstance(x, int) else (x.lb, x.ub)
+        if k <= lo or k > hi:
+            return (k <= lo) == positive
+        return x >= k if positive else x < k
+
+    def link(k, target, upward):
+        add([at_least(x, k, not upward) for x in items] + [at_least(rhs, target, upward)])
+
+    lows = [x if isinstance(x, int) else x.lb for x in items]
+    highs = [x if isinstance(x, int) else x.ub for x in items]
+    if op in ("==", "<=", "<"):
+        gap = int(op == "<")
+        for k in range(max(min(lows), rhs.lb + 1 - gap), min(min(highs), rhs.ub + 1 - gap) + 1):
+            link(k, k + gap, True)
+    if op in ("==", ">=", ">"):
+        gap = int(op == ">")
+        for k in range(max(max(lows) + 1, rhs.lb + gap), min(max(highs) + 1, rhs.ub + gap) + 1):
+            link(k, k - gap, False)
+    return clauses
+
+
 class _IndexedInt:
     """Shared deferred comparisons for integer-valued array lookups."""
 
@@ -738,10 +751,13 @@ class _IndexedInt:
                     clauses.extend(
                         self._model._as_clausegroup(branch).only_if(condition)._enforcement_rows()
                     )
+            if isinstance(rhs, IntVar):
+                items = [self._item_at(k) for k in range(idx.lb, idx.ub + 1)]
+                clauses.extend(_selected_bounds(self._model, items, operation, rhs))
             return ClauseGroup(self._model, clauses)
 
         return SemanticGlobal(
-            self._model, lambda: build(op), lambda: build(_OPPOSITE_INTEGER_COMPARISONS[op])
+            self._model, lambda: build(op), lambda: build(_NEGATED_COMPARISONS[op])
         )
 
     def __le__(self, rhs):
@@ -779,18 +795,14 @@ class _MultiplexerInt(_IndexedInt):
     def _evaluate_comparator(self, op: str, rhs) -> ClauseGroup:
         if isinstance(rhs, int) and not isinstance(rhs, bool):
             compare = _INTEGER_COMPARISONS[op]
-            index = self._index_var
-            return DeferredClauseGroup(
-                self._model,
-                lambda: index._physical_integer()
-                ._allowed_values(
-                    k
-                    for k in range(index._physical_integer().lb, index._physical_integer().ub + 1)
-                    if compare(self._item_at(k), rhs)
-                )
-                ._realize(),
-                semantic_deferred=True,
-            )
+
+            def build():
+                index = self._index_var._physical_integer()
+                positions = range(index.lb, index.ub + 1)
+                runs = _integer_runs(k for k in positions if compare(self._item_at(k), rhs))
+                return index._allowed_runs(runs)._realize()
+
+            return DeferredClauseGroup(self._model, build, semantic_deferred=True)
         return super()._evaluate_comparator(op, rhs)
 
     def _item_at(self, index: int) -> int:
@@ -822,8 +834,27 @@ class _VectorElementBool(_BooleanComposition):
         self._index_var = index
         self._expected = expected
         super().__init__(
-            model, lambda: self._branch_group(expected), lambda: self._branch_group(not expected)
+            model,
+            lambda: self._branch_group(expected),
+            lambda: self._branch_group(not expected),
+            iff_builder=self._equivalence,
         )
+
+    def _equivalence(self, flag):
+        flag = flag if self._expected else ~flag
+        group = self._branch_group(True).only_if(flag) & self._branch_group(False).only_if(~flag)
+        index = self._index_var._physical_integer()
+        items = self._items[index.lb : index.ub + 1]
+        if len(items) > 1:
+            # Consensus clauses propagate the output when all entries agree.
+            group &= ClauseGroup(
+                self._model,
+                [
+                    Clause(self._model, [*(~x for x in items), flag]),
+                    Clause(self._model, [*items, ~flag]),
+                ],
+            )
+        return group
 
     def _branch_group(self, expected):
         clauses = []
@@ -1402,84 +1433,33 @@ class IntVar:
     def _cmp_lit(self, tag: str, value: int) -> Literal:
         if self._offset_source is not None:
             return self._offset_source._cmp_lit(tag, value - self._offset_delta)
-        if (
+        lazy = (
             self._encoding_pending
             or self._compact_owner is not None
             or self._lazy_predicates is not None
-        ):
-            cut = value + int(tag in ("<=", ">"))
-            positive = tag in (">=", ">")
-            if cut <= self.lb or cut > self.ub:
-                truth = cut <= self.lb
-                return self._model._get_bool_constant_literal(truth == positive)
-            literal = self._lazy_predicate("ge", cut)
-            if literal is not None:
-                return literal if positive else ~literal
-        if self._binary_primary:
+        )
+        if self._binary_primary and not lazy:
             return _binary_integer.comparison(self, tag, value)
-        key = (tag, value)
-        cache = self._cmp_cache
-        if key in cache:
-            return cache[key]
+        if tag not in ("<", "<=", ">", ">="):
+            raise ValueError(f"Unknown comparison tag {tag!r}")
 
-        # Map comparisons to threshold literals when possible.
-        span = self._span()
-        ts = self._threshold_lits
-
-        def const(v: bool) -> Literal:
-            return self._model._get_bool_constant_literal(v)
-
-        if tag == "<":
-            lit = self._cmp_lit("<=", value - 1)
-            cache[key] = lit
-            return lit
-        if tag == ">":
-            lit = self._cmp_lit(">=", value + 1)
-            cache[key] = lit
-            return lit
-        if tag == "<=":
-            if value < self.lb:
-                lit = const(False)
-            elif value >= self.ub:
-                lit = const(True)
-            else:
-                idx = value - self.lb
-                lit = ~ts[idx]
-            cache[key] = lit
-            return lit
-        if tag == ">=":
-            if value <= self.lb:
-                lit = const(True)
-            elif value > self.ub:
-                lit = const(False)
-            else:
-                idx = value - self.lb - 1
-                lit = ts[idx]
-            cache[key] = lit
-            return lit
-        raise ValueError(f"Unknown comparison tag {tag!r}")
+        # All four comparisons select one threshold or its complement.
+        # The ladder already caches the literal pair for each threshold.
+        cut = value + (tag in ("<=", ">"))
+        positive = tag in (">=", ">")
+        if cut <= self.lb or cut > self.ub:
+            return self._model._get_bool_constant_literal((cut <= self.lb) == positive)
+        literal = self._lazy_predicate("ge", cut) if lazy else None
+        if literal is None:
+            literal = (
+                _binary_integer.comparison(self, ">=", cut)
+                if self._binary_primary
+                else self._threshold_lits[cut - self.lb - 1]
+            )
+        return literal if positive else ~literal
 
     def _neq_indicator(self, other: "IntVar") -> Literal:
-        _ensure_same_model_pair_fast(self, other)
-        key = ("!=intvar", id(other))
-        if key not in self._cmp_cache:
-            d = self._model._predicate_bool(
-                lambda result: result[self] != result[other], f"{self.name}!={other.name}"
-            )
-
-            def definition():
-                neq = self != other
-                eq = self == other
-                clauses = []
-                for relation, guard in ((neq, d), (eq, ~d)):
-                    group = self._model._as_clausegroup(relation.only_if(guard))
-                    clauses.extend(group._enforcement_rows())
-                return ClauseGroup(self._model, clauses)
-
-            group = DeferredClauseGroup(self._model, definition, semantic_deferred=True)
-            self._model._register_literal_definition(d, group)
-            self._cmp_cache[key] = d
-        return self._cmp_cache[key]
+        return ~self._eq_indicator(other)
 
     def _order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
         """Encode self <= other + shift, skipping constant threshold regions."""
@@ -1496,8 +1476,14 @@ class IntVar:
             return group
         return self._ladder_order_implications(other, shift)
 
-    def _ladder_order_implications(self, other: "IntVar", shift: int = 0) -> ClauseGroup:
-        """Shared order comparison over primary ladders or complete binary views."""
+    def _ladder_order_implications(
+        self, other: "IntVar", shift: int = 0, *, domains=None
+    ) -> ClauseGroup:
+        """Shared order comparison over primary ladders or complete binary views.
+
+        ``domains`` are narrower bounds of two physical owners, which the
+        caller enforces.
+        """
         left = self._physical_integer() if type(self) is IntVar else self
         right = other._physical_integer() if type(other) is IntVar else other
         if left is not self or right is not other:
@@ -1507,7 +1493,10 @@ class IntVar:
             return ClauseGroup._from_dimacs_trusted(
                 self._model, () if self.lb <= other.lb + shift else ((),)
             )
-        window = order_window(self.lb, self.ub, other.lb, other.ub, shift)
+        x, y = domains or (self, other)
+        a, b = (x.lb, x.ub) if x is self else (x.lo, x.hi)
+        c, d = (y.lb, y.ub) if y is other else (y.lo, y.hi)
+        window = order_window(a, b, c, d, shift)
         if (
             not self._binary_primary
             and not other._binary_primary
@@ -1835,26 +1824,12 @@ class IntVar:
         raise ValueError(f"Unsupported IntVar relation {op!r}")
 
     def _eq_indicator(self, other: "IntVar") -> Literal:
+        """Return the one literal shared by every use of ``self == other``."""
         _ensure_same_model_pair_fast(self, other)
-        key = ("==intvar", id(other))
-        if key not in self._cmp_cache:
-            e = self._model._predicate_bool(
-                lambda result: result[self] == result[other], f"{self.name}=={other.name}"
-            )
-
-            def definition():
-                eq = self == other
-                neq = self != other
-                clauses = []
-                for relation, guard in ((eq, e), (neq, ~e)):
-                    group = self._model._as_clausegroup(relation.only_if(guard))
-                    clauses.extend(group._enforcement_rows())
-                return ClauseGroup(self._model, clauses)
-
-            group = DeferredClauseGroup(self._model, definition, semantic_deferred=True)
-            self._model._register_literal_definition(e, group)
-            self._cmp_cache[key] = e
-        return self._cmp_cache[key]
+        return self._model.canonical_internal_bool(
+            ("integer_equality", frozenset((_Identity(self), _Identity(other)))),
+            definition=lambda flag: (self == other).iff(flag),
+        )
 
     def __le__(self, value: int | IntVar | _LazyIntExpr | Literal | Term | PBExpr):
         if isinstance(value, bool):
@@ -2643,32 +2618,68 @@ class IntVector(_BaseVector):
         """
         return _running_aggregate(self._model, self._items, "sum", name=name)
 
-    def _all_different_value_columns(self):
-        owners = {}
-        for x in self:
-            for value in range(x.lb, x.ub + 1):
-                owners.setdefault(value, []).append(x)
-        for value, column in owners.items():
-            if len(column) > 1:
-                yield value, column
-
-    def _all_different_columns(self):
-        for value, column in self._all_different_value_columns():
-            yield [x == value for x in column]
-
     def _all_different_bipartite(self) -> ClauseGroup:
         return self._build_all_different(bipartite=True)
 
     def _not_all_different_bipartite(self) -> ClauseGroup:
-        physical = tuple(x._lowering_integer() if type(x) is IntVar else x for x in self)
-        if any(a is not b for a, b in zip(self, physical)):
-            return IntVector(self._model, self.name, physical)._not_all_different_bipartite()
-        if any(x._binary_primary for x in self) and not (
-            _prefer_binary_bipartite_all_different(self._items)
-            and all(_binary_integer.ladder_ready(x) for x in self)
+        vector = self._physical_distinct_vector()
+        items = vector._items
+        # Value columns cost about 7*n*d clauses, pairs about n*n*d.
+        if (
+            len(items) < 10
+            or len({id(x) for x in items}) < len(items)
+            or any(x._binary_primary for x in items)
+            and not (
+                _prefer_binary_bipartite_all_different(items)
+                and all(_binary_integer.ladder_ready(x) for x in items)
+            )
         ):
-            return self._not_all_different()
-        return self._not_all_different_columns(self._all_different_columns())
+            return vector._not_all_different()
+        return vector._not_all_different_shared_value()
+
+    def _not_all_different_shared_value(self) -> ClauseGroup:
+        """Order-encode one shared value taken by at least two items.
+
+        Exact collision counts reject values without two candidates. Selected
+        items equal the shared value, so a last candidate pair is also pruned.
+        """
+        # The encoder dispatcher depends on the variable types in this module.
+        from .compilation.encoders import _EncoderDispatch as dispatch
+
+        model = self._model
+        owners = {}
+        for x in self:
+            for value in range(x.lb, x.ub + 1):
+                owners.setdefault(value, []).append(x)
+        values = sorted(owners)
+        position = {value: i for i, value in enumerate(values)}
+        # cuts[i] means that the shared value is at least values[i].
+        cuts = [True, *(model.bool() for _ in values[1:]), False]
+        clauses = []
+
+        def at_least_two(literals):
+            definitions, outputs = dispatch._build_sequential_ge_counter(
+                model, literals, thresholds=[2]
+            )
+            clauses.extend(definitions)
+            return outputs[2]
+
+        for i, value in enumerate(values):
+            column = owners[value]
+            collision = len(column) > 1 and at_least_two([x == value for x in column])
+            above = dispatch._negate_bool_or_lit(cuts[i + 1])
+            dispatch._lit_implies(clauses, model, cuts[i + 1], cuts[i])
+            dispatch._lit_conj_implies(clauses, model, cuts[i], above, collision)
+
+        selectors = [model.bool() for _ in self]
+        for x, selected in zip(self, selectors):
+            first = position[x.lb]
+            for i in range(first, position[x.ub] + 2):
+                rank = dispatch._int_cmp_constraint(x, ">=", x.lb + i - first)
+                dispatch._lit_conj_implies(clauses, model, selected, rank, cuts[i])
+                dispatch._lit_conj_implies(clauses, model, selected, cuts[i], rank)
+        dispatch._lit_implies(clauses, model, True, at_least_two(selectors))
+        return ClauseGroup(model, clauses)
 
     def all_different(self, backend: str = "auto") -> ClauseGroup:
         """Return an all-different constraint supporting ``.iff()`` and ``.implies()``.
@@ -2701,34 +2712,33 @@ class IntVector(_BaseVector):
         items = tuple(x._lowering_integer() if type(x) is IntVar else x for x in self)
         return IntVector(self._model, self.name, items)
 
-    def _all_different_auto(self):
-        vector = self._physical_distinct_vector()
+    def _prefers_bipartite(self):
         prefer = (
             _prefer_binary_bipartite_all_different
-            if any(x._binary_primary for x in vector)
+            if any(x._binary_primary for x in self)
             else _prefer_bipartite_all_different
         )
+        return prefer(self._items)
+
+    def _all_different_auto(self):
+        vector = self._physical_distinct_vector()
         return (
             vector._all_different_bipartite()
-            if prefer(vector._items)
+            if vector._prefers_bipartite()
             else vector._all_different_pairwise()
+        )
+
+    def _not_all_different_auto(self):
+        # Follow the positive side, whose value predicates can be shared.
+        vector = self._physical_distinct_vector()
+        return (
+            vector._not_all_different_bipartite()
+            if vector._prefers_bipartite()
+            else vector._not_all_different()
         )
 
     def _not_all_different_pairwise(self):
         return self._physical_distinct_vector()._not_all_different()
-
-    def _not_all_different_auto(self):
-        vector = self._physical_distinct_vector()
-        prefer = (
-            _prefer_binary_bipartite_all_different
-            if any(x._binary_primary for x in vector)
-            else _prefer_bipartite_all_different
-        )
-        return (
-            vector._not_all_different_bipartite()
-            if prefer(vector._items)
-            else vector._not_all_different()
-        )
 
     def increasing(self) -> ClauseGroup:
         """Return nondecreasing chain constraints ``x[i] <= x[i+1]``."""

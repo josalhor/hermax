@@ -9,6 +9,41 @@ from hermax.model import Model
 OPERATIONS = ["union", "intersection", "difference", "symmetric_difference"]
 
 
+@pytest.mark.parametrize("keyed", [False, True])
+def test_shared_set_universe_has_independent_members(keyed):
+    m = Model()
+    values = [5, -1, 5]
+    sets = (
+        m.int_set_dict("s", [0, 1], values=values)
+        if keyed
+        else m.int_set_vector("s", 2, values=values)
+    )
+    values.clear()
+    assert sets[0].universe is sets[1].universe
+    assert sets[0].universe == (-1, 5)
+    assert sets[0].contains(5) is not sets[1].contains(5)
+
+
+@pytest.mark.parametrize("right_values", [[], [0, 2], [1, 3], [0, 1]])
+def test_set_comparison_both_polarities(right_values):
+    m = Model()
+    a, b = m.int_set("a", values=[0, 2]), m.int_set("b", values=right_values)
+    eq, ne = m.bool(), m.bool()
+    m &= (a == b).iff(eq)
+    m &= (a != b).iff(ne)
+    members = [*a._member_lits.values(), *b._member_lits.values()]
+    with Solver(bootstrap_with=m.to_cnf().clauses) as solver:
+        for bits in itertools.product((False, True), repeat=len(members)):
+            left = {v for v, on in zip(a.universe, bits) if on}
+            right = {v for v, on in zip(b.universe, bits[2:]) if on}
+            fixed = [lit.id if on else -lit.id for lit, on in zip(members, bits)]
+            same = eq.id if left == right else -eq.id
+            different = ne.id if left != right else -ne.id
+            assert solver.solve(assumptions=fixed + [same, different])
+            assert not solver.solve(assumptions=fixed + [-same])
+            assert not solver.solve(assumptions=fixed + [-different])
+
+
 @pytest.mark.parametrize(
     "operation,clauses",
     [("union", 2000), ("intersection", 1000), ("difference", 1500), ("symmetric_difference", 2000)],

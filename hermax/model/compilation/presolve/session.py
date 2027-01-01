@@ -20,30 +20,17 @@ class Session:
         if self.poisoned:
             raise RuntimeError("semantic commit failed after emission; rebuild the model")
 
-    def post(self, entry, payload, emitter=None):
+    def post(self, entry, payload):
         self.check()
         if self.active:
             raise RuntimeError("recursive semantic capture")
         self.pending.append((entry, payload))
-        if self.eager and emitter is not None:
-            return self.flush(emitter)
 
-    def flush(
-        self,
-        emitter,
-        *,
-        baseline_mask=None,
-        exact_one_groups=(),
-        guarded_rows=(),
-        pending_relations=(),
-        global_candidates=(),
-        families=None,
-        family_owners=None,
-        preprocess=True,
-    ):
+    def flush(self, emitter, *, preprocess=True, **context):
         """emitter(plan,payloads) must finish enforcement, or raise. Never replay a
         partially emitted batch. Planning exceptions leave the original queue.
         Native caller may implement an actual transaction instead of poisoning.
+        Further keywords are planning context for Facts.plan().
         """
         self.check()
         if self.active:
@@ -52,18 +39,7 @@ class Session:
             return None
         snapshot = tuple(self.pending)
         plan = (
-            self.facts.plan(
-                [e for e, _ in snapshot],
-                self.policy,
-                eager=self.eager,
-                baseline_mask=baseline_mask,
-                exact_one_groups=exact_one_groups,
-                guarded_rows=guarded_rows,
-                pending_relations=pending_relations,
-                global_candidates=global_candidates,
-                families=families,
-                family_owners=family_owners,
-            )
+            self.facts.plan([e for e, _ in snapshot], self.policy, eager=self.eager, **context)
             if preprocess
             else None
         )
@@ -79,9 +55,3 @@ class Session:
             self.active = False
         self.pending.clear()
         return plan
-
-    def mode(self, eager, emitter):
-        self.check()
-        if eager and not self.eager:
-            self.flush(emitter)
-        self.eager = bool(eager)

@@ -4,9 +4,16 @@ from itertools import product
 from operator import eq, ge, gt, le, lt, ne
 
 from ..compilation.circuit import ExactCircuit
-from ..expressions import Clause, PBExpr, _deferred_constant_constraint, _ensure_model
-from ..variables import IntVar
-from .common import _group, _integer_items, _defer_global
+from ..expressions import (
+    Clause,
+    ClauseGroup,
+    PBExpr,
+    _BooleanComposition,
+    _deferred_constant_constraint,
+    _ensure_model,
+)
+from ..variables import IntVar, _selected_bounds
+from .common import _flatten, _group, _integer_items, _defer_global, _post_selected_bounds
 from .table import table
 from ..compilation.presolve.native_metadata import GlobalFacts
 
@@ -117,6 +124,7 @@ def _defined_value(model, defined, cases):
         model.__iand__((PBExpr.from_item(out) == value).only_if(guard))
     if not total:
         model.__iand__((PBExpr.from_item(out) == 0).only_if(~defined))
+    _post_selected_bounds(model, [value for _, value in cases] + [0] * (not total), out)
     return out
 
 
@@ -385,13 +393,25 @@ def nd_element(model, array, indices):
                         ),
                     ),
                 )
-            return _defer_global(
-                model,
-                lambda: _group(
+
+            def relation():
+                base = _group(
                     model, [defined, *((v == rhs).only_if(index == i) for i, v in entries)]
-                ),
-                facts=GlobalFacts(rows, relations),
-            )
+                )
+
+                bounds = ClauseGroup(
+                    model, _selected_bounds(model, [v for _, v in entries], "==", rhs)
+                )
+                return _BooleanComposition(
+                    model,
+                    lambda: _flatten(model, [base, bounds]),
+                    lambda: _flatten(model, [~base]),
+                    iff_builder=lambda flag: _flatten(
+                        model, [base.iff(flag), bounds.only_if(flag)]
+                    ),
+                )
+
+            return _defer_global(model, relation, facts=GlobalFacts(rows, relations))
 
         # A constant lookup is an extensional relation. The coordinate
         # columns themselves enforce definedness, including under negation.

@@ -111,5 +111,6 @@ def test_narrow_large_addition_stays_small(equality):
 def test_direct_addition_cost_matches_emitted_clauses(nx, ny, nz, bound):
     model = Model()
     x, y, z = model.int("x", 0, nx), model.int("y", 0, ny), model.int("z", 0, nz)
-    result = _EncoderDispatch._compile_trivariate_int_pairwise_leq(model, x, y, z, bound - nz)
+    with model._compilation_context():
+        result = _EncoderDispatch._compile_trivariate_int_pairwise_leq(model, x, y, z, bound - nz)
     assert _integer_sum.direct_addition_clause_count(nx, ny, nz, bound) == len(result)

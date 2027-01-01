@@ -40,6 +40,17 @@ def test_declaration_and_decode_do_not_materialize_threshold_literals(monkeypatc
     assert calls == [5, 5]
 
 
+def test_order_comparisons_reuse_thresholds_without_caching_constant_queries():
+    m = Model()
+    m.set_integer_binary_threshold(None)
+    x = m.int("x", -2, 2)
+    assert (x < 1) is (x <= 0) is ~(x >= 1) is ~(x > 0)
+    for k in range(3, 1003):
+        assert (x < k) is (x > -k)
+    assert not x._cmp_cache
+    assert len(x._threshold_lits._cache) == 1
+
+
 def test_threshold_names_are_private_to_the_integer():
     model = Model()
     before = model.bool("before")

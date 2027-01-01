@@ -6,7 +6,6 @@ from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, _BooleanComposition
 from .all_different import _supported_intervals, _intersections, _intersects_values, filter_domains
 from .common import (
-    _and_indicator,
     _defined,
     _excluded,
     _flatten,
@@ -109,29 +108,21 @@ def _lower_inverse(model, forward, reverse):
             if len(row) > 1:
                 channels.append((forward[i] == j, reverse[j] == i))
 
-    required = []
-    for sources, domains in ((forward, supported), (reverse, transpose)):
-        for x, kept in zip(sources, domains):
-            if len(kept) == 1:
-                if x.lb != x.ub:
-                    required.append(x == kept[0])
-                continue
-            if x.lb < kept[0]:
-                required.append(x >= kept[0])
-            if x.ub > kept[-1]:
-                required.append(x <= kept[-1])
-            for a, b in zip(kept, kept[1:]):
-                required.extend(~(x == v) for v in range(a + 1, b))
+    # Reuse the channel literals to require a supported choice on each
+    # side. Unsupported gaps can be much wider than the support itself.
+    required = [
+        Clause(model, [x == v for v in kept])
+        for sources, domains in ((forward, supported), (reverse, transpose))
+        for x, kept in zip(sources, domains)
+        if len(kept) < x.ub - x.lb + 1
+    ]
 
     def positive():
-        parts = list(required)
-        for chosen, match in channels:
-            parts.extend((Clause(model, [~chosen, match]), Clause(model, [chosen, ~match])))
-        return _flatten(model, parts)
+        return _flatten(model, [*required, *(a.iff(b) for a, b in channels)])
 
     def violation():
         # A channel fails exactly when the two selections disagree.
-        bad = [~lit for lit in required]
+        bad = [~_defined(model, clause) for clause in required]
         with ExactCircuit(model, shared=True) as circuit:
             for a, b in channels:
                 mismatch = circuit.xor2(a, b)
@@ -288,46 +279,34 @@ def _lower_all_equal_except(model, items, excluded_values):
             iff_builder=lambda flag: (count() <= 1).iff(flag),
         )
 
-    if len(items) >= 5 and all(x._binary_primary and x.lb == items[0].lb for x in items):
-
-        def anchor(flag=None):
-            # A violation has both an included match and an included mismatch.
-            representative = model.int(
-                model._reserve_name(None), items[0].lb, max(x.ub for x in items)
-            )
-            matches, differences = [], []
-            for x in items:
-                same = _defined(model, x == representative)
-                included = ~_excluded(model, x, excluded_values)
-                matches.append(_and_indicator(model, included, same))
-                differences.append(_and_indicator(model, included, ~same))
-            guard = [] if flag is None else [flag]
-            parts = [Clause(model, guard + matches), Clause(model, guard + differences)]
-            if flag is not None:
-                parts.extend(Clause(model, [~flag, ~d]) for d in differences)
-            return ClauseGroup(model, parts)
-
-        return _BooleanComposition(model, positive, anchor, iff_builder=anchor)
-
-    def negative():
-        witnesses = []
-        included = [
-            ~_excluded(model, x, excluded_values)
-            if _intersects_values(ordered, x.lb, x.ub)
-            else None
+    def exact(flag=None):
+        # The representative is the first included value. Fixed inputs then
+        # determine every mismatch, instead of leaving a representative to guess.
+        representative = model.int(
+            model._reserve_name(None), min(x.lb for x in items), max(x.ub for x in items)
+        )
+        omissions = [
+            _intersects_values(ordered, x.lb, x.ub) and _excluded(model, x, excluded_values)
             for x in items
         ]
-        for i, x in enumerate(items):
-            for j in range(i + 1, len(items)):
-                different = _defined(model, x != items[j])
-                left, right = included[i], included[j]
-                if left is not None and right is not None:
-                    different = _defined(model, left & right & different)
-                elif left is not None or right is not None:
-                    different = _and_indicator(
-                        model, left if left is not None else right, different
-                    )
-                witnesses.append(different)
-        return _flatten(model, [Clause(model, witnesses)])
+        matches = [_defined(model, x == representative) for x in items]
+        parts, differences = [], []
+        earlier = False
+        with ExactCircuit(model, shared=True) as circuit:
+            for omitted, same in zip(omissions, matches):
+                included = True if omitted is False else ~omitted
+                if earlier is not True:
+                    first = (omitted, earlier, same)
+                    parts.append(Clause(model, [lit for lit in first if lit is not False]))
+                if earlier is not False:
+                    difference = circuit.and2(included, ~same)
+                    differences.append(difference)
+                    if earlier is not True:
+                        parts.append(Clause(model, [~difference, earlier]))
+                earlier = circuit.or2(earlier, included)
+        parts.append(Clause(model, differences if flag is None else [flag, *differences]))
+        if flag is not None:
+            parts.extend(Clause(model, [~flag, ~d]) for d in differences)
+        return ClauseGroup(model, parts)
 
-    return _BooleanComposition(model, positive, negative)
+    return _BooleanComposition(model, positive, exact, iff_builder=exact)

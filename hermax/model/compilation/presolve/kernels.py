@@ -9,7 +9,7 @@ from math import gcd
 from functools import partial
 from heapq import heappush, heappop
 from collections import defaultdict, deque, OrderedDict
-from itertools import chain, islice
+from itertools import islice
 
 
 class Exhausted(Exception):
@@ -577,44 +577,20 @@ def permutation_support(terms, domains, values, rhs, tick):
     return zip(ids, supported)
 
 
-def order_implied(orders, source, target, offset, overlay=None):
-    """Native direct/first-eight two-hop implication, with a sparse overlay.
-
-    Entries store lower offsets; overlay values are already at least as
-    strong as their committed counterparts. Keep original insertion order.
-    """
-    overlay = {} if overlay is None else overlay
-    old, new = orders.get(source, {}), overlay.get(source, {})
-    direct = new.get(target, old.get(target))
-    if direct is not None and direct >= offset:
+def order_implied(orders, source, target, offset):
+    """Direct or first-eight two-hop implication over stored lower offsets."""
+    row = orders.get(source, {})
+    if row.get(target, offset - 1) >= offset:
         return True
-    neighbors = chain(old, (i for i in new if i not in old)) if new else old
-    for mid in islice(neighbors, 8):
-        tail = overlay.get(mid, {}).get(target, orders.get(mid, {}).get(target))
-        if tail is not None and new.get(mid, old.get(mid)) + tail >= offset:
-            return True
-    return False
+    return any(
+        target in orders.get(mid, ()) and lower + orders[mid][target] >= offset
+        for mid, lower in islice(row.items(), 8)
+    )
 
 
 def record_order(orders, source, target, offset):
     row = orders.setdefault(source, {})
     row[target] = max(offset, row.get(target, offset))
-
-
-def order_mask(orders, edges):
-    """Retained-witness selection without mutating committed order facts."""
-    overlay = {}
-    keep = []
-    for e in edges:
-        if e is None:
-            keep.append(True)
-            continue
-        source, target, offset = e
-        take = not order_implied(orders, source, target, offset, overlay)
-        keep.append(take)
-        if take:
-            record_order(overlay, source, target, offset)
-    return tuple(keep)
 
 
 def components(graph, reverse, excluded=-1):
@@ -847,13 +823,15 @@ def filter_domains(domains):
     supported = list(domains)
     for i, kept in zip(small, narrow):
         supported[i] = kept
-    required = set(required)
     if required:
         for i, domain in enumerate(domains):
-            if len(domain) >= n and any(value in domain for value in required):
-                kept = [value for value in domain if value not in required]
-                if len(kept) != len(domain):
-                    supported[i] = kept
+            if len(domain) < n:
+                continue
+            if isinstance(domain, range) and not any(v in domain for v in required):
+                continue
+            kept = [v for v in domain if v not in required]
+            if len(kept) != len(domain):
+                supported[i] = kept
     return supported
 
 
@@ -898,7 +876,7 @@ def language_support(language, domains, tick):
     frontier = {language.start}
     layers = []
     for d, layer in zip(domains, language.layers):
-        tick(1 + len(layer) * (1 + len(d.vals or ())))
+        tick(1 + len(layer) * (1 + len(d.vals or ()).bit_length()))
         edges = tuple((a, v, b) for a, v, b in layer if a in frontier and d.contains(v))
         if not edges:
             return None
@@ -914,7 +892,7 @@ def language_bounds(language, weights, tick, domains=None):
     frontier = {language.start: (0, 0)}
     for k, (a, layer) in enumerate(zip(weights, language.layers)):
         d = None if domains is None else domains[k]
-        tick(1 + len(layer) * (1 + len(d.vals or ()) if d is not None else 1))
+        tick(1 + len(layer) * (1 + len(d.vals or ()).bit_length() if d is not None else 1))
         next_bounds = {}
         for u, v, w in layer:
             if u not in frontier or d is not None and not d.contains(v):

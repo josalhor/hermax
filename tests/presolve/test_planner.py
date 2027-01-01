@@ -2,7 +2,7 @@
 
 import unittest
 
-from test_arithmetic import Domain, Row, eq
+from test_arithmetic import ask, Domain, Row, eq
 from _presolve_test_target.planner import Entry, Facts, Policy
 from _presolve_test_target.session import Session
 from _presolve_test_target.kernels import Budget, Cardinality
@@ -19,10 +19,10 @@ class PlannerTests(unittest.TestCase):
         self.assertFalse(plan.conflict)
         self.assertTrue(plan.keep[1])
         self.assertEqual(tuple(facts.domains), before)
-        self.assertEqual(facts.ask(hard.row), "UNKNOWN")
+        self.assertEqual(ask(facts, hard.row), "UNKNOWN")
         facts.commit(plan)
-        self.assertEqual(facts.ask(hard.row), "TRUE")
-        self.assertEqual(facts.ask(scoped.row), "FALSE")
+        self.assertEqual(ask(facts, hard.row), "TRUE")
+        self.assertEqual(ask(facts, scoped.row), "FALSE")
         with self.assertRaises(RuntimeError):
             facts.commit(plan)
 
@@ -35,13 +35,13 @@ class PlannerTests(unittest.TestCase):
         seen = []
 
         def emit(plan, payloads):
-            self.assertEqual(facts.ask(entry.row), "UNKNOWN")
+            self.assertEqual(ask(facts, entry.row), "UNKNOWN")
             self.assertEqual(payloads, ("payload",))
             seen.append(plan)
 
         session.flush(emit)
         self.assertEqual(len(seen), 1)
-        self.assertEqual(facts.ask(entry.row), "TRUE")
+        self.assertEqual(ask(facts, entry.row), "TRUE")
         self.assertIsNone(session.flush(emit))
         session.post(Entry(eq({x: 1}, 1)), None)
 
@@ -53,7 +53,7 @@ class PlannerTests(unittest.TestCase):
         self.assertTrue(session.poisoned)
         with self.assertRaises(RuntimeError):
             session.flush(emit)
-        self.assertEqual(facts.ask(eq({x: 1}, 1)), "UNKNOWN")
+        self.assertEqual(ask(facts, eq({x: 1}, 1)), "UNKNOWN")
 
     def test_plan_is_bound_to_its_fact_database(self):
         a, b = Facts(), Facts()
@@ -164,7 +164,7 @@ class PlannerTests(unittest.TestCase):
         self.assertFalse(plan.conflict)
         self.assertEqual(plan.keep, (True,))
         facts.commit(plan)
-        self.assertEqual(facts.ask(row), "TRUE")
+        self.assertEqual(ask(facts, row), "TRUE")
 
 
 if __name__ == "__main__":

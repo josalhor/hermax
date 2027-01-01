@@ -19,8 +19,18 @@ from ..expressions import (
 )
 from ..variables import IntVar
 from ..compilation.circuit import ExactCircuit
+from .nonlinear import product
 from .ordering import _order_indicator as _order_indicator
-from .common import _defined, _flatten, _group, _integer_items, _physical_value, _defer_global
+from .common import (
+    _and_indicator,
+    _constant_value,
+    _defined,
+    _flatten,
+    _group,
+    _integer_items,
+    _physical_value,
+    _defer_global,
+)
 from ..compilation.presolve.native_metadata import GlobalFacts
 
 
@@ -380,8 +390,6 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
             self.backend = "task" if self._variable_events else "time"
         self._positive = self._negative = None
         self._point_loads = {}
-        self._products = {}
-        self._demand_products = {}
 
     def _indicator(self, constraint, evaluate=None):
         m = self.model
@@ -393,42 +401,12 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
         m._register_literal_definition(result, constraint.iff(result))
         return result
 
-    def _constant_value(self, literal):
-        dimacs = self.model._lit_to_dimacs(literal)
-        for value, constant in self.model._const_lits.items():
-            constant_dimacs = self.model._lit_to_dimacs(constant)
-            if dimacs == constant_dimacs:
-                return value
-            if dimacs == -constant_dimacs:
-                return not value
-        return None
-
-    def _and(self, left, right):
-        m = self.model
-        a, b = m._lit_to_dimacs(left), m._lit_to_dimacs(right)
-        left_value, right_value = self._constant_value(left), self._constant_value(right)
-        if left_value is False:
-            return left
-        if right_value is False:
-            return right
-        if left_value is True:
-            return right
-        if right_value is True or a == b:
-            return left
-        if a == -b:
-            return m._get_bool_constant_literal(False)
-        key = tuple(sorted((a, b)))
-        if key not in self._products:
-            self._products[key] = self._indicator(
-                left & right, lambda result: result[left] and result[right]
-            )
-        return self._products[key]
-
     def _load(self, time):
         key = ("var", id(time)) if isinstance(time, IntVar) else ("time", time)
         if key in self._point_loads:
             return self._point_loads[key]
-        m, terms = self.model, []
+        m = self.model
+        terms = []
         for (start, duration, demand), present, end in zip(self.jobs, self.presence, self.ends):
             if start is time and (duration if isinstance(duration, int) else duration.lb) > 0:
                 if present is True:
@@ -443,7 +421,7 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
             elif end is not None and isinstance(duration, IntVar):
                 begins = self._indicator(start <= time)
                 ends = self._indicator(end > time)
-                active = self._and(begins, ends)
+                active = _and_indicator(m, begins, ends)
             elif isinstance(time, int) and isinstance(duration, int):
                 active = start.in_range(time - duration + 1, time)
             else:
@@ -456,9 +434,9 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
                     lambda result, s=start, d=duration: result[s] + _value(result, d)
                     > _value(result, time),
                 )
-                active = self._and(begins, ends)
+                active = _and_indicator(m, begins, ends)
             if present is not True:
-                active = self._and(present, active)
+                active = _and_indicator(m, present, active)
             if isinstance(demand, int):
                 terms.append(demand * active)
             else:
@@ -474,18 +452,10 @@ class _VariableCumulativeEncoding(_CumulativeEncoding):
 
     def _demand_contribution(self, demand, active):
         m = self.model
-        constant = self._constant_value(active)
+        constant = _constant_value(m, active)
         if constant is not None:
             return demand if constant else 0
-        key = (id(demand), m._lit_to_dimacs(active))
-        if key not in self._demand_products:
-            product = m.int(m._reserve_name(None), min(0, demand.lb), max(0, demand.ub))
-            # These definitions are total, including for negative input values.
-            # Nonnegativity belongs to the cumulative condition, not here.
-            m &= (product == demand).only_if(active)
-            m &= (product == 0).only_if(~active)
-            self._demand_products[key] = product
-        return self._demand_products[key]
+        return product(m, active, demand)
 
     def positive_parts(self, *, pairwise_only=False):
         if self._positive is None:
@@ -748,39 +718,36 @@ def _pairwise_no_overlap(model, tasks):
             continue
         jobs.append((start, duration, present, end))
 
-    for i, (start, duration, present, end) in enumerate(jobs):
-        for other, width, active, finish in jobs[i + 1 :]:
-            if (
-                start.ub + duration.ub <= other.lb
-                or other.ub + width.ub <= start.lb
-                or isinstance(present, Literal)
-                and active is ~present
-            ):
+    windows = [(start, duration.ub, None) for start, duration, _, _ in jobs]
+    for i, j in _overlapping_job_pairs(windows):
+        start, duration, present, end = jobs[i]
+        other, width, active, finish = jobs[j]
+        if isinstance(present, Literal) and active is ~present:
+            continue
+        choices = [~flag for flag in (present, active) if flag is not True]
+        for left, length, right, stop in (
+            (start, duration, other, end),
+            (other, width, start, finish),
+        ):
+            if length.lb <= 0:
+                choices.append(length == 0)
+            if left.lb + max(1, length.lb) > right.ub:
                 continue
-            choices = [~flag for flag in (present, active) if flag is not True]
-            for left, length, right, stop in (
-                (start, duration, other, end),
-                (other, width, start, finish),
-            ):
-                if length.lb <= 0:
-                    choices.append(length == 0)
-                if left.lb + max(1, length.lb) > right.ub:
-                    continue
-                if length.lb == length.ub:
-                    direction = _order_indicator(model, left, right, length.lb)
-                elif stop is not None:
-                    direction = _order_indicator(model, stop, right)
-                else:
-                    # The exact precedence is independent of the resource or
-                    # presence guard that consumes it.
-                    key = ("task_end_order", _Identity(left), _Identity(length), _Identity(right))
-                    direction = model.canonical_internal_bool(
-                        key, definition=lambda flag: (left + length <= right).iff(flag)
-                    )
-                if direction is True:
-                    break
-                if direction is not False:
-                    choices.append(direction)
+            if length.lb == length.ub:
+                direction = _order_indicator(model, left, right, length.lb)
+            elif stop is not None:
+                direction = _order_indicator(model, stop, right)
             else:
-                parts.append(Clause(model, choices))
+                # The exact precedence is independent of the resource or
+                # presence guard that consumes it.
+                key = ("task_end_order", _Identity(left), _Identity(length), _Identity(right))
+                direction = model.canonical_internal_bool(
+                    key, definition=lambda flag: (left + length <= right).iff(flag)
+                )
+            if direction is True:
+                break
+            if direction is not False:
+                choices.append(direction)
+        else:
+            parts.append(Clause(model, choices))
     return _group(model, parts)

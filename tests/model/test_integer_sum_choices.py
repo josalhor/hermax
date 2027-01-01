@@ -98,6 +98,20 @@ def test_direct_counter_respects_budget():
     assert choices.direct_clause_count([31] * 8, 2, "==", 1000) == 128
 
 
+def test_direct_clauses_stop_at_determined_suffixes():
+    class Chain(tuple):
+        visits = 0
+
+        def __len__(self):
+            Chain.visits += 1
+            return super().__len__()
+
+    rows = [Chain((i,)) for i in range(1, 257)]
+    assert list(choices._direct_clauses(rows, 0, "<=")) == [(-i,) for i in range(1, 257)]
+    assert Chain.visits < 10 * len(rows)
+    assert list(choices._direct_clauses(rows, 255, "<=")) == [tuple(range(-1, -257, -1))]
+
+
 def test_clause_cap_and_score_tiebreak():
     widths, bound = [3] * 3, 4
     direct = choices.direct_clause_count(widths, bound, "==", 1000)
@@ -162,7 +176,7 @@ def test_tree_allocations_avoid_incremental_backend_ids():
 
 def test_small_boundary_counts_match_enumeration_and_saturation(monkeypatch):
     monkeypatch.setattr(choices.limits, "STATE_LIMIT", 0)
-    for size in (2, 3):
+    for size in (2, 3, 4):
         for widths in itertools.product(range(6), repeat=size):
             counts = [0] * (sum(widths) + 1)
             for values in itertools.product(*(range(w + 1) for w in widths)):

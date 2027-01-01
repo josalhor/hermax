@@ -16,3 +16,20 @@ def test_intset_contains_intvar_edge_branches():
     b1 = s2.contains(x2)
     assert b1 is s2.contains(2)
     assert s2.contains(x2) is b1
+
+
+def test_contains_only_visits_values_in_the_physical_domain():
+    class IndexedUniverse(tuple):
+        def __iter__(self):
+            raise AssertionError("scanned the entire universe")
+
+    m = Model()
+    s = m.int_set("s", values=range(0, 1000, 2))
+    s.universe = IndexedUniverse(s.universe)
+    x = m.int("x", -10, 1010)
+    member = s.contains(x)
+    m &= x >= 497
+    m &= x <= 499
+    m &= member
+    result = m.solve()
+    assert result.ok and result[x] == 498 and result[s.contains(498)]

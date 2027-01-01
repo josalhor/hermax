@@ -2322,6 +2322,11 @@ def _coerce_pb_comparison_operand(value) -> PBExpr | None:
     return None
 
 
+# ``a op b`` is ``b reversed(op) a``, and ``-a reversed(op) -b``.
+_REVERSED_COMPARISONS = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+_NEGATED_COMPARISONS = {"==": "!=", "!=": "==", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
+
+
 def _compare_pb_operands(lhs, op: str, rhs):
     """Build a PB comparison when both operands have a PB representation."""
     if isinstance(lhs, MaxExpr) and type(rhs) is int:
@@ -2343,8 +2348,7 @@ def _compare_pb_operands(lhs, op: str, rhs):
         if isinstance(rhs, PartialInt) or (
             isinstance(lhs, IntVar) and isinstance(rhs, _IndexedInt)
         ):
-            reverse = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
-            return _INTEGER_COMPARISONS[reverse[op]](rhs, lhs)
+            return _INTEGER_COMPARISONS[_REVERSED_COMPARISONS[op]](rhs, lhs)
     if lhs_expr is None or rhs_expr is None:
         return NotImplemented
     model = _ensure_same_model(lhs_expr, rhs_expr)

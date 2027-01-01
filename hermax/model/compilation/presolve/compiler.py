@@ -2,9 +2,8 @@
 
 from collections import defaultdict, Counter
 from .planner import Policy, Entry, Row, Domain, edge
-from .ladder import Ladder, order_rows
 from .session import Session
-from .kernels import comparison_bounds, combine_terms, order_mask, activity, covers_bounds
+from .kernels import comparison_bounds, combine_terms, activity, covers_bounds
 from .semantic import Representations, Predicate, equality_bounds, compact_function, forbidden_runs
 from ...expressions import (
     PBConstraint,
@@ -27,7 +26,6 @@ from .ordered_forbidden import recognize, encode
 from . import reification_sharing
 from ..circuit import ExactCircuit
 from .queries import simplify_affine, substitute_rows
-from hermax.internal.operation_cache import _Identity
 
 
 # Production policy is fixed. Eager and batch scheduling use the same passes.
@@ -48,7 +46,7 @@ class SemanticCompiler:
         self.enabled = True
         self.owners = {}
         self.objects = {}
-        self.ladders = {}
+        self.ladders = set()
         self.last = None
         self.emitting = False
         self.representations = Representations(self.session.facts)
@@ -58,7 +56,6 @@ class SemanticCompiler:
         self.integer_ids = set()
         self.bool_ids = {}
         self.coverage = Counter()
-        self._allocation_stats = Counter()
         self.dirty_families = set()
         self._registered_encodings = set()
 
@@ -69,10 +66,6 @@ class SemanticCompiler:
     def check(self):
         self.session.check()
 
-    @staticmethod
-    def bindings():
-        return PBConstraint, ClauseGroup, IntVar, ThresholdLiterals, hard_ladder_order
-
     def _atom(self, key, obj, d):
         if key in self.owners:
             return self.owners[key]
@@ -81,27 +74,13 @@ class SemanticCompiler:
         self.objects[i] = obj
         return i
 
-    def _baseline_mask(self, model, identity=None):
-        """Replicate native first-eight two-hop policy without modifying it."""
-        if identity is None:
-            identity = _Identity
-
-        def native(entry):
-            if entry.order:
-                u, v, w = edge(entry.row)
-                return identity(self.objects[v]), identity(self.objects[u]), -w
-
-        return order_mask(
-            model._structure_facts._ladder_orders, (native(e) for e, _ in self.session.pending)
-        )
-
     def register_predicate(self, x, kind, value, dim):
         # Called at the exact definition producer, not at arbitrary model use.
         if x._is_view:
             return
         self.pred_meta.setdefault((int(dim), kind), (x, int(value)))
 
-    def _integer(self, x, ThresholdLiterals):
+    def _integer(self, x):
         existing = self.owners.get(("int", id(x)))
         if existing is None:
             i = self._atom(("int", id(x)), x, Domain(x.lb, x.ub))
@@ -118,7 +97,7 @@ class SemanticCompiler:
         if not x._binary_primary and (x.lb == x.ub or isinstance(bits, ThresholdLiterals)):
             if x.lb < x.ub and len(bits) != x.ub - x.lb:
                 raise RuntimeError("unexpected ladder shape")
-            self.ladders[i] = Ladder(x.lb, x.ub, 0 if x.lb == x.ub else bits.start)
+            self.ladders.add(i)
         self._registered_encodings.add(i)
         return i
 
@@ -127,10 +106,10 @@ class SemanticCompiler:
         self.bool_ids[i] = abs(dim)
         return i
 
-    def _pred(self, m, dim, IntVar, ThresholdLiterals, *, prefer_eq=True):
+    def _pred(self, m, dim):
         # Signed equality endpoints may alias a negative threshold. Check both signs.
         eqmap = getattr(m, "_intvar_eq_owner_by_litid", {})
-        for kind in ("eq", "ge") if prefer_eq else ("ge", "eq"):
+        for kind in ("eq", "ge"):
             for sd in (dim, -dim):
                 got = self.pred_meta.get((sd, kind))
                 if got is None and kind == "eq":
@@ -154,12 +133,12 @@ class SemanticCompiler:
                     continue
                 if self.active and ("int", id(x)) not in self.owners:
                     continue
-                i = self._integer(x, ThresholdLiterals)
+                i = self._integer(x)
                 p = Predicate(i, kind, k, sd)
                 return p, 1 if dim == sd else -1
         return None
 
-    def _terms(self, m, c, IntVar, *, allow_conditions=False, allow_disequality=False):
+    def _terms(self, m, c, *, allow_conditions=False, allow_disequality=False):
         # Preserve the existing operand validation boundary. Only immutable plain
         # integer and Boolean terms are accepted. Views/nonlinear objects stay old.
 
@@ -176,14 +155,14 @@ class SemanticCompiler:
             return [(a, m._lit_to_dimacs(lit)) for a, lit in bt], it, constant
         return None
 
-    def _row(self, m, bt, it, c, op, IntVar, ThresholdLiterals):
+    def _row(self, m, bt, it, c, op):
         groups = defaultdict(list)
         a = []
         linear = defaultdict(int)
         for w, x in it:
-            linear[self._integer(x, ThresholdLiterals)] += w
+            linear[self._integer(x)] += w
         for w, dim in bt:
-            pinfo = self._pred(m, dim, IntVar, ThresholdLiterals)
+            pinfo = self._pred(m, dim)
             if pinfo is None:
                 i = self._bool(dim)
                 if dim < 0:
@@ -251,10 +230,8 @@ class SemanticCompiler:
         a.extend((i, w) for i, w in linear.items() if w)
         return Row.make(a, *comparison_bounds(op, -c))
 
-    def _guarded_entry(self, m, c, bindings, terms=None):
+    def _guarded_entry(self, m, c, terms=None):
         """Capture a positive hard implication without learning its consequent."""
-
-        PBConstraint, _, IntVar, ThresholdLiterals, _ = bindings
 
         def plain(x):
             return type(x) is IntVar and not x._is_view and x._model is m
@@ -265,13 +242,13 @@ class SemanticCompiler:
             and c._op in ("==", "<=", ">=", "<", ">")
         ):
             if terms is None:
-                terms = self._terms(m, c, IntVar, allow_conditions=True)
+                terms = self._terms(m, c, allow_conditions=True)
             if terms is None:
                 return None
             bt, it, constant = terms
             if bt or not 1 <= len(it) <= 2:
                 return None
-            row = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
+            row = self._row(m, bt, it, constant, c._op)
             dim = m._lit_to_dimacs(c._conditions[0])
         elif type(c) is Clause and len(c.dimacs) == 2:
             # A signed binary clause is itself an implication. Trust only
@@ -287,7 +264,7 @@ class SemanticCompiler:
                 x, value = got
                 if not plain(x):
                     continue
-                i = self._integer(x, ThresholdLiterals)
+                i = self._integer(x)
                 row = Row.make([(i, 1)], value, value)
                 dim = -other
                 break
@@ -332,17 +309,16 @@ class SemanticCompiler:
             conditions=tuple(literal(g) for g in c._conditions),
         )
 
-    def _scoped_entry(self, m, c, bindings, terms=None):
+    def _scoped_entry(self, m, c, terms=None):
         """Schedule a supported scoped affine descriptor, but never learn it as hard."""
-        PBConstraint, _, IntVar, _, _ = bindings
         if not isinstance(c, PBConstraint) or not (c._conditions or c._op == "!="):
             return None
         if terms is None:
-            terms = self._terms(m, c, IntVar, allow_conditions=True, allow_disequality=True)
+            terms = self._terms(m, c, allow_conditions=True, allow_disequality=True)
         if terms is None or not terms[1]:
             return None
         if self.session.policy.guarded_partitions:
-            entry = self._guarded_entry(m, c, bindings, terms)
+            entry = self._guarded_entry(m, c, terms)
             if entry is not None:
                 return entry
         return Entry(Row.make(()), hard=False, label="scoped_affine")
@@ -424,20 +400,17 @@ class SemanticCompiler:
         else:
             return False
         self._post(m, Entry(Row.make(()), hard=False, label="native_opaque"), payload)
-        self.coverage["opaque_postings"] += 1
         return True
 
     def _post(self, m, entry, payload):
         self.session.eager = bool(m._auto_commit_pb)
         self.session.post(entry, payload)
 
-    def capture(self, m, c, bindings=None):
+    def capture(self, m, c):
         self.check()
         if self.active:
             return False
 
-        b = bindings or self.bindings()
-        PBConstraint, _, IntVar, ThresholdLiterals, hard_order = b
         if isinstance(c, (PBConstraint, DeferredClauseGroup)) and c._compiled is not None:
             return self._capture_opaque(m, c)
         if not self.enabled:
@@ -464,7 +437,7 @@ class SemanticCompiler:
             dim = m._lit_to_dimacs(c)
             if not any((sd, kind) in self.pred_meta for sd in (dim, -dim) for kind in ("ge", "eq")):
                 return self._capture_opaque(m, c)
-            info = self._pred(m, dim, IntVar, ThresholdLiterals)
+            info = self._pred(m, dim)
             if info is not None:
                 p, sign = info
                 x = self.objects[p.owner]
@@ -483,7 +456,6 @@ class SemanticCompiler:
                     else:
                         entry = Entry(Row.make(()), hard=False, label="lazy_scalar")
                     self._post(m, entry, Clause._from_dimacs_trusted(m, (dim,)))
-                    self.coverage["lazy_scalar_postings"] += 1
                     return True
             return self._capture_opaque(m, c)
         if type(c) is SemanticComparison:
@@ -497,18 +469,17 @@ class SemanticCompiler:
             pending = []
             for part in parts:
                 part = self._snapshot_pb(part)
-                entry = self._scoped_entry(m, part, b)
+                entry = self._scoped_entry(m, part)
                 if entry is None:
                     return self._capture_opaque(m, c)
                 pending.append((entry, part))
             for entry, part in pending:
                 self._post(m, entry, part)
-            self.coverage["reified_postings"] += 1
             return True
 
         if not isinstance(c, PBConstraint):
             if type(c) is SemanticGlobal and c._compiled is None and c._negative is not None:
-                rows = tuple(self._global_rows(m, c, b))
+                rows = tuple(self._global_rows(m, c))
                 for row in rows:
                     self._post(m, Entry(row, label="native_global_affine"), None)
                 self._post(
@@ -516,13 +487,11 @@ class SemanticCompiler:
                     Entry(Row.make(()), hard=False, label="native_global", global_rows=rows),
                     _snapshot_formula(c),
                 )
-                self.coverage["deferred_globals"] += 1
                 return True
             if self.session.policy.guarded_partitions:
-                entry = self._guarded_entry(m, c, b)
+                entry = self._guarded_entry(m, c)
                 if entry is not None:
                     self._post(m, entry, _snapshot_formula(c))
-                    self.coverage["guarded_postings"] += 1
                     return True
             return self._capture_opaque(m, c)
 
@@ -533,7 +502,7 @@ class SemanticCompiler:
             if bound is not None:
                 source, limit = bound
                 if not source._is_view:
-                    i = self._integer(source, ThresholdLiterals)
+                    i = self._integer(source)
                     self._post(
                         m, Entry(Row.make([(i, 1)], -limit, limit), label="absolute_upper"), c
                     )
@@ -542,30 +511,25 @@ class SemanticCompiler:
         # Validate before snapshotting unsupported operands. The ordinary
         # compiler remains the authority for those shapes and their errors.
         if c._conditions or c._op == "!=":
-            t = self._terms(m, c, IntVar, allow_conditions=True, allow_disequality=True)
+            t = self._terms(m, c, allow_conditions=True, allow_disequality=True)
             if t is None or not t[1]:
                 return self._capture_opaque(m, c)
             c = self._snapshot_pb(c)
-            entry = self._scoped_entry(m, c, b, t)
+            entry = self._scoped_entry(m, c, t)
             if entry is None:
                 return False
             self._post(m, entry, c)
-            self.coverage["scoped_postings"] += 1
-            if entry.guard is not None:
-                self.coverage["guarded_postings"] += 1
             return True
-        t = self._terms(m, c, IntVar)
+        t = self._terms(m, c)
         if t is None:
             return self._capture_opaque(m, c)
         bt, it, constant = t
         # Keep pure Boolean PB/Card on the existing shared normalized queue.
-        if not it and not any(
-            self._pred(m, d, IntVar, ThresholdLiterals) is not None for _, d in bt
-        ):
+        if not it and not any(self._pred(m, d) is not None for _, d in bt):
             return self._capture_opaque(m, c)
         c = self._snapshot_pb(c)
-        r = self._row(m, bt, it, constant, c._op, IntVar, ThresholdLiterals)
-        h = hard_order(c)
+        r = self._row(m, bt, it, constant, c._op)
+        h = hard_ladder_order(c)
         order = h is not None and edge(r) is not None and all(i in self.ladders for i, _ in r.a)
         if order:
             u, v, w = edge(r)
@@ -573,21 +537,17 @@ class SemanticCompiler:
             if self.objects[v] is not left or self.objects[u] is not right or w != -offset:
                 return False
         self._post(m, Entry(r, order=order), c)
-        self.coverage["semantic_postings"] += 1
         return True
 
-    def observe_unit(self, m, c, bindings=None, literal_type=None):
+    def observe_unit(self, m, c):
         if self.active or not self.enabled:
             return
-        if literal_type is None:
-            literal_type = Literal
-        if not isinstance(c, literal_type):
+        if not isinstance(c, Literal):
             return
-        _, _, IntVar, ThresholdLiterals, _ = bindings or self.bindings()
         d = m._lit_to_dimacs(c)
         i = self._bool(d)
         self.session.facts.record_bound(i, lo=int(d > 0), hi=int(d > 0))
-        z = self._pred(m, d, IntVar, ThresholdLiterals)
+        z = self._pred(m, d)
         if z is None:
             return
         p, s = z
@@ -605,47 +565,30 @@ class SemanticCompiler:
                 keep = [x for x in vals if x != p.value]
                 f.record_domain(p.owner, Domain.finite(keep) if keep else None)
 
-    def _global_rows(self, m, c, bindings):
+    def _global_rows(self, m, c):
         if type(c) is not SemanticGlobal:
             return
-        _, _, IntVar, ThresholdLiterals, _ = bindings
         for comparison in c.facts().rows:
-            terms = self._terms(m, comparison, IntVar)
+            terms = self._terms(m, comparison)
             if terms is not None:
-                yield self._row(m, *terms, comparison._op, IntVar, ThresholdLiterals)
+                yield self._row(m, *terms, comparison._op)
 
-    def _global_relations(self, m, c, bindings):
+    def _global_relations(self, m, c):
         if type(c) is not SemanticGlobal:
             return
-        _, _, IntVar, ThresholdLiterals, _ = bindings
         for items, tuples in c.facts().relations:
             if items and all(type(x) is IntVar and not x._is_view and x._model is m for x in items):
-                yield tuple(self._integer(x, ThresholdLiterals) for x in items), tuples
+                yield tuple(self._integer(x) for x in items), tuples
 
-    def _count_relations(self, relations):
-        for _, tuples in relations:
-            kind = (
-                "distinct"
-                if tuples is None
-                else "tables"
-                if isinstance(tuples, tuple)
-                else type(tuples).__name__.lower()
-            )
-            self.coverage["committed_" + kind] += 1
-
-    def observe_post(self, m, c, bindings=None):
+    def observe_post(self, m, c):
         if self.enabled and not self.active:
-            bindings = bindings or self.bindings()
             facts = self.session.facts
-            for row in self._global_rows(m, c, bindings):
+            for row in self._global_rows(m, c):
                 facts.record_committed(row)
-            relations = tuple(self._global_relations(m, c, bindings))
-            for members, tuples in relations:
+            for members, tuples in self._global_relations(m, c):
                 facts.record_relation(members, tuples)
-            self._count_relations(relations)
 
-    def _shadow_pending(self, m, bindings):
-        _, _, IntVar, ThresholdLiterals, _ = bindings
+    def _shadow_pending(self, m):
         # Read the normalized queue, do not emit or reorder it. Only permanent
         # unguarded hard entries; a soft PB has a relaxation guard.
         out = []
@@ -670,20 +613,16 @@ class SemanticCompiler:
                 [],
                 -b,
                 op,
-                IntVar,
-                ThresholdLiterals,
             )
             out.append((Entry(r, label="native_deferred_pb"), None))
-        self.coverage["shadow_pb_rows"] += len(out)
         return out
 
-    def _factor_ordered_exclusions(self, m, bindings):
+    def _factor_ordered_exclusions(self, m):
         """Recognize complete families before native disequality lowering."""
 
         pending = self.session.pending
         if len(pending) < 25 or len(pending) > 10000:
             return [], 0
-        PBConstraint, _, IntVar, _, _ = bindings
         orders, disequalities = [], []
         for pos, (entry, payload) in enumerate(pending):
             if entry.hard:
@@ -700,7 +639,7 @@ class SemanticCompiler:
                 or payload._compiled is not None
             ):
                 continue
-            terms = self._terms(m, payload, IntVar, allow_disequality=True)
+            terms = self._terms(m, payload, allow_disequality=True)
             if terms is None:
                 continue
             bt, it, constant = terms
@@ -736,7 +675,7 @@ class SemanticCompiler:
             count += len(family.positions)
         return replaced, count
 
-    def _share_affine_reifications(self, m, bindings, replaced):
+    def _share_affine_reifications(self, m, replaced):
         """Share only complete, unguarded hard definitions in the pending batch.
 
         Entries remain as semantic facts: the retained witness and indicator
@@ -747,7 +686,6 @@ class SemanticCompiler:
         pending = self.session.pending
         if not 4 <= len(pending) <= 10000:
             return 0
-        PBConstraint, _, IntVar, _, _ = bindings
 
         def descriptors():
             for entry, payload in pending:
@@ -762,9 +700,7 @@ class SemanticCompiler:
                 ):
                     yield None
                     continue
-                terms = self._terms(
-                    m, payload, IntVar, allow_conditions=True, allow_disequality=True
-                )
+                terms = self._terms(m, payload, allow_conditions=True, allow_disequality=True)
                 if terms is None:
                     yield None
                     continue
@@ -787,15 +723,14 @@ class SemanticCompiler:
                 pending[index] = (old[0], replacement)
         return len(plan)
 
-    def flush(self, m, *, route=True, bindings=None, identity=None):
+    def flush(self, m, *, route=True):
         self.check()
         if self.active:
             return
-        b = bindings or self.bindings()
         n = len(self.session.pending)
         if not self.enabled:
             try:
-                self._flush_native(m, route=route, bindings=b, identity=identity)
+                self._flush_native(m, route=route)
             finally:
                 self.representations.reset_budget()
             self.last = {"preprocessing_disabled": 1}
@@ -806,8 +741,8 @@ class SemanticCompiler:
             # that stage succeeds, rather than poisoning a semantic session
             # which has not emitted anything.
             try:
-                shadows = self._shadow_pending(m, b)
-                self._flush_native(m, route=route, bindings=b, identity=identity)
+                shadows = self._shadow_pending(m)
+                self._flush_native(m, route=route)
                 for entry, _ in shadows:
                     self.session.facts.record_committed(entry.row)
             finally:
@@ -823,22 +758,14 @@ class SemanticCompiler:
         factored = shared = 0
         try:
             if not self.session.eager:
-                replaced, factored = self._factor_ordered_exclusions(m, b)
-                shared = self._share_affine_reifications(m, b, replaced)
-            self.session.pending.extend(self._shadow_pending(m, b))
-            guarded_stats = dict(
-                affine_batch_work=0,
-                conservation_rows=0,
-                conservation_work=0,
-                demand_projection_work=0,
-                gated_product_work=0,
-                conditional_product_work=0,
-            )
+                replaced, factored = self._factor_ordered_exclusions(m)
+                shared = self._share_affine_reifications(m, replaced)
+            self.session.pending.extend(self._shadow_pending(m))
             demand_counts = Counter()
             pending_intake = None
             if not self.session.eager and self.session.policy.guarded_partitions:
                 pending_intake = GuardedBatch()
-                rows, scopes, guarded_stats, demand_counts = derive_guarded_rows(
+                rows, scopes, demand_counts = derive_guarded_rows(
                     (entry for entry, _ in self.session.pending),
                     self.session.facts.declared,
                     self.integer_ids,
@@ -879,9 +806,7 @@ class SemanticCompiler:
             for i in sorted(self.dirty_families):
                 self.representations.partition(i, self.families[i])
             self.dirty_families.clear()
-            eos = ()
-            guarded = ()
-            selection = None
+            eos = guarded = ()
             if self.session.policy.guarded_partitions:
 
                 def groups_for(guard):
@@ -908,7 +833,7 @@ class SemanticCompiler:
             candidates = []
             for k, c in globals_at:
                 rows = self.session.pending[k][0].global_rows
-                rs = tuple(self._global_relations(m, c, b))
+                rs = tuple(self._global_relations(m, c))
                 facts = c.facts()
                 if rows or rs:
                     exact = (
@@ -920,8 +845,6 @@ class SemanticCompiler:
             p = self._flush_native(
                 m,
                 route=route,
-                bindings=b,
-                identity=identity,
                 exact_one_groups=eos,
                 guarded_rows=guarded,
                 global_candidates=candidates,
@@ -935,35 +858,18 @@ class SemanticCompiler:
         finally:
             self.representations.reset_budget()
         if p is not None:
-            if not p.conflict:
-                self._count_relations(p.relations)
-            if selection is not None:
-                self.last.update(
-                    guarded_selection_work=selection.work,
-                    guarded_selection_exhausted=int(selection.exhausted),
-                    guarded_groups=len(selection.groups),
-                    guarded_rows=len(selection.rows),
-                )
-            self.last.update(guarded_stats)
-            self.last.update(
-                ordered_exclusions_factored=factored, affine_reifications_shared=shared
-            )
             self.coverage.update(demand_counts)
-            self.last.update(demand_counts)
             self.coverage["ordered_exclusions_factored"] += factored
             self.coverage["affine_reifications_shared"] += shared
-            self.last.update(self._allocation_stats)
-            self._allocation_stats.clear()
         return p
 
-    def _factor_guarded_equalities(self, m, plan, payloads, bindings):
+    def _factor_guarded_equalities(self, m, plan, payloads):
         """Factor repeated exact consequences after planning, before encoding.
 
         Keep original semantic premises. The OR definition is emitted only
         inside the enforcement transaction, never during speculative planning.
         """
 
-        PBConstraint, _, _, _, _ = bindings
         if self.session.eager or len(payloads) < 16:
             return payloads
         rows = defaultdict(dict)
@@ -1012,8 +918,6 @@ class SemanticCompiler:
         model,
         *,
         route=True,
-        bindings=None,
-        identity=None,
         exact_one_groups=(),
         guarded_rows=(),
         global_candidates=(),
@@ -1024,8 +928,6 @@ class SemanticCompiler:
         if not self.session.pending:
             model._deferred_pb.commit(model, route=route)
             return
-        bindings = bindings or self.bindings()
-        _, ClauseGroup, _, _, _ = bindings
         hard0, soft0 = len(model._hard), len(model._soft_store.rows)
 
         def raw(rows):
@@ -1046,21 +948,32 @@ class SemanticCompiler:
                     raw(((),))
                 else:
                     self._select_integer_encodings(model, plan)
-                    payloads = self._factor_guarded_equalities(model, plan, payloads, bindings)
-                    payloads = self._compact_payloads(model, plan, payloads, bindings)
+                    payloads = self._factor_guarded_equalities(model, plan, payloads)
+                    payloads = self._compact_payloads(model, plan, payloads)
                     for i, d in sorted(plan.clipped.items()):
-                        raw(tuple(self.ladders[i].bounds(d)))
+                        x = self.objects[i]._physical_integer()
+                        if d.lo > x.lb:
+                            model._post_hard_now(x >= d.lo)
+                        if d.hi < x.ub:
+                            model._post_hard_now(x <= d.hi)
                     for take, e, c in zip(plan.keep, plan.entries, payloads):
                         if c is None:
                             continue
                         if not take:
                             if not e.order:
-                                self._realize_dropped(model, c, bindings)
+                                self._realize_dropped(model, c)
                             continue
                         if e.order and plan.clipped:
-                            raw(order_rows(e.row, self.ladders, plan.clipped))
+                            u, v, w = edge(e.row)
+                            x, y = (self.objects[i]._physical_integer() for i in (v, u))
+                            if model._structure_facts.implies_ladder_order(x, y, -w):
+                                continue
+                            domains = plan.clipped.get(v, x), plan.clipped.get(u, y)
+                            model._post_hard_now(
+                                x._ladder_order_implications(y, w, domains=domains)
+                            )
                         else:
-                            self._post_payload(model, e, c, bindings)
+                            self._post_payload(model, e, c)
                 # Existing normalized PB queue retains sorting, structural fact
                 # handling, and encoding caches. It must commit before publishing
                 # semantic facts, even if a retained row entered that queue.
@@ -1079,7 +992,6 @@ class SemanticCompiler:
 
         plan = self.session.flush(
             emit,
-            baseline_mask=self._baseline_mask(model, identity) if self.enabled else None,
             preprocess=self.enabled,
             exact_one_groups=exact_one_groups,
             guarded_rows=guarded_rows,
@@ -1116,7 +1028,7 @@ class SemanticCompiler:
             return expr <= row.hi
         raise ValueError("expected equality or one-sided arithmetic row")
 
-    def _post_payload(self, m, entry, payload, bindings):
+    def _post_payload(self, m, entry, payload):
         """One local rewrite at emission, using declared domains only.
 
         Never use plan.narrowed: its proofs may rely on the very assertion
@@ -1124,7 +1036,6 @@ class SemanticCompiler:
         Soft/inspected formulas, Boolean terms and derived views stay native.
         """
 
-        PBConstraint, ClauseGroup, IntVar, _, _ = bindings
         if (
             entry.order
             or not isinstance(payload, PBConstraint)
@@ -1133,7 +1044,7 @@ class SemanticCompiler:
             or not 1 <= len(payload._lhs.int_terms) + len(payload._rhs.int_terms) <= 32
         ):
             return m._post_hard_now(payload)
-        terms = self._terms(m, payload, IntVar, allow_conditions=True, allow_disequality=True)
+        terms = self._terms(m, payload, allow_conditions=True, allow_disequality=True)
         if terms is None:
             return m._post_hard_now(payload)
         _, integers, constant = terms
@@ -1159,10 +1070,9 @@ class SemanticCompiler:
         m._post_hard_now(reduced)
         self.coverage["local_affine_clipped"] += 1
 
-    def _substitute_payloads(self, m, plan, payloads, bindings):
+    def _substitute_payloads(self, m, plan, payloads):
         """Keep exact equality witnesses; replace only pure integer assertions."""
 
-        PBConstraint, _, _, _, _ = bindings
         if self.session.eager:
             return payloads
         rows = [
@@ -1197,7 +1107,7 @@ class SemanticCompiler:
             self.coverage["affine_substitutions"] += 1
         return out
 
-    def _compact_payloads(self, m, plan, payloads, bindings):
+    def _compact_payloads(self, m, plan, payloads):
         """Restrict a primary domain once, then cofactor its weighted functions.
 
         The original hard conjunction implies every selected restriction.
@@ -1205,8 +1115,7 @@ class SemanticCompiler:
         unlike using inferred bounds to delete the premises themselves.
         """
 
-        PBConstraint, _, _, _, _ = bindings
-        payloads = self._substitute_payloads(m, plan, payloads, bindings)
+        payloads = self._substitute_payloads(m, plan, payloads)
         if self.session.eager or not plan.narrowed:
             return payloads
         # Only actual holes in an order-encoded primary domain. Reuse its
@@ -1301,23 +1210,21 @@ class SemanticCompiler:
         alone can narrow an integer. A selected representation never changes.
         """
         facts = self.session.facts
-        selected = removed = 0
+        removed = 0
         # Iterate only narrowed atoms, not every variable in the model.
         for i, d in sorted(plan.narrowed.items()):
             if i not in self.integer_ids:
                 continue
             x = self.objects[i]
             if x._select_compact_encoding(d.lo, d.hi):
-                selected += 1
                 removed += (facts.declared[i].hi - facts.declared[i].lo) - (d.hi - d.lo)
-        if selected:
-            self._allocation_stats.update(compact_integers=selected, compact_span_removed=removed)
+        if removed:
+            plan.stats["compact_span_removed"] = removed
 
-    def _realize_dropped(self, m, c, bindings):
+    def _realize_dropped(self, m, c):
         if isinstance(c, Clause):
             m._ensure_deferred_defs_in_group((c.dimacs,))
             return
-        _, _, IntVar, _, _ = bindings
-        t = self._terms(m, c, IntVar)
+        t = self._terms(m, c)
         if t is not None and t[0]:
             m._ensure_deferred_defs_in_group((tuple(d for _, d in t[0]),))

@@ -14,7 +14,6 @@ from .queries import (
     interval_bounds,
     classify,
     project_equalities,
-    prune_affine,
     prune_inequalities,
     subsume_globals,
 )
@@ -22,8 +21,6 @@ from .guarded import GuardedIndex, GuardedRow, AnalysisPolicy, infer as infer_ad
 from .kernels import (
     Incidence,
     Budget,
-    order_mask,
-    record_order,
     difference_edges,
     order_window,
     topo_order,
@@ -45,11 +42,7 @@ class Policy:
     algebra: bool = False
     finite: bool = False
     projection: bool = False
-    # Semantic graph deletion on binary/mixed variables is opt-in. Unlike direct
-    # ladder implication paths, it is not guaranteed to preserve unit propagation.
-    semantic_graph: bool = False
     clip_orders: bool = True
-    prune_affine: bool = False  # optional, semantic redundancy (not general UP guarantee)
     prune_inequalities: bool = False  # retained-witness deletion, lazy batches only
     # Eager mode uses the same planner, but does not rescan large connected graphs.
     eager_history_rows: int = 16
@@ -136,7 +129,7 @@ def unit_cost(declared, clipped):
     return Cost(n, n, int(bool(n)))
 
 
-def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
+def reduce_graph(entries, prior, *, budget=150_000):
     """Append-only retained witnesses; no circular deletion and no domain assumptions.
 
     Prior rows are already enforced. For a DAG, consider nearer destinations first,
@@ -151,7 +144,7 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
     work = 0
 
     def eligible(e):
-        return e.hard and (e.order or allow_semantic) and edge(e.row) is not None
+        return e.hard and e.order and edge(e.row) is not None
 
     for k, e in enumerate(entries):
         if eligible(e):
@@ -164,7 +157,7 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
             previous.append((u, v, w))
             vertices.update((u, v))
     if not pairs:
-        return tuple(keep), 0, False
+        return tuple(keep)
     top, _ = topo_order(previous + [p[:3] for p in pairs], vertices)
     rank = {} if top is None else {v: i for i, v in enumerate(top)}
     adj = defaultdict(dict)
@@ -203,22 +196,7 @@ def reduce_graph(entries, prior, *, allow_semantic=False, budget=150_000):
             keep[k] = False
         else:
             adj[u][v] = min(adj[u].get(v, w), w)
-    return tuple(keep), work, exhausted
-
-
-def legacy_selection(entries, prior=()):
-    """Native two-hop cost baseline, expressed in the same offset coordinates."""
-
-    def native(e):
-        if e.hard and e.order and (ed := edge(e.row)) is not None:
-            u, v, w = ed
-            return v, u, -w
-
-    orders = {}
-    for e in prior:
-        if (ed := native(e)) is not None:
-            record_order(orders, *ed)
-    return order_mask(orders, map(native, entries))
+    return tuple(keep)
 
 
 class Facts:
@@ -419,7 +397,6 @@ class Facts:
         policy=Policy(),
         *,
         eager=False,
-        baseline_mask=None,
         exact_one_groups=(),
         guarded_rows=(),
         pending_relations=(),
@@ -435,7 +412,7 @@ class Facts:
             )
         )
 
-        def finish(keep, narrowed, clipped, conflict, stats, derived=()):
+        def finish(keep, narrowed, clipped, conflict, derived=()):
             return Plan(
                 self._scope,
                 self.epoch,
@@ -444,7 +421,7 @@ class Facts:
                 MappingProxyType(narrowed),
                 MappingProxyType(clipped),
                 conflict,
-                stats,
+                dict(stats),
                 derived,
                 pending_relations,
             )
@@ -454,7 +431,7 @@ class Facts:
         # Unsupported or scoped rows cannot be learned. They are always retained.
         hard = [e for e in es if e.hard]
         if self.inconsistent:
-            return finish(keep, {}, {}, True, {"prior_conflict": 1})
+            return finish(keep, {}, {}, True)
         work = policy.eager_work if eager else policy.work
         has_guarded = bool(policy.guarded_partitions and guarded_rows)
         terms = sum(len(e.row.a) + 1 for e in hard)
@@ -478,24 +455,13 @@ class Facts:
                         if answer == "TRUE":
                             mask[k] = False
                         elif answer in ("FALSE", "INCONSISTENT"):
-                            return finish(
-                                keep,
-                                {},
-                                {},
-                                True,
-                                dict(skipped_large=1, inequality_work=meter.work),
-                            )
+                            return finish(keep, {}, {}, True)
                 keep = tuple(mask)
-            return finish(
-                keep,
-                {},
-                {},
-                False,
-                dict(skipped_large=1, removed=len(es) - sum(keep), inequality_work=meter.work),
-            )
+            stats["inequality_work"] = meter.work
+            return finish(keep, {}, {}, False)
         removed = set()
         if global_candidates and not eager and work:
-            cp, arithmetic, used = subsume_globals(
+            cp, arithmetic, _ = subsume_globals(
                 global_candidates,
                 self._relations,
                 min(work // 8, 20000),
@@ -505,9 +471,7 @@ class Facts:
             removed.update(cp)
             removed.update(arithmetic)
             keep = tuple(k not in removed for k in range(len(es)))
-            stats.update(
-                global_subsumed=len(cp), global_affine_removed=len(arithmetic), structural_work=used
-            )
+            stats.update(global_subsumed=len(cp), global_affine_removed=len(arithmetic))
         atoms = {i for e in hard for i, _ in e.row.a}
         if has_guarded:
             atoms.update(i for g in guarded_rows for i, _ in g.row.a)
@@ -528,23 +492,19 @@ class Facts:
                     if i in seen or i in self._relation_incidence or i in self.incidence
                 )
                 seen.update(members)
-            stats["relation_seed_work"] = budget.work
         if not atoms and not hard and not has_guarded:
-            return finish(keep, {}, {}, False, dict(stats, skipped_large=0))
-        hist, relations, atoms, hwork, relwork = self._connected(
+            return finish(keep, {}, {}, False)
+        hist, relations, atoms, _, _ = self._connected(
             atoms,
             policy.eager_history_rows if eager else policy.history_rows,
             min(policy.max_terms - terms, policy.eager_work if eager else policy.max_terms),
             min(policy.max_terms, work // 4) if policy.finite else 0,
             pending_relations if policy.finite else (),
         )
-        stats.update(history_rows=len(hist), history_work=hwork)
-        if policy.finite and work:
-            stats["relation_work"] = relwork
         ids = sorted(atoms)
         ren = {v: i for i, v in enumerate(ids)}
         if len(ids) > policy.max_terms:
-            return finish(keep, {}, {}, False, {"skipped_large": 1})
+            return finish(keep, {}, {}, False)
 
         ds = [self.domains[i] for i in ids]
         rows = [e.row.remap(ren) for e in hist + hard]
@@ -552,9 +512,9 @@ class Facts:
         # DAG closure avoids slow repeated tightening. General cyclic closure is bounded.
         meter = Budget(work)
         gd, bad = DifferenceGraph(ds, graph, meter).bounds(dag_only=True)
-        gw = stats["dag_work"] = meter.work
+        gw = meter.work
         if bad:
-            return finish(keep, {}, {}, True, dict(stats))
+            return finish(keep, {}, {}, True)
         if gd is not None:
             ds = gd
         en = Engine(
@@ -564,7 +524,6 @@ class Facts:
             graph=gd is None and bool(graph),
             algebra=policy.algebra,
             finite=policy.finite,
-            congruence=True,
         )
         for r in rows:
             en.learn(r)
@@ -572,7 +531,7 @@ class Facts:
             en.add_relation((ren[i] for i in members), tuples)
         derived = []
         if policy.projection and work:
-            p, ps = project_equalities(
+            p, _ = project_equalities(
                 rows, (ren[i] for i in ids if i in self.internal), work_limit=work // 2
             )
             for r, _ in p:
@@ -589,24 +548,18 @@ class Facts:
                     graph=False,
                     algebra=True,
                     finite=policy.finite,
-                    congruence=True,
                     eq_support=128,
                 )
                 for r, _ in p:
                     pe.learn(r.remap(pm))
                 pe.saturate()
-                stats["projection_inference_work"] = pe.work
                 if pe.conflict:
-                    return finish(keep, {}, {}, True, dict(stats))
+                    return finish(keep, {}, {}, True)
                 for i, d in zip(pi, pe.d):
                     en.set_domain(i, d.lo, d.hi, d.vals, why="projected equality")
-            stats["projection_rows"] = len(p)
-            stats["projection_work"] = ps["work"]
         en.saturate()
-        stats["inference_work"] = en.work
-        stats["budget_exhausted"] = int(en.exhausted)
         if en.conflict:
-            return finish(keep, {}, {}, True, dict(stats))
+            return finish(keep, {}, {}, True)
         narrowed = {i: d for i, d in zip(ids, en.d) if d != self.domains[i]}
         if has_guarded and work:
             # All selected guard and row IDs are in the compact batch support.
@@ -630,11 +583,10 @@ class Facts:
                 eos=eos,
                 guarded=guarded,
                 policy=AnalysisPolicy(
-                    work=min(work // 2, 100_000), partitions=True, cover=False, lattice=lattice
+                    work=min(work // 2, 100_000), partitions=True, lattice=lattice
                 ),
             )
             stats.update({"analysis_" + k: v for k, v in analysis.stats.items()})
-            stats["analysis_conflict"] = int(analysis.conflict)
             # Guarded contradictions remain advisory until native provenance
             # is independently validated. Hard-row conflicts above are authoritative.
             if not analysis.conflict:
@@ -645,36 +597,19 @@ class Facts:
         if families and not eager and policy.finite:
             # Preserve the original pending-batch allowance. Optional history
             # discovery must never starve this pass of its own work budget.
-            if pending_relations:
-                meter = Budget(min(work // 8, 100000))
-                ok = occurrence_activity(
-                    es, pending_relations, families, self.declared, self.domains, narrowed, meter
-                )
-                stats["occurrence_activity_work"] = meter.work
-                if not ok:
-                    return finish(keep, {}, {}, True, dict(stats))
+            batches = [(pending_relations, min(work // 8, 100000))]
             if family_owners and self._has_counted_relations:
                 lookup = Budget(min(work // 32, 5000))
                 historical = tuple(
                     self._committed_occurrences(es, pending_relations, family_owners, lookup)
                 )
-                stats["occurrence_lookup_work"] = lookup.work
-                if historical:
-                    meter = Budget(min(work // 16, 30000))
-                    ok = occurrence_activity(
-                        es, historical, families, self.declared, self.domains, narrowed, meter
-                    )
-                    stats["occurrence_history_work"] = meter.work
-                    if not ok:
-                        return finish(keep, {}, {}, True, dict(stats))
-        stats["values_removed"] = sum(self.domains[i].size - d.size for i, d in narrowed.items())
-        # Baseline direct + two-hop order pruning is already in Hermax. We report
-        # a legacy cost-control for the order fragment, not just naive all-row cost.
-        keep, gwork, gex = reduce_graph(
-            es, hist, allow_semantic=policy.semantic_graph, budget=min(policy.graph_work, work)
-        )
-        stats["graph_work"] = gwork
-        stats["graph_exhausted"] = int(gex)
+                batches.append((historical, min(work // 16, 30000)))
+            for batch, allowance in batches:
+                if batch and not occurrence_activity(
+                    es, batch, families, self.declared, self.domains, narrowed, Budget(allowance)
+                ):
+                    return finish(keep, {}, {}, True)
+        keep = reduce_graph(es, hist, budget=min(policy.graph_work, work))
 
         # Cost clipping only for actual direct-order rows; do not lower or rewrite
         # generic rows. Units are mandatory when narrowed bounds are used in emission.
@@ -688,22 +623,6 @@ class Facts:
                     c += ladder_cost(e.row, domains)
             return c
 
-        legacy = legacy_selection(es, hist) if baseline_mask is None else tuple(baseline_mask)
-        if len(legacy) != len(es):
-            raise ValueError("bad baseline mask")
-        # History order above is incidence selection, not the native insertion
-        # order: exact native validation must compare actual baseline counts.
-        # For pure current batches (no history), this is exactly the legacy cost.
-        before = costs(tuple(True for _ in es), self.declared)
-        legacy_cost = costs(legacy, self.declared)
-        reduced = costs(keep, self.declared)
-        if not reduced.dominates(legacy_cost):
-            # Keep the safe legacy witness set if bounded graph search missed a path.
-            keep = legacy
-            reduced = legacy_cost
-        if policy.prune_affine and work:
-            keep, info = prune_affine(es, keep, hist, budget=min(work // 4, policy.graph_work))
-            stats.update(info)
         if policy.prune_inequalities and not eager and work:
             keep, info = prune_inequalities(
                 es,
@@ -715,7 +634,6 @@ class Facts:
             stats.update(info)
         if removed:
             keep = tuple(take and k not in removed for k, take in enumerate(keep))
-            reduced = costs(keep, self.declared)
         if policy.prune_inequalities and not eager and work:
             keep = tuple(
                 take
@@ -739,21 +657,11 @@ class Facts:
                 def __getitem__(_, i):
                     return trial.get(i, self.declared[i])
 
+            reduced = costs(keep, self.declared)
             candidate = costs(keep, Overlay()) + unit_cost(self.declared, trial)
             if candidate.dominates(reduced) and candidate != reduced:
                 clipped = trial
-                reduced = candidate
-        stats.update(
-            {
-                "removed": len(es) - sum(keep),
-                "order_raw_clauses": before.clauses,
-                "order_legacy_clauses": legacy_cost.clauses,
-                "order_final_clauses": reduced.clauses,
-                "order_final_literals": reduced.literals,
-                "clipped_atoms": len(clipped),
-            }
-        )
-        return finish(keep, narrowed, clipped, False, dict(stats), tuple(derived))
+        return finish(keep, narrowed, clipped, False, tuple(derived))
 
     def commit(self, plan):
         if plan.scope is not self._scope or plan.epoch != self.epoch:
@@ -773,9 +681,3 @@ class Facts:
             for members, spec in plan.relations:
                 self.record_relation(members, spec)
         self.epoch += 1
-
-    def ask(self, row):
-        """Cheap committed-only interval query. UNKNOWN is deliberately common."""
-        if self.inconsistent:
-            return "INCONSISTENT"
-        return classify(row, *interval_bounds(row.a, self.domains, self.ranges.get(row.a)))

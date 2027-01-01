@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ...expressions import (
+    _NEGATED_COMPARISONS,
     _ReifiableClauseGroup,
     _realized_group,
     _negated_formula,
@@ -91,16 +92,13 @@ class SemanticGlobal(_ReifiableClauseGroup):
         return self._preserve_deferred(super().iff(indicator))
 
 
-_NEGATE = {"==": "!=", "!=": "==", "<=": ">", "<": ">=", ">=": "<", ">": "<="}
-
-
 def plain_terms(comparison, model, IntVar, *, strict=False):
     """Extract signed integral terms without realizing any representation.
 
     Strict capture preserves foreign-owner errors; metadata recognition
     merely rejects the same unsupported shape. Raw multiplicity is retained.
     """
-    if comparison._op not in _NEGATE:
+    if comparison._op not in _NEGATED_COMPARISONS:
         return None
     bt, it, constant = [], [], 0
     for side, sign in ((comparison._lhs, 1), (comparison._rhs, -1)):
@@ -137,7 +135,7 @@ def plain_affine(comparison, IntVar):
 
 def opposite(comparison):
     """Complement the unguarded comparison, not its implication."""
-    return comparison._derive(_NEGATE[comparison._op])
+    return comparison._derive(_NEGATED_COMPARISONS[comparison._op])
 
 
 class SemanticComparison(_ReifiableClauseGroup):

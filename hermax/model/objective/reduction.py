@@ -5,10 +5,11 @@ its original cost, including future assumptions and objective reweighting.
 """
 
 from collections import defaultdict
+from itertools import islice
 from ..compilation.presolve.kernels import subtract_terms
 from ..expressions import PBExpr, Term
 from ..variables import IntVar
-from ..compilation.presolve.onehot_cost import shift_onehot_cost
+from ..compilation.presolve.rows import Row
 
 
 def shift_cost(coefficients, offset, equalities, *, work=30000):
@@ -228,7 +229,15 @@ def reduce_boolean_objective(model, expression):
             dim = model._lit_to_dimacs(term.literal)
             costs[dim] += term.coefficient
             literals[dim] = term.literal
-    reduced, offset, shifts = shift_onehot_cost(costs, expression.constant, groups.containing)
+    # A full exactly-one group is the equality sum(group) == 1. Its first
+    # member represents it; without that member nothing could be shifted.
+    incident = ((dim, group) for dim in costs for group in groups.containing(dim))
+    rows = (
+        Row(tuple((i, 1) for i in group), 1, 1)
+        for dim, group in islice(incident, 30000)
+        if group[0] == dim
+    )
+    reduced, offset, shifts = shift_cost(costs, expression.constant, rows)
     if not shifts:
         return expression
     model._semantic.coverage["objective_onehot_shifts"] += shifts

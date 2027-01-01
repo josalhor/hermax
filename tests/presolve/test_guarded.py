@@ -38,7 +38,7 @@ class GuardedTests(unittest.TestCase):
             [pending[-1].row],
             eos=selection.groups,
             guarded=selection.rows,
-            policy=AnalysisPolicy(cover=False, lattice=False),
+            policy=AnalysisPolicy(lattice=False),
         )
         self.assertFalse(result.conflict)
         self.assertGreater(result.stats.get("partition_blocks", 0), 0)

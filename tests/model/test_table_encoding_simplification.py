@@ -142,7 +142,8 @@ def test_table_reuses_unique_column_without_row_selectors(anchor):
     m &= m.table(items, allowed=rows)
     cnf = m.to_cnf()
     assert m._top_id() == top
-    assert len(cnf.clauses) - len(baseline.clauses) == 9
+    # Two columns each exclude two values and support the other two.
+    assert len(cnf.clauses) - len(baseline.clauses) == 9 + 2 * (2 + 2)
 
 
 @pytest.mark.parametrize("mode", ["post", "only_if", "implies", "iff"])

@@ -66,7 +66,7 @@ class DomainPartitionTests(unittest.TestCase):
                     rows,
                     eos=[guards],
                     guarded=[GuardedRow((g,), c[0]) for g, c in zip(guards, cases)],
-                    policy=AnalysisPolicy(work=cap, cover=False, lattice=False),
+                    policy=AnalysisPolicy(work=cap, lattice=False),
                 )
                 assert_sound(self, result.domains, result.conflict, good)
 

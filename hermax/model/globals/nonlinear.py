@@ -18,7 +18,7 @@ from ..expressions import (
 from ..variables import IntVar
 from ..integer.binary import compile_pb
 from ..compilation.circuit import ExactCircuit
-from .common import _defer_global, _group, _and_indicator
+from .common import _defer_global, _group, _and_indicator, _post_selected_bounds
 from ..compilation.presolve.native_metadata import SemanticGlobal, GlobalFacts
 
 
@@ -158,6 +158,7 @@ def _mask(model, control, source):
         return out
     model.__iand__((PBExpr.from_item(out) == source).only_if(control))
     model.__iand__((PBExpr.from_item(out) == 0).only_if(~control))
+    _post_selected_bounds(model, (source, 0), out)
     return out
 
 

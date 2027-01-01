@@ -3,7 +3,7 @@
 import unittest
 from itertools import product
 
-from test_arithmetic import Domain, Row
+from test_arithmetic import ask, Domain, Row
 from _presolve_test_target.guarded import (
     prepare_batch,
     derive_guarded_rows,
@@ -71,7 +71,7 @@ class SharedAffineBatchTests(unittest.TestCase):
         self.assertEqual(scopes, ((cutoff.row, (expected,)),))
         self.assertEqual((tuple(batch.hard), dict(batch.ranges), batch.copies), before)
         original = tuple(rows)
-        hard, scopes, stats, counts = derive_guarded_rows(
+        hard, scopes, counts = derive_guarded_rows(
             rows,
             domains,
             ints,
@@ -80,7 +80,6 @@ class SharedAffineBatchTests(unittest.TestCase):
             work=800000,
         )
         self.assertEqual(tuple(rows), original)
-        self.assertGreater(stats["affine_batch_work"], 0)
         self.assertTrue(all(r != expected for r, _ in hard))
         self.assertEqual(scopes, ((cutoff.row, (expected,)),))
         self.assertEqual(counts["conditional_product_cuts"], 1)
@@ -183,7 +182,7 @@ class SharedAffineBatchTests(unittest.TestCase):
             facts.record_committed(r)
         self.assertEqual(len(facts.rows), 1)
         self.assertEqual(facts.incidence[x], [0])
-        self.assertEqual(facts.ask(r), "TRUE")
+        self.assertEqual(ask(facts, r), "TRUE")
 
 
 if __name__ == "__main__":

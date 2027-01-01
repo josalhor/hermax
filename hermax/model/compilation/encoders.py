@@ -10,6 +10,7 @@ from .compiled_constraint import CompiledConstraint
 from hermax.encoder import _weighted_sum
 from hermax.encoder._cardinality_policy import reified_equality_lower_bound
 from ..integer.sum import compile_sum, compile_binary_sum, addition_encoding
+from ..integer.sum_choices import encode_direct
 from hermax.internal import _encoding_policy as policy
 from hermax.internal._clause_storage import ClauseStorage
 from .counting import (
@@ -51,9 +52,11 @@ from ..expressions import (
     _ensure_same_model,
     _ensure_same_model_pair_fast,
     _LazyIntExpr,
+    _REVERSED_COMPARISONS,
 )
 from ..variables import (
     IntVar,
+    _INTEGER_COMPARISONS,
     _BaseVector,
     _BaseDict,
     _BaseMatrixView,
@@ -375,22 +378,6 @@ class _EncoderDispatch:
     _extract_integer_sum_with_bools = staticmethod(extract_integer_sum)
 
     @staticmethod
-    def _flip_op_for_negative_scale(op: str) -> str:
-        if op == "<=":
-            return ">="
-        if op == "<":
-            return ">"
-        if op == ">=":
-            return "<="
-        if op == ">":
-            return "<"
-        if op == "==":
-            return "=="
-        if op == "!=":
-            return "!="
-        raise ValueError(f"Unsupported comparator {op!r}")
-
-    @staticmethod
     def _ceil_div(n: int, d: int) -> int:
         assert d > 0
         return -((-n) // d)
@@ -398,34 +385,15 @@ class _EncoderDispatch:
     @staticmethod
     def _int_cmp_constraint(x: IntVar, op: str, k: int) -> bool | Literal:
         if op == "==":
-            if k < x.lb or k > x.ub:
-                return False
-            return x == k
-        if op == "<=":
-            if k < x.lb:
-                return False
-            if k >= x.ub:
-                return True
-            return x <= k
-        if op == "<":
-            if k <= x.lb:
-                return False
-            if k > x.ub:
-                return True
-            return x < k
-        if op == ">=":
-            if k <= x.lb:
-                return True
-            if k > x.ub:
-                return False
-            return x >= k
-        if op == ">":
-            if k < x.lb:
-                return True
-            if k >= x.ub:
-                return False
-            return x > k
-        raise ValueError(f"Unsupported comparator {op!r}")
+            return x == k if x.lb <= k <= x.ub else False
+        if op not in ("<=", "<", ">=", ">"):
+            raise ValueError(f"Unsupported comparator {op!r}")
+        # Every order comparison is one threshold or its complement.
+        cut = k + (op in ("<=", ">"))
+        positive = op in (">=", ">")
+        if cut <= x.lb or cut > x.ub:
+            return (cut <= x.lb) == positive
+        return x >= cut if positive else x < cut
 
     _lit_implies = staticmethod(_append_implication)
 
@@ -568,7 +536,7 @@ class _EncoderDispatch:
         if op in (">=", ">") or (op == "==" and sum(c == -1 for _, c in items) == 2):
             items = [(v, -c) for v, c in items]
             target = -target
-            op = {">=": "<=", ">": "<", "==": "=="}[op]
+            op = _REVERSED_COMPARISONS[op]
         if op == "<":
             target -= 1
         positive = sorted((v for v, c in items if c == 1), key=lambda v: v.name)
@@ -646,32 +614,9 @@ class _EncoderDispatch:
     @staticmethod
     def _compile_addition_eq_direct(model, x, y, z, delta):
         """Encode addition with no auxiliaries, using minimal violating triples."""
-        rows = [list(variable._threshold_ids()) for variable in (x, y, z)]
-        # x_count + y_count - z_count == delta. Complement z so all
-        # three counts increase in the same direction.
-        rows[2] = [-lit for lit in reversed(rows[2])]
-        bound = delta + len(rows[2])
-        total = sum(map(len, rows))
-        clauses = []
-        for chains, limit in (
-            (rows, bound),
-            ([[-lit for lit in reversed(row)] for row in rows], total - bound),
-        ):
-            if limit < 0:
-                return ClauseGroup._from_dimacs_trusted(model, [[]])
-            if limit >= total:
-                continue
-            chains = sorted(chains, key=len)
-            a, b, c = map(len, chains)
-            # Each triple sums to limit+1: these are precisely the minimal
-            # violations of the bound. Count zero is constant true.
-            for i in range(a + 1):
-                for j in range(max(0, limit + 1 - i - c), min(b, limit + 1 - i) + 1):
-                    k = limit + 1 - i - j
-                    clauses.append(
-                        [-row[count - 1] for row, count in zip(chains, (i, j, k)) if count]
-                    )
-        return ClauseGroup._from_dimacs_trusted(model, clauses)
+        # Complement z so x_count + y_count - z_count == delta has positive ranks.
+        bound = delta + len(z._threshold_lits)
+        return encode_direct(model, (x, y, z), (1, 1, -1), bound, "==")
 
     @staticmethod
     def _normalize_bivariate_to_leq(
@@ -701,22 +646,10 @@ class _EncoderDispatch:
         branch is trivially true/false.
         """
         if b == 0:
-            return (
-                (0 <= rhs_val)
-                if op == "<="
-                else (0 < rhs_val)
-                if op == "<"
-                else (0 >= rhs_val)
-                if op == ">="
-                else (0 > rhs_val)
-                if op == ">"
-                else (0 == rhs_val)
-                if op == "=="
-                else (_ for _ in ()).throw(ValueError(f"Unsupported comparator {op!r}"))
-            )
+            return _INTEGER_COMPARISONS[op](0, rhs_val)
         if b < 0:
             return _EncoderDispatch._solve_bivariate_branch_on_second(
-                -b, _EncoderDispatch._flip_op_for_negative_scale(op), -rhs_val
+                -b, _REVERSED_COMPARISONS[op], -rhs_val
             )
 
         # b > 0
@@ -932,79 +865,39 @@ class _EncoderDispatch:
         return analyze_affine_side(model, expr).count
 
     @staticmethod
-    def _emit_sum_le_gated_conj(
+    def _required_count(size: int, comparison: str, bound: int) -> int:
+        """How many literals, complemented for ``<=``, a count bound requires."""
+        return size - bound if comparison == "<=" else bound
+
+    @staticmethod
+    def _emit_sum_gated_conj(
         clauses: list[Clause],
         model: "Model",
         left: bool | Literal,
         right: bool | Literal,
         lits: Sequence[Literal],
+        comparison: str,
         bound: int,
-        ge_cache: _CountOutputs | None,
-    ) -> _CountOutputs | None:
-        """Append CNF for ``(left and right) -> (sum(lits) <= bound)``."""
-        n = len(lits)
-        if bound >= n:
-            return ge_cache
-        if bound < 0:
-            _EncoderDispatch._lit_conj_implies(clauses, model, left, right, False)
-            return ge_cache
-        if bound == 0:
-            for lit in lits:
-                _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, [~lit])
-            return ge_cache
-        if bound == n - 1:
-            _EncoderDispatch._append_guarded_clause2(
-                clauses, model, left, right, [~lit for lit in lits]
-            )
-            return ge_cache
-        if ge_cache is None:
-            seq_clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(model, lits)
-            clauses.extend(seq_clauses)
-        ge_lit = ge_cache[bound + 1]
-        if isinstance(ge_lit, bool):
-            _EncoderDispatch._lit_conj_implies(clauses, model, left, right, not ge_lit)
+        outputs: _CountOutputs,
+    ) -> None:
+        """Append CNF for ``(left and right) -> (sum(lits) <=/>= bound)``."""
+        need = _EncoderDispatch._required_count(len(lits), comparison, bound)
+        upper = comparison == "<="
+        if need <= 0:
+            return
+        if 1 < need < len(lits):
+            output = outputs[bound + upper]
+            if upper:
+                output = _EncoderDispatch._negate_bool_or_lit(output)
+            _EncoderDispatch._lit_conj_implies(clauses, model, left, right, output)
+            return
+        signed = [~lit for lit in lits] if upper else list(lits)
+        if need > len(lits):
+            bodies = [[]]
         else:
-            _EncoderDispatch._lit_conj_implies(clauses, model, left, right, ~ge_lit)
-        return ge_cache
-
-    @staticmethod
-    def _emit_sum_ge_gated_conj(
-        clauses: list[Clause],
-        model: "Model",
-        left: bool | Literal,
-        right: bool | Literal,
-        lits: Sequence[Literal],
-        threshold: int,
-        ge_cache: _CountOutputs | None,
-    ) -> _CountOutputs | None:
-        """Append CNF for ``(left and right) -> (sum(lits) >= threshold)``."""
-        n = len(lits)
-        if threshold <= 0:
-            return ge_cache
-        if threshold > n:
-            _EncoderDispatch._lit_conj_implies(clauses, model, left, right, False)
-            return ge_cache
-        if threshold == n:
-            for lit in lits:
-                _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, [lit])
-            return ge_cache
-        if threshold == 1:
-            _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, list(lits))
-            return ge_cache
-        if ge_cache is None:
-            seq_clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(model, lits)
-            clauses.extend(seq_clauses)
-        ge_lit = ge_cache[threshold]
-        _EncoderDispatch._lit_conj_implies(clauses, model, left, right, ge_lit)
-        return ge_cache
-
-    @staticmethod
-    def _sum_le_bound_is_direct(n: int, bound: int) -> bool:
-        return bound >= n or bound < 0 or bound == 0 or bound == n - 1
-
-    @staticmethod
-    def _sum_ge_threshold_is_direct(n: int, threshold: int) -> bool:
-        return threshold <= 0 or threshold > n or threshold == n or threshold == 1
+            bodies = [[lit] for lit in signed] if need == len(lits) else [signed]
+        for body in bodies:
+            _EncoderDispatch._append_guarded_clause2(clauses, model, left, right, body)
 
     @staticmethod
     def _try_boolsum_bigm_fastpath(
@@ -1055,8 +948,7 @@ class _EncoderDispatch:
         result = compile_oriented(lhs, op, rhs)
         if result is not None:
             return result
-        swapped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}
-        return compile_oriented(rhs, swapped[op], lhs)
+        return compile_oriented(rhs, _REVERSED_COMPARISONS[op], lhs)
 
     @staticmethod
     def _try_integer_sum_bigm_fastpath(model, lhs, op, rhs):
@@ -1110,8 +1002,7 @@ class _EncoderDispatch:
         result = oriented(lhs, op, rhs)
         if result is not None:
             return result
-        flipped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}
-        return oriented(rhs, flipped[op], lhs)
+        return oriented(rhs, _REVERSED_COMPARISONS[op], lhs)
 
     @staticmethod
     def _int_boolsum_cuts(x, coefficient, bound, comparison, count):
@@ -1126,46 +1017,6 @@ class _EncoderDispatch:
                 x.lb + k if coefficient > 0 else x.ub - k,
             )
             yield condition, limit if comparison == "<=" else count - limit
-
-    @staticmethod
-    def _emit_int_boolsum_le_gated(
-        clauses: list[Clause],
-        model: "Model",
-        antecedent: bool | Literal,
-        x: IntVar,
-        a: int,
-        bool_lits: Sequence[Literal],
-        bound: int,
-        ge_cache: _CountOutputs | None,
-    ) -> _CountOutputs | None:
-        """Append CNF for ``antecedent -> (a*x + sum(bool_lits) <= bound)``."""
-        for cond, rhs_bound in _EncoderDispatch._int_boolsum_cuts(
-            x, a, bound, "<=", len(bool_lits)
-        ):
-            ge_cache = _EncoderDispatch._emit_sum_le_gated_conj(
-                clauses, model, antecedent, cond, bool_lits, rhs_bound, ge_cache
-            )
-        return ge_cache
-
-    @staticmethod
-    def _emit_int_boolsum_ge_gated(
-        clauses: list[Clause],
-        model: "Model",
-        antecedent: bool | Literal,
-        x: IntVar,
-        a: int,
-        bool_lits: Sequence[Literal],
-        bound: int,
-        ge_cache: _CountOutputs | None,
-    ) -> _CountOutputs | None:
-        """Append CNF for ``antecedent -> (a*x + sum(bool_lits) >= bound)``."""
-        for cond, rhs_threshold in _EncoderDispatch._int_boolsum_cuts(
-            x, a, bound, ">=", len(bool_lits)
-        ):
-            ge_cache = _EncoderDispatch._emit_sum_ge_gated_conj(
-                clauses, model, antecedent, cond, bool_lits, rhs_threshold, ge_cache
-            )
-        return ge_cache
 
     @staticmethod
     def _try_mixed_int_boolsum_bigm_fastpath(
@@ -1222,41 +1073,36 @@ class _EncoderDispatch:
                 ).only_if(gate)
 
             thresholds = set()
-            direct = (
-                _EncoderDispatch._sum_le_bound_is_direct
-                if cmp_op == "<="
-                else _EncoderDispatch._sum_ge_threshold_is_direct
-            )
             for bound in (b_false, b_true):
                 for _, cut in _EncoderDispatch._int_boolsum_cuts(
                     x, a, bound, cmp_op, len(bool_lits)
                 ):
-                    if not direct(len(bool_lits), cut):
-                        thresholds.add(cut + 1 if cmp_op == "<=" else cut)
+                    need = _EncoderDispatch._required_count(len(bool_lits), cmp_op, cut)
+                    if 1 < need < len(bool_lits):
+                        thresholds.add(cut + (cmp_op == "<="))
             cost = count_clause_upper(len(bool_lits), thresholds)
             if policy.exceeds_limits(clauses=cost):
                 return None
-            ge_cache: _CountOutputs | None
-            clauses, ge_cache = _EncoderDispatch._build_sequential_ge_counter(
+            clauses, outputs = _EncoderDispatch._build_sequential_ge_counter(
                 model,
                 bool_lits,
                 thresholds=thresholds,
                 shared=shared,
             )
-            if cmp_op == "<=":
-                emit = _EncoderDispatch._emit_int_boolsum_le_gated
-                true_tighter = b_true < b_false
-            else:
-                emit = _EncoderDispatch._emit_int_boolsum_ge_gated
-                true_tighter = b_true > b_false
+            true_tighter = b_true < b_false if cmp_op == "<=" else b_true > b_false
             # Both branches imply the looser bound. These enforcement cuts
             # refer only to inputs and exact, shared count thresholds.
             loose, tight = (b_false, b_true) if true_tighter else (b_true, b_false)
-            ge_cache = emit(clauses, model, True, x, a, bool_lits, loose, ge_cache)
+            branches = [(True, loose)]
             if loose != tight:
-                emit(
-                    clauses, model, lit if true_tighter else ~lit, x, a, bool_lits, tight, ge_cache
-                )
+                branches.append((lit if true_tighter else ~lit, tight))
+            for gate, bound in branches:
+                for condition, cut in _EncoderDispatch._int_boolsum_cuts(
+                    x, a, bound, cmp_op, len(bool_lits)
+                ):
+                    _EncoderDispatch._emit_sum_gated_conj(
+                        clauses, model, gate, condition, bool_lits, cmp_op, cut, outputs
+                    )
             return ClauseGroup(model, clauses)
 
         out = compile_oriented(lhs, op, rhs)
@@ -1266,8 +1112,7 @@ class _EncoderDispatch:
         # Swapped orientation:
         #   main <= affine  handled above
         #   main >= affine  <=> affine <= main
-        swapped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<"}
-        out = compile_oriented(rhs, swapped[op], lhs)
+        out = compile_oriented(rhs, _REVERSED_COMPARISONS[op], lhs)
         if out is not None:
             return out
         return None
@@ -1500,8 +1345,7 @@ class _EncoderDispatch:
         if right is not None:
             ritems, roff = right
             # sum OP int  <=>  int flip(OP) sum.
-            swapped = {"<=": ">=", "<": ">", ">=": "<=", ">": "<", "==": "=="}
-            out = try_orient(ritems, roff, lhs, swapped[op])
+            out = try_orient(ritems, roff, lhs, _REVERSED_COMPARISONS[op])
             if out is not None:
                 return out
 
@@ -1579,26 +1423,10 @@ class _EncoderDispatch:
         z: IntVar,
         c_target: int,
     ) -> ClauseGroup:
-        """Compile ``x + y - z <= c_target`` by pairwise threshold implications."""
-        if x.ub - x.lb > y.ub - y.lb:
-            x, y = y, x
-        nx = x.ub - x.lb
-        ny = y.ub - y.lb
-        nz = z.ub - z.lb
-        # Count upward in x/y and downward from z.ub.
+        """Compile ``x + y - z <= c_target`` by its minimal violating triples."""
+        # Complement z so x_count + y_count - z_count has positive ranks.
         bound = c_target - x.lb - y.lb + z.ub
-        clauses: list[Clause] = []
-        for i, remaining in affine_leq_cuts(nx, 1, ny + nz, 1, bound):
-            xi = _EncoderDispatch._int_cmp_constraint(x, ">=", x.lb + i)
-            for j, limit in affine_leq_cuts(ny, 1, nz, 1, remaining):
-                yj = _EncoderDispatch._int_cmp_constraint(y, ">=", y.lb + j)
-                zk = (
-                    False
-                    if limit < 0
-                    else _EncoderDispatch._int_cmp_constraint(z, ">=", z.ub - limit)
-                )
-                _EncoderDispatch._lit_conj_implies(clauses, model, xi, yj, zk)
-        return ClauseGroup(model, clauses)
+        return encode_direct(model, (x, y, z), (1, 1, -1), bound, "<=")
 
     @staticmethod
     def _compile_trivariate_int_merged_leq(

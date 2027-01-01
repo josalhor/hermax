@@ -145,13 +145,18 @@ def _partition_mux(circuit, x, sources, previous):
     if len(branches) != len(sources):
         return None
     pairs = tuple((circuit._dim(x == v), circuit._dim(branches[v])) for v in sorted(branches))
+    support = tuple(flag for _, flag in pairs)
+    if len(pairs) > 2:
+        # Detect that every remaining label is dead before the input is fixed.
+        edges = (circuit.and2(x == v, branches[v]) for v in sorted(branches))
+        support = tuple(circuit._dim(edge) for edge in edges if edge is not False)
 
     def rows(out):
         for selector, flag in pairs:
             yield -selector, -flag, out
             yield -selector, flag, -out
         # Propagate agreement even before the input selects a branch.
-        yield (-out, *(flag for _, flag in pairs))
+        yield (-out, *support)
         yield (out, *(-flag for _, flag in pairs))
 
     return circuit.define(("regular_mux", pairs), rows)
@@ -392,31 +397,13 @@ def mdd(model, items, transitions, start):
     transitions = tuple((a, v, b) for a, outgoing in edges.items() for v, b in outgoing.items())
     return _defer_global(
         model,
-        lambda: _lower_mdd(model, items, edges, levels, start, terminal),
+        # Build suffix signals: read the diagram from its terminal to its start.
+        lambda: _lower_regular(
+            model,
+            items[::-1],
+            frozenset((b, v, a) for a, v, b in transitions),
+            terminal,
+            frozenset((start,)),
+        ),
         facts=_automaton_facts(items, transitions, start, {terminal}),
     )
-
-
-def _lower_mdd(model, items, edges, levels, start, terminal):
-    items = tuple(map(_physical_value, items))
-    repeated = len({id(x) for x in items}) != len(items)
-    parts, signals = [], {}
-    for node, level in sorted(levels.items(), key=lambda p: p[1], reverse=True):
-        if node == terminal:
-            continue
-        item = items[level]
-        by_child = {}
-        for value, child in edges.get(node, {}).items():
-            if item.lb <= value <= item.ub:
-                by_child.setdefault(child, []).append(value)
-        terms = []
-        for child, labels in by_child.items():
-            matches = _matches(item, labels, repeated)
-            if child == terminal:
-                terms.append(_or_indicator(model, matches))
-            else:
-                with ExactCircuit(model, shared=True) as circuit:
-                    terms.append(_and_matching_labels(circuit, signals[child], matches))
-        signals[node] = _or_indicator(model, terms)
-    parts.append(signals[start])
-    return _group(model, parts)

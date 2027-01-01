@@ -1,6 +1,7 @@
 """Size-based alternatives to the general unit-coefficient integer sum circuit."""
 
 from dataclasses import dataclass
+from itertools import accumulate
 
 from hermax.internal import _encoding_policy as limits
 from hermax.internal._clause_storage import ClauseStorage
@@ -54,7 +55,12 @@ def _coefficient(widths, target, cap):
                 window += previous[value]
             if 0 <= value - width - 1 < len(previous):
                 window -= previous[value - width - 1]
-            counts.append(min(window, cap + 1))
+            # Extending with zeros preserves every partial assignment.
+            # The final counts (a convolution of uniform sequences) are
+            # nondecreasing through the midpoint, and value <= target <= total/2.
+            if window > cap:
+                return cap + 1
+            counts.append(window)
     return counts[target]
 
 
@@ -81,16 +87,21 @@ def _direct_clauses(rows, bound, comparator):
         if limit >= total:
             continue
         chains = sorted(chains, key=len)
-        capacity = [0] * (len(chains) + 1)
-        for i in range(len(chains) - 1, -1, -1):
-            capacity[i] = capacity[i + 1] + len(chains[i])
+        if limit + 1 == total:
+            yield tuple(-row[-1] for row in chains if row)
+            continue
+        capacity = list(accumulate(map(len, reversed(chains)), initial=0))
+        capacity.reverse()
         stack = [(0, limit + 1, ())]
         while stack:
             index, remaining, clause = stack.pop()
-            if index == len(chains):
+            if remaining == 0:
                 yield clause
                 continue
             row = chains[index]
+            if index + 1 == len(chains):
+                yield clause + (-row[remaining - 1],)
+                continue
             for count in range(
                 max(0, remaining - capacity[index + 1]), min(len(row), remaining) + 1
             ):
@@ -112,15 +123,15 @@ class _Tree:
 
 
 def _tree_plan(widths, bound, comparator, cap):
-    total = sum(widths)
+    prefix = list(accumulate(widths, initial=0))
 
     def node(begin, end, root=False):
         if end - begin == 1:
             return _Tree(begin, end, 0, widths[begin])
         middle = (begin + end) // 2
         left, right = node(begin, middle), node(middle, end)
-        capacity = sum(widths[begin:end])
-        lower = max(0, bound - (total - capacity)) if comparator == "==" else 0
+        capacity = prefix[end] - prefix[begin]
+        lower = max(0, bound - (prefix[-1] - capacity)) if comparator == "==" else 0
         upper = min(capacity, bound)
         a, b = left.upper - left.lower, right.upper - right.lower
         if root:
@@ -168,9 +179,9 @@ def choose_sum_encoding(widths, bound, comparator, clauses, variables):
     return kind, tree
 
 
-def encode_direct(model, items, orientations, bound, comparator):
+def encode_direct(model, owners, orientations, bound, comparator):
     rows = []
-    for (owner, _), sign in zip(items, orientations):
+    for owner, sign in zip(owners, orientations):
         row = list(owner._threshold_ids())
         rows.append(row if sign > 0 else [-lit for lit in reversed(row)])
     return ClauseGroup._from_dimacs_trusted(model, _direct_clauses(rows, bound, comparator))

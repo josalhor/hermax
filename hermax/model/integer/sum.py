@@ -199,7 +199,8 @@ def compile_sum(
         if kind != "current":
             model._debug(model.DEBUG_COMPILE, f"encode path=integer_sum_{kind} op={comparator}")
             if kind == "direct":
-                return encode_direct(model, items, orientations, direct_bound, normalized_op)
+                owners = (owner for owner, _ in items)
+                return encode_direct(model, owners, orientations, direct_bound, normalized_op)
             return encode_tree(model, items, orientations, direct_bound, normalized_op, tree)
     if binary_fallback:
         return compile_binary_sum(model, items, bound, comparator)

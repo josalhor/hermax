@@ -9,13 +9,12 @@ from _presolve_test_target.kernels import (
     align_interval,
     linear_congruence,
     reduce_equality,
-    order_mask,
+    order_implied,
+    record_order,
     eliminate,
 )
 from _presolve_test_target.engine import Engine
-from _presolve_test_target.planner import Entry
 from _presolve_test_target.queries import project_equalities, substitute_rows
-from _presolve_test_target.queries import prune_affine as prune
 
 
 class SharedEqualityTests(unittest.TestCase):
@@ -89,11 +88,9 @@ class SharedEqualityTests(unittest.TestCase):
         result = reduce_equality(Row, r, basis, 32, 128, lambda n: None)
         self.assertIsNotNone(result)
         self.assertFalse(result.eq)
-        entries = [Entry(basis[0]), Entry(r)]
-        self.assertEqual(prune(entries, [True] * 2, ())[0], (True, True))
         engine = Engine([Domain(-2, 2)] * 2)
-        for e in entries:
-            engine.learn(e.row)
+        for row in (basis[0], r):
+            engine.learn(row)
         self.assertTrue(engine.saturate().conflict)
 
     def test_affine_witness_reduces_arbitrary_queries_without_admitting_target(self):
@@ -149,22 +146,7 @@ class SharedEqualityTests(unittest.TestCase):
                 self.assertLessEqual(meter.work, work)
         self.assertGreaterEqual(proved, 150)
 
-    def test_row_span_and_protected_entries(self):
-        a = Entry(eq({0: 1, 1: 1}, 3))
-        b = Entry(eq({1: 1, 2: 1}, 4))
-        implied = Entry(eq({0: 1, 2: -1}, -1))
-        protected = Entry(implied.row, label="native_global_affine")
-        self.assertEqual(prune([a, b, implied], (True,) * 3, ())[0], (True, True, False))
-        self.assertTrue(prune([a, b, protected], (True,) * 3, ())[0][-1])
-        scoped = Entry(b.row, hard=False, guard=(3, 1))
-        self.assertTrue(prune([a, scoped, implied], (True,) * 3, ())[0][-1])
-        self.assertTrue(prune([a, b, implied], (True, False, True), ())[0][-1])
-        for budget in range(35):
-            mask, stats = prune([a, b, implied], (True,) * 3, (), budget=budget)
-            self.assertLessEqual(stats["affine_work"], budget)
-            self.assertTrue(mask[0] and mask[1])
-
-    def test_order_overlay_matches_native_insertion_order(self):
+    def test_order_implication_uses_first_eight_neighbors(self):
         rng = Random(197)
         for _ in range(120):
             original = {}
@@ -194,8 +176,12 @@ class SharedEqualityTests(unittest.TestCase):
                 if not implied:
                     row[v] = max(row.get(v, w), w)
             snapshot = {i: dict(row) for i, row in original.items()}
-            self.assertEqual(order_mask(original, trial), tuple(expected))
-            self.assertEqual(original, snapshot)
+            kept = []
+            for item in trial:
+                kept.append(item is None or not order_implied(snapshot, *item))
+                if item is not None and kept[-1]:
+                    record_order(snapshot, *item)
+            self.assertEqual(kept, expected)
 
     def test_elimination_preserves_signed_inequalities(self):
         rng = Random(829)
@@ -266,13 +252,9 @@ class SharedEqualityTests(unittest.TestCase):
                 a = {i: rng.randrange(-3, 4) for i in range(3)}
                 rhs = sum(a[i] * witness[i] for i in a)
                 rows.append(eq(a, rhs))
-            entries = [Entry(r) for r in rows]
-            mask, _ = prune(entries, (True,) * len(rows), ())
             projected, _ = project_equalities(rows, {1})
             for w in worlds:
-                feasible = all(r.holds(w) for r in rows)
-                self.assertEqual(feasible, all(r.holds(w) for r, k in zip(rows, mask) if k))
-                if feasible:
+                if all(r.holds(w) for r in rows):
                     self.assertTrue(all(r.holds(w) for r, _ in projected))
             self.assertTrue(all(i != 1 for r, _ in projected for i, _ in r.a))
 

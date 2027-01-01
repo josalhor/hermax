@@ -87,46 +87,12 @@ def uses_binary_integer(model, lhs, rhs):
     )
 
 
-def extreme_witness(left, right):
-    """Enforce left <= right and return a private witness of equality."""
-    model = left._model
-    a, b = left._binary_view, right._binary_view
-    prefix = ()
-    rows = []
-    for i in reversed(range(len(a))):
-        x, y = a[i], b[i]
-        q = model.fresh_internal_bool().id
-        # While higher bits tie the first differing bit must favor right.
-        rows.append((*prefix, -x, y))
-        if prefix:
-            rows.append((-q, -prefix[0]))
-        rows.append((-q, x, -y))
-        reverse = ((*prefix, -x, q), (*prefix, y, q))
-        if i:
-            rows.extend(reverse)
-        prefix = (-q,)
-    model._hard.extend(rows)
-    # Tied winners need not all be selected. Complete the last equivalence
-    # only if this pair is later used as an observable equality predicate.
-    model._extreme_witnesses[a, b] = q, reverse
-    return model._dimacs_to_lit(q)
-
-
 def equal_relation(left, right, *, negate=False):
     """Compare binary offsets directly when their origins agree."""
     if not (left._binary_primary and right._binary_primary and left.lb == right.lb):
         return None
     model = left._model
     a, b = left._binary_view, right._binary_view
-    if model._extreme_witnesses:
-        key = (a, b) if (a, b) in model._extreme_witnesses else (b, a)
-        match = model._extreme_witnesses.get(key)
-        if match is not None:
-            q, reverse = match
-            if reverse:
-                model._hard.extend(reverse)
-                model._extreme_witnesses[key] = q, ()
-            return ClauseGroup._from_dimacs_trusted(model, [(-q if negate else q,)])
     clauses, differences = [], []
     for i in range(max(len(a), len(b))):
         x = a[i] if i < len(a) else None

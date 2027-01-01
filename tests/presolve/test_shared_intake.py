@@ -100,20 +100,15 @@ class SharedIntakeTests(unittest.TestCase):
                     self.assertTrue(inferred[0].holds(w))
             self.assertGreater(feasible, 0)
 
-    def test_trace_is_opt_in_and_row_storage_reuses_objects(self):
+    def test_row_storage_reuses_objects(self):
         domains = [Domain(0, 5)] * 2
         row = Row.make({0: 1, 1: 1}, hi=3)
         ordinary = Engine(iter(domains))
-        traced = Engine(domains, trace=True)
-        for e in (ordinary, traced):
-            e.learn(row)
-            self.assertIs(e.rows[row.a], row)
-            e.learn(row)
-            self.assertIs(e.rows[row.a], row)
-            e.saturate()
-        self.assertEqual(ordinary.d, traced.d)
-        self.assertIsNone(ordinary.source)
-        self.assertTrue(traced.source)
+        ordinary.learn(row)
+        self.assertIs(ordinary.rows[row.a], row)
+        ordinary.learn(row)
+        self.assertIs(ordinary.rows[row.a], row)
+        ordinary.saturate()
         self.assertFalse(hasattr(ordinary, "initial"))
         self.assertFalse(hasattr(ordinary, "original"))
         ordinary.learn(Row.make({}, lo=1))

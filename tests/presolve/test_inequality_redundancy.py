@@ -3,7 +3,7 @@ from itertools import product
 from random import Random
 import unittest
 
-from test_arithmetic import Domain, Row
+from test_arithmetic import ask, Domain, Row
 from _presolve_test_target.queries import prune_inequalities
 from _presolve_test_target.planner import Entry, Facts, Policy
 
@@ -60,7 +60,7 @@ class InequalityRedundancyTests(unittest.TestCase):
         self.assertFalse(plan.derived)
         self.assertEqual(facts.plan(rows, policy, eager=True).keep, (True,) * 3)
         facts.commit(plan)
-        self.assertEqual(facts.ask(self.target.row), "TRUE")
+        self.assertEqual(ask(facts, self.target.row), "TRUE")
 
     def test_exhaustive_random_equivalence(self):
         rng = Random(87)

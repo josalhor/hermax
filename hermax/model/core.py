@@ -50,6 +50,7 @@ from .expressions import (
     _negated_formula,
 )
 from .variables import (
+    _selected_bounds,
     AssignmentView,
     BoolDict,
     BoolMatrix,
@@ -154,7 +155,6 @@ class Model:
         "_obj_proxy",
         "_tier_obj_proxy",
         "_operation_cache",
-        "_extreme_witnesses",
         "_lazy_extrema",
         "_structure_facts",
         "_deferred_pb",
@@ -198,7 +198,6 @@ class Model:
         self._obj_proxy = _ObjectiveProxy(self)
         self._tier_obj_proxy = _TierObjectiveProxy(self)
         self._operation_cache = OperationCache()
-        self._extreme_witnesses = {}
         self._lazy_extrema = {}
         self._structure_facts = ModelFacts()
         self._deferred_pb = DeferredPB()
@@ -715,9 +714,9 @@ class Model:
         _validate_enum_choices(choices, nullable)
 
     @staticmethod
-    def _validate_int_set_domain(
+    def _int_set_universe(
         *, lb: Optional[int], ub: Optional[int], values: Optional[Sequence[int]]
-    ) -> None:
+    ) -> tuple[int, ...] | range:
         range_spec = lb is not None or ub is not None
         values_spec = values is not None
         if range_spec == values_spec:
@@ -727,9 +726,7 @@ class Model:
         if values_spec:
             if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
                 raise TypeError("int_set(values=...) expects a sequence of integers.")
-            if any(isinstance(v, bool) or not isinstance(v, int) for v in values):
-                raise TypeError("int_set(values=...) expects integers.")
-            return
+            return IntSetVar._normalize_universe(values)
         if (
             isinstance(lb, bool)
             or not isinstance(lb, int)
@@ -739,6 +736,7 @@ class Model:
             raise TypeError("int_set(lb=..., ub=...) expects integer bounds.")
         if lb > ub:
             raise ValueError("int_set() requires lb <= ub.")
+        return range(int(lb), int(ub) + 1)
 
     def _new_literal_pair(self, name: str, *, var_id: int | None = None, evaluate=None) -> Literal:
         return self._variable_state.new_literal_pair(self, name, var_id=var_id, evaluate=evaluate)
@@ -935,34 +933,8 @@ class Model:
             * ``lb``/``ub`` inclusive range
             * explicit ``values`` sequence
         """
-        self._validate_int_set_domain(lb=lb, ub=ub, values=values)
-        values_spec = values is not None
-
-        if values_spec:
-            if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
-                raise TypeError("int_set(values=...) expects a sequence of integers.")
-            universe: list[int] = []
-            seen: set[int] = set()
-            for v in values:
-                if isinstance(v, bool) or not isinstance(v, int):
-                    raise TypeError("int_set(values=...) expects integers.")
-                iv = int(v)
-                if iv in seen:
-                    continue
-                seen.add(iv)
-                universe.append(iv)
-            universe.sort()
-        else:
-            if isinstance(lb, bool) or not isinstance(lb, int):
-                raise TypeError("int_set(lb=..., ub=...) expects integer bounds.")
-            if isinstance(ub, bool) or not isinstance(ub, int):
-                raise TypeError("int_set(lb=..., ub=...) expects integer bounds.")
-            if int(lb) > int(ub):
-                raise ValueError("int_set() requires lb <= ub.")
-            universe = list(range(int(lb), int(ub) + 1))
-
-        self._reserve_container_name(name)
-        return IntSetVar(self, name, universe)
+        domain = self._int_set_universe(lb=lb, ub=ub, values=values)
+        return IntSetVar._from_universe(self, name, tuple(domain))
 
     @cached_operation()
     def power(self, base, exponent):
@@ -1049,10 +1021,43 @@ class Model:
         finally:
             self._variable_state.container_names.remove(name)
 
-    def _new_trunc_remainder(self, x: IntVar, magnitude: int, name: Optional[str]) -> IntVar:
-        lb = max(min(x.lb, 0), 1 - magnitude)
-        ub = min(max(x.ub, 0), magnitude - 1)
-        return self.int(self._reserve_name(name), lb, ub)
+    def _trunc_remainder(self, x: IntVar, magnitude: int) -> IntVar:
+        """Return the shared remainder, with the sign of the dividend."""
+
+        def define():
+            lb = max(min(x.lb, 0), 1 - magnitude)
+            ub = min(max(x.ub, 0), magnitude - 1)
+            out = self.int(self._reserve_name(None), lb, ub)
+            if x.lb < 0 < x.ub:
+                nonnegative = x >= 0
+                self.__iand__((PBExpr.from_item(out) >= 0).only_if(nonnegative))
+                self.__iand__((PBExpr.from_item(out) <= 0).only_if(~nonnegative))
+            if type(x) is IntVar and x.encoding == "order":
+                # The quotient is then defined without the remainder.
+                quotient = self.trunc_div(x, magnitude)
+                self.__iand__(PBExpr.from_item(x) == magnitude * quotient + out)
+            return out
+
+        key = (Model._trunc_remainder, _Identity(x), magnitude)
+        return self._operation_cache.get_or_create(key, define)
+
+    def _trunc_thresholds(self, x: IntVar, divisor: int, out: IntVar) -> ClauseGroup:
+        """Define a truncated quotient. Each of its thresholds is one of ``x``."""
+
+        def lower():
+            source, result = x._lowering_integer(), out._lowering_integer()
+            clauses = []
+            for k in range(result.lb, result.ub + 2):
+                cut = divisor * k if k > 0 else divisor * (k - 1) + 1
+                a = _EncoderDispatch._int_cmp_constraint(result, ">=", k)
+                b = _EncoderDispatch._int_cmp_constraint(source, ">=", cut)
+                _EncoderDispatch._lit_implies(clauses, self, a, b)
+                _EncoderDispatch._lit_implies(clauses, self, b, a)
+            return ClauseGroup(self, clauses)
+
+        error = PBExpr.from_item(x) - divisor * out
+        facts = GlobalFacts(rows=(error <= divisor - 1, error >= 1 - divisor))
+        return SemanticGlobal.from_factory(self, lower, facts=facts)
 
     @staticmethod
     def supports_variable_divisor(lower: int, upper: int) -> bool:
@@ -1083,15 +1088,10 @@ class Model:
             return self.floor_div(x, divisor, name=name)
         lb, ub = _trunc_quotient(x.lb, divisor), _trunc_quotient(x.ub, divisor)
         out = self.int(self._reserve_name(name), lb, ub)
-        key = (Model._new_trunc_remainder, _Identity(x), divisor)
-        remainder = self._operation_cache.get_or_create(
-            key, lambda: self._new_trunc_remainder(x, divisor, None)
-        )
-        self &= PBExpr.from_item(x) == divisor * out + remainder
-        if x.lb < 0 < x.ub:
-            nonnegative = x >= 0
-            self &= (PBExpr.from_item(remainder) >= 0).only_if(nonnegative)
-            self &= (PBExpr.from_item(remainder) <= 0).only_if(~nonnegative)
+        if type(x) is IntVar and x.encoding == "order":
+            self &= self._trunc_thresholds(x, divisor, out)
+        else:
+            self &= PBExpr.from_item(x) == divisor * out + self._trunc_remainder(x, divisor)
         return out
 
     @cached_operation()
@@ -1110,9 +1110,7 @@ class Model:
         if x.lb >= 0 or magnitude == 1:
             return self.modulo(x, magnitude, name=name)
         self.trunc_div(x, magnitude)
-        remainder = self._operation_cache._results[
-            (Model._new_trunc_remainder, _Identity(x), magnitude)
-        ]
+        remainder = self._trunc_remainder(x, magnitude)
         return remainder if name is None else IntVar._from_offset(remainder, 0, name)
 
     @cached_operation(normalize={"x": _realize_integer_source})
@@ -1256,40 +1254,30 @@ class Model:
                 parts.extend(
                     (PBExpr.from_item(target) == x).only_if(w) for x, w in zip(sources, witnesses)
                 )
-                return _realized_group(_group(self, [*parts, Clause(self, witnesses)]))
+                # Each result bit occurs in the input that it equals.
+                shared = ClauseGroup(self, _selected_bounds(self, sources, "==", target))
+                return _realized_group(_group(self, [*parts, Clause(self, witnesses), shared]))
             rows = []
-            # Emit the two boundary conditions even when presolve selected
-            # a singleton or narrowed result interval.
-            for k, wanted in ((target.lb, True), (target.ub + 1, False)):
-                if (is_max and wanted) or (not is_max and not wanted):
-                    if any((x.lb >= k if wanted else x.ub < k) for x in sources):
-                        continue
-                    rows.append(
-                        Clause(
-                            self, [x >= k if wanted else x < k for x in sources if x.lb < k <= x.ub]
-                        )
-                    )
-                else:
-                    for x in sources:
-                        if x.lb < k <= x.ub:
-                            rows.append(Clause(self, [x >= k if wanted else x < k]))
-                        elif x.ub < k if wanted else x.lb >= k:
-                            rows.append(Clause(self, []))
-            for k in range(target.lb + 1, target.ub + 1):
+            # Rank k of a maximum is the OR of the input ranks. A minimum is the
+            # dual. The outer ranks bound the inputs of a narrowed result.
+            for k in range(target.lb, target.ub + 2):
                 # Native physical rank: don't accidentally reuse a public
                 # sparse signal in place of its primary output bit.
-                z = target._threshold_lits[k - target.lb - 1]
-                if (
-                    is_max
-                    and any(x.lb >= k for x in sources)
-                    or not is_max
-                    and any(x.ub < k for x in sources)
-                ):
-                    rows.append(Clause(self, [z if is_max else ~z]))
+                out_rank = (
+                    target._threshold_lits[k - target.lb - 1]
+                    if target.lb < k <= target.ub
+                    else k <= target.lb
+                )
+                ranks = [_EncoderDispatch._int_cmp_constraint(x, ">=", k) for x in sources]
+                if not is_max:
+                    out_rank, *ranks = map(_EncoderDispatch._negate_bool_or_lit, (out_rank, *ranks))
+                if any(rank is True for rank in ranks):
+                    _EncoderDispatch._lit_implies(rows, self, True, out_rank)
                     continue
-                cuts = [x >= k for x in sources if x.lb < k <= x.ub]
-                rows.extend(Clause(self, [~x, z] if is_max else [~z, x]) for x in cuts)
-                rows.append(Clause(self, [~z, *cuts] if is_max else [z, *(~x for x in cuts)]))
+                ranks = [rank for rank in ranks if rank is not False]
+                for rank in ranks:
+                    _EncoderDispatch._lit_implies(rows, self, rank, out_rank)
+                _EncoderDispatch._append_guarded_clause2(rows, self, out_rank, True, ranks)
             return ClauseGroup(self, rows)
 
         # The affine consequences participate in planning, but are already
@@ -1432,13 +1420,14 @@ class Model:
     ) -> IntSetVector:
         """Create a vector of integer set variables with shared universe specification."""
         self._validate_size(length, "length")
-        self._validate_int_set_domain(lb=lb, ub=ub, values=values)
+        domain = self._int_set_universe(lb=lb, ub=ub, values=values)
         self._assert_names_available(name, *(f"{name}[{i}]" for i in range(length)))
+        universe = tuple(domain) if length else ()
         self._reserve_container_name(name)
         return IntSetVector(
             self,
             name,
-            [self.int_set(f"{name}[{i}]", lb=lb, ub=ub, values=values) for i in range(length)],
+            [IntSetVar._from_universe(self, f"{name}[{i}]", universe) for i in range(length)],
         )
 
     def bool_dict(self, name: str, keys: Sequence) -> BoolDict:
@@ -1486,16 +1475,17 @@ class Model:
         values: Optional[Sequence[int]] = None,
     ) -> IntSetDict:
         """Create a keyed dictionary of integer set variables."""
-        self._validate_int_set_domain(lb=lb, ub=ub, values=values)
+        domain = self._int_set_universe(lb=lb, ub=ub, values=values)
         if not isinstance(keys, Sequence):
             raise TypeError("keys must be a sequence.")
         keys = list(keys)
         self._assert_names_available(name, *(f"{name}[{k!r}]" for k in keys))
+        universe = tuple(domain) if keys else ()
         self._reserve_container_name(name)
         return IntSetDict(
             self,
             name,
-            {k: self.int_set(f"{name}[{k!r}]", lb=lb, ub=ub, values=values) for k in keys},
+            {k: IntSetVar._from_universe(self, f"{name}[{k!r}]", universe) for k in keys},
         )
 
     def int_matrix(self, name: str, rows: int, cols: int, lb: int, ub: int) -> IntMatrix:
@@ -1822,7 +1812,6 @@ class Model:
         model = _ensure_same_model(*items_list)
         if model is not self:
             raise ValueError("Vector items must belong to this model.")
-        first = items_list[0]
         if all(isinstance(x, Literal) for x in items_list):
             return BoolVector(self, name, items_list)
         if all(isinstance(x, IntVar) for x in items_list):

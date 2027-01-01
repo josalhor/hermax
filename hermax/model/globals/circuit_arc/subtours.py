@@ -9,12 +9,9 @@ from heapq import heappop, heappush
 
 from .adaptive import (
     boundary_groups,
-    ce_path_estimate,
     choose_balanced,
-    order_estimate,
     order_layout,
     plan_ce,
-    plan_ve,
     rank_domains,
 )
 
@@ -40,11 +37,6 @@ class Plan:
     def auxiliary_count(self):
         return self.top - self.base
 
-    @property
-    def score(self):
-        # Heuristic, NOT a prediction of runtime.
-        return self.literal_count + 2 * self.auxiliary_count
-
     def iter_materialized(self, fresh):
         """Remap rows without retaining a second Python CNF."""
         mapping = {i: fresh() for i in range(self.base + 1, self.top + 1)}
@@ -60,22 +52,13 @@ class Plan:
 
 
 class _CircuitArcClauseBuilder:
-    def __init__(self, base, budget=None):
+    def __init__(self, base):
         self.base = self.top = base
         self.rows = []
         self.literal_count = 0
-        self.budget = budget
-
-    def _check(self):
-        if (
-            self.budget is not None
-            and self.literal_count + 2 * (self.top - self.base) > self.budget
-        ):
-            raise BudgetExceeded
 
     def fresh(self):
         self.top += 1
-        self._check()
         return self.top
 
     def add(self, *lits):
@@ -90,7 +73,6 @@ class _CircuitArcClauseBuilder:
             row[x] = None
         self.rows.append(tuple(row))
         self.literal_count += len(row)
-        self._check()
 
     def and2(self, a, b):
         if a is False or b is False:
@@ -292,7 +274,7 @@ def _binary_order(cnf, vertices, arcs):
                 prefix = next_prefix
 
 
-def _vee(cnf, vertices, arcs, hybrid=False, schedule=None, unary_residual=False):
+def _vee(cnf, vertices, arcs, hybrid=False, schedule=None):
     """One-way reachability shortcut clauses; optional binary order residual."""
     outgoing = {u: {} for u in vertices}
     incoming = {u: set() for u in vertices}
@@ -360,10 +342,7 @@ def _vee(cnf, vertices, arcs, hybrid=False, schedule=None, unary_residual=False)
                 push(u)
     if live:
         residual = {(u, v): x for u in sorted(live) for v, x in outgoing[u].items()}
-        if unary_residual:
-            _compact_order(cnf, sorted(live), residual, dict.fromkeys(live, range(len(live))))
-        else:
-            _binary_order(cnf, sorted(live), residual)
+        _binary_order(cnf, sorted(live), residual)
 
 
 def _boundary_index(boundary):
@@ -422,7 +401,6 @@ def _ce(cnf, schedule, entries=(), exits=(), path=False, pins=False):
                 block.append((*prefix, reach[u], -reach[v]))
         cnf.rows.extend(block)
         cnf.literal_count += sum(map(len, block))
-        cnf._check()
         for boundary, index, first in boundaries:
             for u, g in _component_boundary(boundary, index, vertices):
                 if g is False:
@@ -497,8 +475,8 @@ def plan_component(
             domains = rank_domains(vertices, arcs, bounds, entries, exits)
         return domains
 
-    def make(kind, budget=None, schedule=None):
-        cnf = _CircuitArcClauseBuilder(base, budget)
+    def make(kind, schedule=None):
+        cnf = _CircuitArcClauseBuilder(base)
         if kind == "binary":
             _binary_distance(cnf, vertices, arcs, bounds, entries, exits)
         elif kind == "unary":
@@ -516,8 +494,6 @@ def plan_component(
             )
         elif kind == "vee_planned":
             _vee(cnf, vertices, arcs, schedule=schedule.steps)
-        elif kind == "hybrid_unary":
-            _vee(cnf, vertices, arcs, schedule=schedule.steps, unary_residual=True)
         elif kind == "binary_order":
             _binary_order(cnf, vertices, arcs)
         elif kind in {"vee", "hybrid"}:
@@ -528,92 +504,14 @@ def plan_component(
             raise ValueError(f"Unknown subtour strategy: {kind}")
         return cnf.plan(kind)
 
-    if strategy in {"auto", "auto_path"}:
+    if strategy == "auto":
         d = get_domains()
         if any(not d[u] for u in vertices):
             return make("compact_order")
-        kind, schedule = choose_balanced(
-            vertices, arcs, d, entries, exits, path_bias=(strategy == "auto_path")
-        )
+        kind, schedule = choose_balanced(vertices, arcs, d, entries, exits)
         return make(kind, schedule=schedule)
 
-    if strategy in {"auto_v2", "auto_path_v2", "auto_safe", "hybrid_unary", "vee_planned"}:
-        # Retain the previous structural selection rules for comparison.
-        d = get_domains()
-        if any(not d[u] for u in vertices):
-            return make("compact_order")
-        if strategy == "auto_safe":
-            # With untightened [0,n-1] ranks and independent selectors,
-            # bounded unary is just a (weaker) encoding of pure acyclicity.
-            # Complete cycle-closing UP then dominates its projected UP.
-            ids = [abs(g) for g in arcs.values() if not isinstance(g, bool)]
-            if any(bounds[u] != (0, len(vertices) - 1) for u in vertices) or len(ids) != len(
-                set(ids)
-            ):
-                return make("compact_order")
-        if strategy == "vee_planned":
-            return make(strategy, schedule=plan_ve(vertices, arcs))
-        n, m = len(vertices), len(arcs)
-        a, c, l = order_estimate(vertices, arcs, d, entries, exits)
-        # Only consider VEE when estimated savings can amortize planning.
-        # Fill and work bounds limit losing planning to O(n+m) pair work,
-        # excluding heap overhead. Constants are conservative, not fitted.
-        ve = plan_ve(
-            vertices,
-            arcs,
-            max_work=max(64, 12 * m),
-            max_fill=max(8, int(1.3 * m)),
-            max_product=max(16, 2 * n),
-        )
-        if strategy == "hybrid_unary":
-            return make(strategy, schedule=ve)
-        # Pure VEE and cycle elimination both detect selected cycles and
-        # close one-edge gaps by UP. Unlike binary, they have this property
-        # without an anchored numeric rank. Neither preserves every bounded
-        # rank implication in the presence of arbitrary side constraints.
-        # Compare *structural* estimates; materialize exactly one encoding.
-        # Pareto gate relative to compact order, with a margin for the
-        # estimator's omission of boundary alias simplifications.
-        candidates = [(l + 2 * a, "compact_order", None)]
-
-        def consider(kind, schedule, aa, cc, ll):
-            if aa < 0.90 * a and cc < 0.90 * c and ll < 0.90 * l:
-                candidates.append((ll + 2 * aa, kind, schedule))
-
-        if ve.complete:
-            consider("vee_planned", ve, ve.auxiliaries, ve.clauses, ve.literals)
-        ce = plan_ce(vertices, arcs, max_score=min(x[0] for x in candidates))
-        if ce is not None:
-            # Prefer the stronger path-specific encoding when it still
-            # beats bounded order on every size measure by a clear margin.
-            # CE alone remains an explicit option and fallback candidate.
-            pa, pc, pl = ce_path_estimate(ce, entries, exits)
-            if (
-                strategy == "auto_path_v2"
-                and entries
-                and exits
-                and pa < 0.90 * a
-                and pc < 0.90 * c
-                and pl < 0.90 * l
-            ):
-                consider("ce_path", ce, pa, pc, pl)
-            else:
-                consider("ce", ce, ce.auxiliaries, ce.clauses, ce.literals)
-        _, kind, schedule = min(candidates, key=lambda x: x[0])
-        return make(kind, schedule=schedule)
-    if strategy != "auto_legacy":
-        return make(strategy)
-    best = make("binary")
-    # Stop producing an alternative as soon as its monotone cost exceeds
-    # the current best. Unary is deliberately tried after binary.
-    for kind in ("unary", "cycles", "vee", "hybrid", "binary_order"):
-        try:
-            alt = make(kind, best.score)
-        except BudgetExceeded:
-            continue
-        if alt.score < best.score:
-            best = alt
-    return best
+    return make(strategy)
 
 
 def append_component_rows(

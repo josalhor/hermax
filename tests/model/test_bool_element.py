@@ -31,7 +31,7 @@ def test_bool_element_truth_table_without_implicit_variables(mode):
     cnf = m.to_cnf()
     assert m._next_id == top
     if mode == "iff":
-        assert len(cnf.clauses) - hard == 2 * (index.ub - index.lb + 1)
+        assert len(cnf.clauses) - hard == 2 * (index.ub - index.lb + 1) + 2
     with Solver(name="g4", bootstrap_with=cnf.clauses) as solver:
         for values, iv, bv in itertools.product(
             itertools.product((False, True), repeat=4), range(1, 4), (False, True)

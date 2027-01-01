@@ -4,12 +4,11 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from heapq import heappop, heappush
 
-from hermax.internal.operation_cache import _Identity
 from ..compilation.circuit import ExactCircuit
 from ..expressions import Clause, ClauseGroup, PBExpr, sum_expr
 from ..variables import IntVar, _integer_runs
 from ..compilation.presolve.kernels import allocation_support, occurrence_limits, Cardinality
-from .common import _defined, _group, _integer_items, _values, _physical_value, _defer_global
+from .common import _group, _integer_items, _values, _physical_value, _defer_global
 from ..compilation.presolve.native_metadata import GlobalFacts
 
 
@@ -38,12 +37,7 @@ def count_equal(model, items, value):
             else:
                 terms.append(target == item.lb)
         else:
-            key = ("count_equal", frozenset((_Identity(item), _Identity(target))))
-            terms.append(
-                model.canonical_internal_bool(
-                    key, definition=lambda flag: (item == target).iff(flag)
-                )
-            )
+            terms.append(item._eq_indicator(target))
     if fixed:
         # Values with the same frequency contribute the same weight.
         groups = {}
@@ -188,12 +182,14 @@ def _lower_gcc(model, items, values, domain, occurrences, closed):
 
     terms = {v: [] for v in columns}
     for x, row, kept in zip(items, rows, supported):
+        # Matching preserves the sorted order of the input columns.
         if None not in kept:
             if len(kept) < x.ub - x.lb + 1:
-                parts.append(x._allowed_values(kept))
+                parts.append(x._allowed_runs(_integer_runs(kept)))
         elif kept is not row:
-            rejected = set(row).difference(kept)
-            parts.extend(x.forbid_interval(a, b) for a, b in _integer_runs(sorted(rejected)))
+            allowed = set(kept)
+            rejected = _integer_runs(v for v in row if v not in allowed)
+            parts.extend(x.forbid_interval(a, b) for a, b in rejected)
         for v in kept:
             if v is not None:
                 terms[v].append(1 if len(kept) == 1 else x == v)
@@ -260,7 +256,7 @@ def nvalue(model, items, excluded):
             for item in items:
                 matches = [item == value for value in excluded if item.lb <= value <= item.ub]
                 matches.extend(
-                    _defined(model, item == other)
+                    item._eq_indicator(other)
                     for other in distinct
                     if other.lb <= item.ub and item.lb <= other.ub
                 )

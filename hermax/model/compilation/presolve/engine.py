@@ -10,7 +10,6 @@ from itertools import combinations
 from collections import OrderedDict, defaultdict
 from .domains import Domain as Domain, Propagation
 from .rows import Row, merge_row, range_bounds as range_bounds, record_row as record_row
-from .queries import interval_bounds, classify, WitnessBounds
 
 from .kernels import (
     Budget,
@@ -20,11 +19,9 @@ from .kernels import (
     bounded_equality,
     ceildiv,
     eliminate,
-    isolate,
     linear_congruence,
     other_gcds,
     learn_equality,
-    reduce_query,
     remember,
     ReplayCache,
     box_parts,
@@ -59,21 +56,13 @@ class Engine(Propagation):
         graph=True,
         algebra=True,
         finite=True,
-        congruence=True,
         propagate=True,
-        trace=False,
         progressions=False,
-        primes=(),
-        cover=False,
     ):
         """All caches are instance-local and bounded; warm caches retain logical work charges."""
-        if any(p not in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31) for p in primes):
-            raise ValueError("unsupported prime")
         super().__init__(
             (d.progression() for d in domains) if progressions else domains, work, progressions
         )
-        self.primes = primes
-        self.cover = cover
         self.rows = {}
         self.tables = []
         self.distinct = []
@@ -87,16 +76,12 @@ class Engine(Propagation):
         self.graph = graph
         self.algebra = algebra
         self.finite = finite
-        self.congruence = congruence
         self.propagate = propagate
         self.basis = {}
         self._difference_graph = None
         self._difference_rows = {}
         self._row_cost = 0
-        self.source = [] if trace else None
         self.conflict_reason = None
-        self._query_cache = ReplayCache(512)
-        self._query_basis = self.basis
         self._table_support_cache = OrderedDict()
         self._permutation_queries = set()
         self._algebra_memo = ReplayCache(1)
@@ -104,15 +89,9 @@ class Engine(Propagation):
 
     def fail(self, why):
         self.conflict = True
-        self.stats["conflicts"] += 1
         self.conflict_reason = why
-        if self.source is not None:
-            self.source.append(("conflict", why))
 
     def domain_updated(self, i, domain, why):
-        self.stats["domain_updates"] += 1
-        if self.source is not None:
-            self.source.append(("domain", i, domain, why))
         self._difference_graph = None
 
     def add_table(self, x, y, pairs):
@@ -227,11 +206,9 @@ class Engine(Propagation):
                     try:
                         support = permutation_support(r.a, self.d, union, r.lo, meter.tick)
                     except Exhausted:
-                        self.stats["permutation_exhausted"] += 1
                         break
                     finally:
                         self.tick(meter.work)
-                    self.stats["permutation_queries"] += 1
                     for i, vals in support:
                         self.set_domain(i, vals=vals, why=("permutation equality", r))
                         if self.conflict:
@@ -425,10 +402,7 @@ class Engine(Propagation):
             self._difference_rows[r.a] = tuple(difference_edges(new))
         self._row_epoch += 1
         self.version += 1
-        self.stats["rows_added"] += 1
         self._difference_graph = None
-        if self.source is not None:
-            self.source.append(("row", new, why))
         return True
 
     def learn(self, r):
@@ -493,7 +467,7 @@ class Engine(Propagation):
                     return
         if not r.eq:
             return
-        if self.congruence and len(r.a) > 1:
+        if len(r.a) > 1:
             self.tick(3 * len(r.a))
             for k, g in other_gcds(terms):
                 i, a = r.a[k]
@@ -698,104 +672,13 @@ class Engine(Propagation):
         self._activity_rows(
             self.rows.values(),
             self,
-            lambda a: a.tables(self.tables, self._table_index, self.tick, restrict=restrict)
-            if len(a.co) >= 2
-            else None,
+            lambda a: (
+                a.tables(self.tables, self._table_index, self.tick, restrict=restrict)
+                if len(a.co) >= 2
+                else None
+            ),
             why="table activity",
         )
-
-    def _modular(self, p, fill=64):
-        # Work in original x coordinates. Include known fixed residues as
-        # singleton equations. Drop overly dense rows (sound relaxation).
-        basis = {}
-
-        def cancel(a, b, j, v):
-            q, c = basis[j]
-            self.tick(len(q))
-            for k, u in q.items():
-                t = (a.get(k, 0) - v * u) % p
-                if t:
-                    a[k] = t
-                else:
-                    a.pop(k, None)
-            return (b - v * c) % p
-
-        def insert(a, b):
-            while a:
-                self.tick(len(a) + 1)
-                i = min(a)
-                v = a[i]
-                if i not in basis:
-                    inv = pow(v, -1, p)
-                    basis[i] = ({j: c * inv % p for j, c in a.items()}, b * inv % p)
-                    return
-                b = cancel(a, b, i, v)
-                if len(a) > fill:
-                    return
-            if b % p:
-                self.fail(("finite field", p))
-
-        for i, d in enumerate(self.d):
-            self.tick()
-            if d.lo == d.hi or d.step % p == 0:
-                insert({i: 1}, d.lo % p)
-            if self.conflict:
-                return
-        for r in self.rows.values():
-            self.tick(len(r.a) + 1)
-            if not r.eq:
-                continue
-            a = {i: v % p for i, v in r.a if v % p}
-            if len(a) <= fill:
-                insert(a, r.lo % p)
-            if self.conflict:
-                return
-        # backward substitute singleton pivots (and bounded fill for general rows)
-        for i in sorted(basis, reverse=True):
-            a, b = basis[i]
-            a = dict(a)
-            for j, v in list(a.items()):
-                if j == i or j not in basis:
-                    continue
-                v = a.get(j, 0)
-                if not v:
-                    continue
-                b = cancel(a, b, j, v)
-                if len(a) > fill:
-                    break
-            else:
-                basis[i] = a, b
-                if len(a) == 1:
-                    self.set_domain(
-                        i, step=p, residue=b * pow(a[i], -1, p) % p, why=("finite field", p)
-                    )
-                    self.stats["modular_singletons"] += 1
-                    if self.conflict:
-                        return
-
-    def _cover(self):
-        """Definition bounds through the same retained-witness query engine."""
-        q = WitnessBounds(self.d, budget=min(20_000, (self.limit - self.work) // 2))
-        try:
-            for k, r in enumerate(self.rows.values()):
-                if not q.charge(len(r.a) + 1) or not q.add(r, k):
-                    return
-            for r in self.rows.values():
-                if not r.eq or len(r.a) < 3:
-                    continue
-                for i, a in r.a[:16]:
-                    if not q.charge(len(r.a)):
-                        return
-                    lo, hi = q.bounds((j, c) for j, c in r.a if j != i)
-                    lo = None if lo is None else ceildiv(lo.numerator, lo.denominator)
-                    hi = None if hi is None else hi.numerator // hi.denominator
-                    L = None if hi is None else r.lo - hi
-                    U = None if lo is None else r.lo - lo
-                    self.set_domain(i, *isolate(a, L, U), why="witness bounds")
-                    if self.conflict:
-                        return
-        finally:
-            self.tick(q.work)
 
     def _algebra(self):
         """Sparse, fraction-free echelon plus bounded back reduction. No substitutions into model rows.
@@ -813,7 +696,6 @@ class Engine(Propagation):
         memo = self._algebra_memo.replay(signature, self)
         if memo is not None:
             self.basis = memo[0]
-            self.stats["basis_rows"] = len(self.basis)
             return
         start = self.work
         old_basis = self.basis
@@ -873,7 +755,6 @@ class Engine(Propagation):
             self._insert(r, "linear combination")
             if self.conflict:
                 return
-        self.stats["basis_rows"] = len(basis)
         if self._row_epoch == epoch:
             self._algebra_memo.save(signature, self.basis, self, start)
 
@@ -900,7 +781,7 @@ class Engine(Propagation):
     def _visit_row(self, r):
         self.visit(
             self._prop,
-            (r, self.finite, self.congruence, self.domain_cap, self.progressions),
+            (r, self.finite, self.domain_cap, self.progressions),
             (i for i, _ in r.a),
             r,
         )
@@ -918,13 +799,12 @@ class Engine(Propagation):
             (self.graph, self._graph),
             (self.algebra, self._algebra),
             (self.propagate, lambda: self.each(self._visit_row, list(self.rows.values()))),
-            (self.cover, self._cover),
         ):
             if enabled:
                 operation()
             if self.conflict:
                 return
-        if not self.each(self._modular, self.primes) or not self.finite:
+        if not self.finite:
             return
         if not self.each(self._distinct, self.distinct):
             return
@@ -939,61 +819,4 @@ class Engine(Propagation):
 
     def saturate(self, *, work=None, rounds=None):
         self.run_phase(self._round, work=work, rounds=rounds)
-        self.stats["last_work"] = self.work
         return self
-
-    def _bound(self, a, initial=None):
-        """Cache only the reduced expression, never the domain-dependent bounds."""
-        mn, mx = interval_bounds(a, self.d, self.rows.get(a)) if initial is None else initial
-        if self.graph and len(a) == 2 and (tuple((v for _, v in a)) == (1, -1)):
-            (x, _), (y, _) = a
-            graph = self._graph_snapshot()
-            if graph is not None:
-                d, e = graph.distances(y), graph.distances(x)
-                if d is None or e is None:
-                    self.fail("negative cycle")
-                else:
-                    mx, mn = min(mx, d[x]), max(mn, -e[y])
-        if self.algebra and self.basis and (len(a) <= self.eq_support):
-            if self._query_basis is not self.basis:
-                self._query_basis = self.basis
-                self._query_cache.clear()
-            key = (a, self.eq_support, self.eq_bits)
-            cached = self._query_cache.replay(key, self)
-            if cached is not None:
-                form = cached[0]
-            else:
-                start = self.work
-                form = reduce_query(a, self.basis, self.eq_support, self.eq_bits, self.tick)
-                if (
-                    len(a) <= 128
-                    and self.eq_bits <= 4096
-                    and (form is None or (len(form[0]) <= 128 and form[2].bit_length() <= 4096))
-                ):
-                    self._query_cache.save(key, form, self, start)
-            if form is not None:
-                p, c, d = form
-                l, h = self.activity(p)
-                mn = max(mn, ceildiv(l + c, d))
-                mx = min(mx, (h + c) // d)
-        return (mn, mx)
-
-    def ask(self, r):
-        """TRUE/FALSE/UNKNOWN under already committed facts. Inconsistent context is distinct.
-        Do not learn a target before asking whether that target is redundant.
-        """
-        if self.conflict:
-            return "INCONSISTENT"
-        self.work = 0
-        try:
-            if r.impossible:
-                return "FALSE"
-            initial = interval_bounds(r.a, self.d, self.rows.get(r.a))
-            answer = classify(r, *initial)
-            if answer != "UNKNOWN":
-                return answer
-            mn, mx = self._bound(r.a, initial)
-            return "INCONSISTENT" if self.conflict else classify(r, mn, mx)
-        except Exhausted:
-            pass
-        return "UNKNOWN"

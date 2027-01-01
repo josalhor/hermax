@@ -141,7 +141,7 @@ def test_guard_family_factor_preserves_original_propagation(monkeypatch, thresho
     monkeypatch.setattr(
         SemanticCompiler,
         "_factor_guarded_equalities",
-        lambda self, m, plan, payloads, bindings: payloads,
+        lambda self, m, plan, payloads: payloads,
     )
     _, old, od, _ = compile_case()
     assert len(new.clauses) < len(old.clauses)

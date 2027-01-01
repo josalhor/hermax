@@ -285,6 +285,23 @@ class _DirectTable:
             if len(aa) < len(left):
                 yield (-b, *aa)
 
+    def _listed(self, column, item, digits, supports):
+        """Exclude the values of a column that occur in no row."""
+        if isinstance(item, Literal):
+            return [(dim,) for dim in self._dims[column].values()]
+        labels = [self.table.columns[column].decode(digit) for digit in digits]
+        if isinstance(item, EnumVar):
+            rejected = [
+                (-item._model._lit_to_dimacs(item == c),) for c in item.choices if c not in labels
+            ]
+            if item.nullable and None not in labels:
+                rejected.append(item.is_in(item.choices).dimacs)
+            return rejected
+        if item.encoding == "binary" and not supports:
+            # Interior gaps would need new comparators over the bits.
+            return ()
+        return item.is_in(labels)._enforcement_rows()
+
     def positive(self, *, supports=False) -> ClauseGroup:
         rows, width = self.table.rows, self.table.width
         if not rows:
@@ -319,16 +336,15 @@ class _DirectTable:
             for selector, code in zip(selectors, rows)
             for dims, shift, mask in columns
         )
-        if supports:
-            # Element lookups also propagate from the result back to coordinates.
-            for i, item in enumerate(self.table.items):
-                by_digit = {}
-                for selector, code in zip(selectors, rows):
-                    by_digit.setdefault(self.table.digit(code, i), []).append(selector)
-                values = (self.table.columns[i].decode(d) for d in by_digit)
-                cnf.extend(item.is_in(values)._enforcement_rows())
-                if i != self.anchor:
-                    cnf.extend((-self._dims[i][d], *matches) for d, matches in by_digit.items())
+        # Every value needs a live row: unit propagation is arc consistent.
+        for i, (item, spec) in enumerate(zip(self.table.items, self.table.columns)):
+            by_digit = {}
+            for selector, code in zip(selectors, rows):
+                by_digit.setdefault(self.table.digit(code, i), []).append(selector)
+            if len(by_digit) < spec.size:
+                cnf.extend(self._listed(i, item, by_digit, supports))
+            if i != self.anchor:
+                cnf.extend((-self._dims[i][d], *matches) for d, matches in by_digit.items())
         return ClauseGroup._from_dimacs_trusted(self.model, cnf)
 
     def negative(self) -> ClauseGroup:
