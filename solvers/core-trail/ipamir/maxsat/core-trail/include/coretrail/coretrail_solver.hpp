@@ -150,6 +150,23 @@ class CoreTrailSolver {
     // Solve API
     bool solve(const std::vector<int>& assumptions = {}, bool raise_on_abnormal = false,
                std::optional<double> time_limit = std::nullopt);
+
+    // Enumeration. Every enumeration has its own variable, which guards its
+    // blocking clauses: solve_enumeration() assumes it, other calls do not.
+    // end_enumeration() drops the clauses for good. Neither blocking nor
+    // ending an enumeration discards the last result.
+    //
+    // With 'exact_selectors', a selector is false only if its soft clause is
+    // falsified, so that no solution is found twice.
+    int begin_enumeration(bool exact_selectors);
+    bool solve_enumeration(int guard, const std::vector<int>& assumptions);
+    // Block the last model (0), its satisfied soft literals (1), or its
+    // falsified ones (-1). Soft literals of weight 0 do not count.
+    void block(int kind, int guard);
+    void end_enumeration(int guard);
+    // State that 'relax_var' was introduced to relax this soft clause only.
+    void register_relaxation(int relax_var, const std::vector<int>& clause);
+
     void request_stop() noexcept;
     void clear_stop_request() noexcept;
     void set_interrupt_probe(GlucoseBackend::InterruptProbe probe) noexcept;
@@ -227,6 +244,7 @@ class CoreTrailSolver {
     void ensure_backend_synced();
     std::vector<int> canonical_assumptions(const std::vector<int>& assumptions) const;
     void mark_query_dirty() noexcept;
+    void discard_session() noexcept;
     void forget_result() noexcept { status_ = SolveStatus::UNKNOWN; }
     bool stop_or_interrupted(bool check_sat_unknown = false);
     void publish_candidate();
@@ -264,6 +282,7 @@ class CoreTrailSolver {
     std::vector<int> sels_{};
     std::unordered_map<int, int> smap_{};
     std::vector<int> sall_{};
+    // Soft clauses by selector (internal literals), for enumeration.
     std::unordered_map<int, std::vector<int>> s2cl_{};
     std::unordered_set<int> sneg_{};
     // MaxSAT working state
@@ -330,6 +349,7 @@ class CoreTrailSolver {
     bool query_dirty_{true};
     bool has_active_query_{false};
     std::vector<int> query_assumptions_{};
+    int enumeration_guard_{0}; // only set during solve_enumeration()
     // A session is the CoreTrail search state for one logical query. It is
     // retained across timed calls and invalidated only by a query change.
     bool optimization_started_{false};

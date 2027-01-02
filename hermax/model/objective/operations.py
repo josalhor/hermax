@@ -10,6 +10,7 @@ from ..expressions import (
     Clause,
     ClauseGroup,
     _LazyIntExpr,
+    NValueExpr,
 )
 from ..variables import IntVar
 from .integer import lower_integer_objective
@@ -91,6 +92,8 @@ def prepare_objective(model: "Model", constraint) -> PBExpr | IntVar:
         constraint = int(constraint)
     if isinstance(constraint, IntVar):
         return constraint
+    if isinstance(constraint, NValueExpr):
+        constraint._seek_few()  # objectives are minimized, with nonnegative weights
     try:
         expr = PBExpr.from_item(constraint)
     except TypeError as exc:

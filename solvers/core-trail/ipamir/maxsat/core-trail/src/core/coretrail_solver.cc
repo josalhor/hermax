@@ -332,12 +332,17 @@ std::vector<int> CoreTrailSolver::canonical_assumptions(const std::vector<int>& 
     return normalized;
 }
 
-void CoreTrailSolver::mark_query_dirty() noexcept {
+// The next solve() starts a new search, but the last result stays available.
+void CoreTrailSolver::discard_session() noexcept {
     query_dirty_ = true;
     optimization_started_ = false;
     optimization_complete_ = false;
     terminal_status_ = SolveStatus::UNKNOWN;
     level_active_ = false;
+}
+
+void CoreTrailSolver::mark_query_dirty() noexcept {
+    discard_session();
     incumbent_cost_.reset();
     incumbent_model_.clear();
     model_.clear();
@@ -1839,6 +1844,8 @@ bool CoreTrailSolver::compute_base(const std::vector<int>& assumptions) {
     for (int a : assumptions) {
         assumptions_.push_back(map_extlit(a));
     }
+    if (enumeration_guard_ != 0)
+        assumptions_.push_back(enumeration_guard_);
     dedup(&assumptions_);
 
     neg_ass_.clear();
@@ -1880,6 +1887,8 @@ bool CoreTrailSolver::begin_optimization(const std::vector<int>& assumptions) {
     assumptions_.reserve(assumptions.size());
     for (int a : assumptions)
         assumptions_.push_back(map_extlit(a));
+    if (enumeration_guard_ != 0)
+        assumptions_.push_back(enumeration_guard_);
     dedup(&assumptions_);
 
     neg_ass_.clear();
@@ -2221,6 +2230,70 @@ bool CoreTrailSolver::solve(const std::vector<int>& assumptions, bool raise_on_a
         }
     }
     return sat;
+}
+
+int CoreTrailSolver::begin_enumeration(bool exact_selectors) {
+    ensure_open("begin_enumeration");
+    const int guard = ++pool_top_;
+    if (exact_selectors) {
+        for (const auto& [selector, clause] : s2cl_)
+            for (int l : clause)
+                queue_clause({-guard, selector, -l});
+    }
+    return guard;
+}
+
+bool CoreTrailSolver::solve_enumeration(int guard, const std::vector<int>& assumptions) {
+    ensure_open("solve_enumeration");
+    // The guard is not part of query_assumptions_. Hence, this search can
+    // neither continue that of another call nor be continued by one.
+    struct Guard {
+        CoreTrailSolver& solver;
+        Guard(CoreTrailSolver& s, int guard) : solver(s) {
+            solver.mark_query_dirty();
+            solver.enumeration_guard_ = guard;
+        }
+        ~Guard() {
+            solver.enumeration_guard_ = 0;
+            solver.has_active_query_ = false;
+            solver.discard_session();
+        }
+    } const scope(*this, guard);
+    return solve(assumptions);
+}
+
+void CoreTrailSolver::block(int kind, int guard) {
+    ensure_open("block");
+    const std::vector<int> model = get_model();
+    std::vector<int> blocking{-guard};
+    if (kind == 0) {
+        for (int l : model)
+            blocking.push_back(-map_extlit(l));
+    } else {
+        for (int selector : objective_.active_selectors()) {
+            const auto& clause = objective_.clause(selector);
+            const bool satisfied = std::any_of(clause.begin(), clause.end(), [&](int l) {
+                return model[static_cast<std::size_t>(std::abs(l)) - 1] == l;
+            });
+            if (satisfied == (kind == 1))
+                blocking.push_back(satisfied ? -selector : selector);
+        }
+    }
+    queue_clause(std::move(blocking));
+}
+
+void CoreTrailSolver::end_enumeration(int guard) {
+    ensure_open("end_enumeration");
+    queue_clause({-guard});
+}
+
+void CoreTrailSolver::register_relaxation(int relax_var, const std::vector<int>& clause) {
+    ensure_open("register_relaxation");
+    std::vector<int> mapped;
+    mapped.reserve(clause.size());
+    for (int l : clause)
+        mapped.push_back(map_extlit(l));
+    s2cl_[-map_extlit(relax_var)] = std::move(mapped);
 }
 
 void CoreTrailSolver::request_stop() noexcept {

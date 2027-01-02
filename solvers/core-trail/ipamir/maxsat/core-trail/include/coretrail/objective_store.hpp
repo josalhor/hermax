@@ -79,6 +79,17 @@ public:
         return cost;
     }
 
+    // Selectors of the soft clauses with a positive weight, in a fixed order.
+    std::vector<int> active_selectors() const {
+        std::vector<int> selectors;
+        for (const auto& entry : terms_)
+            if (entry.second.weight > 0) selectors.push_back(entry.first);
+        std::sort(selectors.begin(), selectors.end());
+        return selectors;
+    }
+
+    const std::vector<int>& clause(int selector) const { return terms_.at(selector).clause; }
+
     void clear() noexcept {
         terms_.clear();
         total_weight_ = 0;

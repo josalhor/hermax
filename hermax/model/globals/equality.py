@@ -270,7 +270,7 @@ def _lower_all_equal_except(model, items, excluded_values):
     if _prefer_value_columns(items):
 
         def count():
-            return nvalue(model, items, excluded_values)
+            return nvalue(model, items, excluded_values, columns=True)
 
         return _BooleanComposition(
             model,

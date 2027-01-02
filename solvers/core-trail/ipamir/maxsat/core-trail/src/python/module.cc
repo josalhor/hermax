@@ -446,6 +446,42 @@ static PyObject* m_add_soft_unit(PyCoreTrail* self, PyObject* args, PyObject* kw
     Py_RETURN_NONE;
 }
 
+// Run 'solve' without the GIL, and translate interrupts and exceptions.
+template <class Solve> static PyObject* run_solve(PyCoreTrail* self, Solve solve) {
+    coretrail::CoreTrailSolver* s = get_idle_solver(self);
+    if (s == nullptr) return nullptr;
+    try {
+        bool sat = false;
+        std::exception_ptr solve_eptr;
+        self->solving = true;
+        {
+            hermax::InterruptScope interrupt;
+            s->set_interrupt_probe(hermax::InterruptScope::pending);
+            Py_BEGIN_ALLOW_THREADS
+            try {
+                sat = solve(*s);
+            } catch (...) {
+                solve_eptr = std::current_exception();
+            }
+            Py_END_ALLOW_THREADS
+            s->set_interrupt_probe(nullptr);
+        }
+        self->solving = false;
+        if (PyErr_CheckSignals() < 0) return nullptr;
+        if (solve_eptr) {
+            std::rethrow_exception(solve_eptr);
+        }
+        if (sat) Py_RETURN_TRUE;
+        Py_RETURN_FALSE;
+    } catch (const std::runtime_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+}
+
 static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
     PyObject* assumptions_obj = Py_None;
     int raise_on_abnormal = 0;
@@ -471,38 +507,73 @@ static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
         }
         time_limit = value;
     }
+    return run_solve(self, [&](coretrail::CoreTrailSolver& s) {
+        return s.solve(assumptions, raise_on_abnormal != 0, time_limit);
+    });
+}
+
+// Run a short operation on the idle solver, and translate exceptions.
+template <class Operation> static PyObject* run_idle(PyCoreTrail* self, Operation operation) {
     coretrail::CoreTrailSolver* s = get_idle_solver(self);
     if (s == nullptr) return nullptr;
     try {
-        bool sat = false;
-        std::exception_ptr solve_eptr;
-        self->solving = true;
-        {
-            hermax::InterruptScope interrupt;
-            s->set_interrupt_probe(hermax::InterruptScope::pending);
-            Py_BEGIN_ALLOW_THREADS
-            try {
-                sat = s->solve(assumptions, raise_on_abnormal != 0, time_limit);
-            } catch (...) {
-                solve_eptr = std::current_exception();
-            }
-            Py_END_ALLOW_THREADS
-            s->set_interrupt_probe(nullptr);
-        }
-        self->solving = false;
-        if (PyErr_CheckSignals() < 0) return nullptr;
-        if (solve_eptr) {
-            std::rethrow_exception(solve_eptr);
-        }
-        if (sat) Py_RETURN_TRUE;
-        Py_RETURN_FALSE;
-    } catch (const std::runtime_error& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
+        return operation(*s);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return nullptr;
     }
+}
+
+static PyObject* m_begin_enumeration(PyCoreTrail* self, PyObject* args) {
+    int exact_selectors;
+    if (!PyArg_ParseTuple(args, "p", &exact_selectors)) return nullptr;
+    return run_idle(self, [&](coretrail::CoreTrailSolver& s) {
+        return PyLong_FromLong(s.begin_enumeration(exact_selectors != 0));
+    });
+}
+
+static PyObject* m_solve_enumeration(PyCoreTrail* self, PyObject* args) {
+    int guard;
+    PyObject* assumptions_obj;
+    if (!PyArg_ParseTuple(args, "iO", &guard, &assumptions_obj)) return nullptr;
+    std::vector<int> assumptions;
+    if (py_to_int_vector(assumptions_obj, &assumptions) < 0) return nullptr;
+    return run_solve(self, [&](coretrail::CoreTrailSolver& s) {
+        return s.solve_enumeration(guard, assumptions);
+    });
+}
+
+static PyObject* m_block(PyCoreTrail* self, PyObject* args) {
+    int kind, guard;
+    if (!PyArg_ParseTuple(args, "ii", &kind, &guard)) return nullptr;
+    return run_idle(self, [&](coretrail::CoreTrailSolver& s) {
+        s.block(kind, guard);
+        Py_RETURN_NONE;
+    });
+}
+
+static PyObject* m_end_enumeration(PyCoreTrail* self, PyObject* args) {
+    int guard;
+    if (!PyArg_ParseTuple(args, "i", &guard)) return nullptr;
+    return run_idle(self, [&](coretrail::CoreTrailSolver& s) {
+        s.end_enumeration(guard);
+        Py_RETURN_NONE;
+    });
+}
+
+static PyObject* m_register_relaxation(PyCoreTrail* self, PyObject* args) {
+    PyObject *relax_obj, *clause_obj;
+    if (!PyArg_ParseTuple(args, "OO", &relax_obj, &clause_obj)) return nullptr;
+    int relax;
+    std::vector<int> clause;
+    if (py_to_literal(relax_obj, &relax) < 0 || py_to_int_vector(clause_obj, &clause) < 0)
+        return nullptr;
+    return run_idle(self, [&](coretrail::CoreTrailSolver& s) {
+        s.register_relaxation(relax, clause);
+        Py_RETURN_NONE;
+    });
 }
 
 static PyObject* m_get_status(PyCoreTrail* self, PyObject* args) {
@@ -728,6 +799,11 @@ static PyMethodDef CoreTrail_methods[] = {
     {"set_soft", (PyCFunction)(void(*)(void))m_set_soft, METH_VARARGS | METH_KEYWORDS, "Set soft literal."},
     {"add_soft_unit", (PyCFunction)(void(*)(void))m_add_soft_unit, METH_VARARGS | METH_KEYWORDS, "Add soft unit."},
     {"solve", (PyCFunction)(void(*)(void))m_solve, METH_VARARGS | METH_KEYWORDS, "Solve incremental query."},
+    {"begin_enumeration", (PyCFunction)m_begin_enumeration, METH_VARARGS, "Start an enumeration and return its guard."},
+    {"solve_enumeration", (PyCFunction)m_solve_enumeration, METH_VARARGS, "Find the best solution not blocked yet."},
+    {"block", (PyCFunction)m_block, METH_VARARGS, "Block the last solution: model (0), MSS (1), or MCS (-1)."},
+    {"end_enumeration", (PyCFunction)m_end_enumeration, METH_VARARGS, "Drop the blocking clauses of an enumeration."},
+    {"register_relaxation", (PyCFunction)m_register_relaxation, METH_VARARGS, "State which soft clause a variable relaxes."},
     {"request_stop", (PyCFunction)m_request_stop, METH_VARARGS, "Request solver stop/interruption."},
     {"clear_stop", (PyCFunction)m_clear_stop, METH_VARARGS, "Clear solver stop/interruption request."},
     {"get_status", (PyCFunction)m_get_status, METH_VARARGS, "Get status."},

@@ -1646,6 +1646,19 @@ class NValueExpr(_LazyIntExpr):
             )
         return self._pb
 
+    def _seek_few(self):
+        """Use value columns where the count is only bounded from above.
+
+        The pairwise form is kept by default because its bound by the number
+        of items helps when the count is pushed up, which is useless here.
+        Columns grow with the domains, so very wide ones keep the default.
+        """
+        from .globals.counting import nvalue
+
+        size = sum(x.ub - x.lb + 1 for x in self._items)
+        if self._pb is None and self.lb != self.ub and size <= 4 * len(self._items) ** 2:
+            self._pb = nvalue(self._model, self._items, set(self._excluded), columns=True)
+
     @property
     def terms(self):
         return self._as_pbexpr().terms
@@ -1717,6 +1730,8 @@ class NValueExpr(_LazyIntExpr):
                     ),
                 )
         else:
+            if op == "<=":
+                self._seek_few()
             return None
         return relation.implies(model._get_bool_constant_literal(False)) if negate else relation
 

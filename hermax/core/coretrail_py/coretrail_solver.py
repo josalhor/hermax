@@ -4,7 +4,7 @@ import importlib
 import importlib.util
 import math
 import os
-from typing import List, Optional
+from typing import Iterator, List, Optional
 from itertools import chain
 
 from hermax.internal._clause_storage import ClauseStorage
@@ -122,7 +122,8 @@ class CoreTrailSolver(IPAMIRSolver):
             if len(clause) == 1:
                 self.add_soft_unit(clause[0], weight)
             else:
-                self.add_soft_relaxed(list(clause), weight, self.new_var())
+                relax = self.add_soft_relaxed(list(clause), weight, self.new_var())
+                self.solver.register_relaxation(relax, clause)
 
     def new_var(self) -> int:
         self._require_open()
@@ -165,6 +166,64 @@ class CoreTrailSolver(IPAMIRSolver):
         if raise_on_abnormal and status in (SolveStatus.INTERRUPTED, SolveStatus.ERROR):
             raise RuntimeError(f"Solver terminated with abnormal status: {status.name}")
         return is_feasible(status)
+
+    def enumerate(self, block: int = 0, assumptions=None) -> Iterator[List[int]]:
+        """Enumerate solutions from best to worst.
+
+        Returns an iterator over models. :meth:`get_cost` gives the cost of the
+        model reported last.
+
+        Solutions are blocked only within this enumeration. The solver can be
+        used normally afterwards, also if the iteration stops early, and a new
+        enumeration starts again from the best solution.
+
+        If the iteration is stopped from outside, :meth:`get_status` is
+        ``INTERRUPTED`` or ``INTERRUPTED_SAT``; once there are no more
+        solutions, it is ``UNSAT``.
+
+        Args:
+            block: What distinguishes two solutions. ``0``: the model. ``1``:
+                the satisfied soft literals, i.e. enumerate maximal satisfiable
+                subsets (MSSes). ``-1``: the falsified soft literals, i.e.
+                enumerate minimal correction subsets (MCSes). Soft literals of
+                weight 0 are ignored.
+            assumptions: Literals assumed during the enumeration.
+
+        Example::
+
+            solver = CoreTrail()
+            solver.add_clause([-1, -2])
+            solver.set_soft(1, 3)
+            solver.set_soft(2, 1)
+            for model in solver.enumerate():
+                print(model, solver.get_cost())
+            # [1, -2] 1
+            # [-1, 2] 3
+            # [-1, -2] 4
+        """
+        self._require_open()
+        if isinstance(block, bool) or block not in (-1, 0, 1):
+            raise ValueError("block must be -1, 0 or 1.")
+        assumps = self._normalize_assumptions(None if assumptions is None else list(assumptions))
+        return self._enumerate(block, assumps)
+
+    def _enumerate(self, block: int, assumptions: List[int]) -> Iterator[List[int]]:
+        self._require_open()
+        # Blocking clauses apply only to calls that assume this variable.
+        guard = self.solver.begin_enumeration(block != -1)
+        try:
+            while True:
+                self._require_open()
+                self.solver.solve_enumeration(guard, assumptions)
+                if self.get_status() != SolveStatus.OPTIMUM:
+                    return
+                model = self.get_model()
+                # Block now: the caller may use the solver before resuming.
+                self.solver.block(block, guard)
+                yield model
+        finally:
+            if self.solver is not None:
+                self.solver.end_enumeration(guard)
 
     def get_status(self) -> SolveStatus:
         if self.solver is None:

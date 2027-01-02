@@ -205,6 +205,28 @@ def _prefer_value_columns(items):
     )
 
 
+def _prefer_nvalue_columns(items, excluded):
+    """Choose the terms that give the count its tighter structural bound.
+
+    Value columns have one term per value, pairwise indicators one per item.
+    The smaller number of terms bounds the count without any search. Proving
+    the other bound is a pigeonhole argument, so this matters more than size:
+    on ladders with equal domains, columns need fewer clauses from four items
+    on but are much slower when a count over many values is maximized.
+    """
+    values = 0
+    last = None
+    for lb, ub in sorted((x.lb, x.ub) for x in items):
+        if last is not None:
+            lb = max(lb, last + 1)
+        if lb <= ub:
+            values += ub - lb + 1 - sum(lb <= v <= ub for v in excluded)
+            last = ub
+        if values > len(items):
+            return False
+    return True
+
+
 def nvalue_bounds(items, excluded):
     """Exact for independent intervals, safe bounds for correlated views."""
     mandatory, ranked = [], []
@@ -239,18 +261,20 @@ def nvalue_bounds(items, excluded):
     return roots, upper
 
 
-def nvalue(model, items, excluded):
+def nvalue(model, items, excluded, *, columns=None):
+    if columns is None:
+        columns = _prefer_nvalue_columns(items, excluded)
     terms = []
     with ExactCircuit(model, shared=True) as circuit:
-        if _prefer_value_columns(items):
-            columns = {}
+        if columns:
+            occurrences = {}
             for item in items:
                 for value in range(item.lb, item.ub + 1):
                     if value not in excluded:
-                        columns.setdefault(value, []).append(
+                        occurrences.setdefault(value, []).append(
                             True if item.lb == item.ub else item == value
                         )
-            terms.extend(circuit.or_many(column) for column in columns.values())
+            terms.extend(circuit.or_many(column) for column in occurrences.values())
         else:
             distinct = []
             for item in items:

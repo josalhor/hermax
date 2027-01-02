@@ -34,6 +34,8 @@ changes and interrupted queries can be resumed.
    :no-members:
    :class-doc-from: both
 
+   .. automethod:: enumerate
+
    .. automethod:: save
 
    .. automethod:: load
