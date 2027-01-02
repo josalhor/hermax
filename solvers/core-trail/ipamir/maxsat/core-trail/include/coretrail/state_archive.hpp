@@ -78,11 +78,11 @@ class StateWriter {
         put(bits);
     }
     void put(const Weight& w) {
-        put(w.is_integer());
-        if (w.is_integer())
-            put(w.as_integer());
+        put(w.is_int64());
+        if (w.is_int64())
+            put(w.as_int64());
         else
-            put(w.as_double());
+            put(w.to_string());
     }
     void put(const std::string& s) {
         put(static_cast<std::uint64_t>(s.size()));
@@ -186,16 +186,16 @@ class StateReader {
         std::memcpy(&value, &bits, sizeof bits);
     }
     void get(Weight& w) {
-        bool integer;
-        get(integer);
-        if (integer) {
+        bool small;
+        get(small);
+        if (small) {
             std::int64_t v;
             get(v);
             w = Weight(v);
         } else {
-            double v;
+            std::string v;
             get(v);
-            w = Weight(v);
+            w = Weight::parse(v);
         }
     }
     void get(std::string& s) {

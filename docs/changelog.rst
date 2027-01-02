@@ -6,7 +6,7 @@ Version 1.4.1
 
 * Added ``CoreTrail.save()`` and ``CoreTrail.load()`` to store the complete MaxSAT and SAT solver state on disk.
 * Added ``CoreTrail.enumerate()`` to enumerate solutions. The solver remains usable afterwards.
-* CoreTrail is overall faster
+* CoreTrail is overall faster and now is floating point exact.
 * Updated RC2 to the latest PySAT version
 * Faster cardinality and PB encodings when an ``IDPool`` has occupied ranges.
 * Improvements in automatic PB encoding for equalities

@@ -274,6 +274,62 @@ def test_native_coretrail_rejects_variable_count_outside_int32():
         coretrail_native.CoreTrail(SimpleNamespace(nv=2**32, hard=[], soft=[], wght=[]))
 
 
+@pytest.mark.parametrize(
+    "weights, cost",
+    [
+        ([0.1, 0.2, 0.3], 0.6),
+        ([2**62, 2**62], 2**63),
+        ([2**70, 1], 2**70 + 1),
+    ],
+)
+def test_coretrail_weights_are_exact(weights, cost, tmp_path):
+    solver = _solver_class()()
+    try:
+        for lit, weight in enumerate(weights, 1):
+            solver.add_clause([-lit])
+            solver.set_soft(lit, weight)
+        assert solver.solve()
+        assert solver.get_cost() == cost
+        solver.save(tmp_path / "state")
+    finally:
+        solver.close()
+    loaded = _solver_class().load(tmp_path / "state")
+    try:
+        assert loaded.get_cost() == cost
+        loaded.set_soft(1, 0)
+        assert loaded.solve()
+        assert loaded.get_cost() == pytest.approx(cost - weights[0])
+    finally:
+        loaded.close()
+
+
+def test_coretrail_incremental_decimal_weights():
+    # Undoing a core must restore weights such as 0.1 without rounding.
+    import itertools
+    import random
+
+    for seed in range(20):
+        rng = random.Random(seed)
+        hard = [[rng.choice((1, -1)) * v for v in rng.sample(range(1, 7), 3)] for _ in range(6)]
+        soft = {}
+        solver = _solver_class()()
+        try:
+            solver.add_clauses(hard)
+            for _ in range(100):
+                lit = rng.choice((1, -1)) * rng.randint(1, 6)
+                soft[lit] = rng.randint(0, 9999)
+                solver.set_soft(lit, soft[lit] / 1000)
+                assert solver.solve()
+                best = min(
+                    sum(w for l, w in soft.items() if (l > 0) != bits[abs(l) - 1])
+                    for bits in itertools.product((False, True), repeat=6)
+                    if all(any((l > 0) == bits[abs(l) - 1] for l in c) for c in hard)
+                )
+                assert solver.get_cost() == best / 1000
+        finally:
+            solver.close()
+
+
 @pytest.mark.parametrize("method", ["set_soft", "add_soft_unit"])
 @pytest.mark.parametrize("literal", [True, 0, 2**40 + 1, -(2**31)])
 def test_native_coretrail_scalar_soft_literals_do_not_narrow_or_coerce(method, literal):

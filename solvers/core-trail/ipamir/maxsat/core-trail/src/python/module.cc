@@ -45,9 +45,42 @@ static int py_to_literal(PyObject* value, int* out) {
 
 static int py_to_weight(PyObject* value, coretrail::Weight* out) {
     if (PyBool_Check(value)) { PyErr_SetString(PyExc_TypeError, "Weights must be integers or floats, not bools."); return -1; }
-    if (PyLong_Check(value)) { long long v = PyLong_AsLongLong(value); if (PyErr_Occurred()) return -1; *out = coretrail::Weight(static_cast<std::int64_t>(v)); return 0; }
-    if (PyFloat_Check(value)) { double v = PyFloat_AsDouble(value); if (PyErr_Occurred()) return -1; if (!std::isfinite(v)) { PyErr_SetString(PyExc_ValueError, "Weights must be finite."); return -1; } *out = coretrail::Weight(v); return 0; }
-    PyErr_SetString(PyExc_TypeError, "Weights must be integers or floats."); return -1;
+    try {
+        if (PyLong_Check(value)) {
+            int overflow = 0;
+            const long long v = PyLong_AsLongLongAndOverflow(value, &overflow);
+            if (!overflow) {
+                *out = coretrail::Weight(static_cast<std::int64_t>(v));
+                return 0;
+            }
+            PyObject* str = PyObject_Str(value);
+            const char* utf8 = str ? PyUnicode_AsUTF8(str) : nullptr;
+            const std::string digits(utf8 ? utf8 : "");
+            Py_XDECREF(str);
+            if (!utf8) return -1;
+            *out = coretrail::Weight::parse(digits);
+            return 0;
+        }
+        if (PyFloat_Check(value)) {
+            const double v = PyFloat_AS_DOUBLE(value);
+            if (!std::isfinite(v)) {
+                PyErr_SetString(PyExc_ValueError, "Weights must be finite.");
+                return -1;
+            }
+            // The shortest decimal number that denotes this float: 0.1 is exactly 1/10.
+            char* str = PyOS_double_to_string(v, 'r', 0, 0, nullptr);
+            if (!str) return -1;
+            const std::string number(str);
+            PyMem_Free(str);
+            *out = coretrail::Weight::parse(number);
+            return 0;
+        }
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return -1;
+    }
+    PyErr_SetString(PyExc_TypeError, "Weights must be integers or floats.");
+    return -1;
 }
 
 static int py_to_int_vector(PyObject* seq, std::vector<int>* out) {
@@ -605,7 +638,12 @@ static PyObject* m_get_cost(PyCoreTrail* self, PyObject* args) {
     if (s == nullptr) return nullptr;
     try {
         const coretrail::Weight cost = s->get_cost();
-        return cost.is_integer() ? PyLong_FromLongLong(cost.as_integer()) : PyFloat_FromDouble(cost.as_double());
+        if (cost.is_int64()) return PyLong_FromLongLong(cost.as_int64());
+        const std::string number = cost.to_string();
+        if (cost.is_integer()) return PyLong_FromString(number.c_str(), nullptr, 10);
+        const double value = PyOS_string_to_double(number.c_str(), nullptr, nullptr);
+        if (value == -1.0 && PyErr_Occurred()) return nullptr;
+        return PyFloat_FromDouble(value);
     } catch (const std::runtime_error& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return nullptr;

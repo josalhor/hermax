@@ -23,19 +23,18 @@ def test_adapters_reject_contradictory_wcnfplus(cls):
 
 
 @pytest.mark.parametrize("method", ["set_soft", "add_clause"])
-def test_coretrail_rejects_total_weight_overflow_atomically(method):
+def test_coretrail_total_weight_may_exceed_64_bits(method):
     s = CoreTrailSolver()
     try:
         s.add_clause([-1])
         s.add_clause([-2])
         s.set_soft(1, (1 << 63) - 1)
-        with pytest.raises((ValueError, OverflowError), match="weight|range|overflow"):
-            if method == "set_soft":
-                s.set_soft(2, 1)
-            else:
-                s.solver.add_clause([2], weight=1)
+        if method == "set_soft":
+            s.set_soft(2, 1)
+        else:
+            s.solver.add_clause([2], weight=1)
         assert s.solve()
-        assert s.get_cost() == (1 << 63) - 1
+        assert s.get_cost() == 1 << 63
         s.set_soft(1, 0)
         s.set_soft(2, 1)
         assert s.solve()

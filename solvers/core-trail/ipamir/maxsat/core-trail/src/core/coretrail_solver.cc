@@ -586,7 +586,7 @@ bool CoreTrailSolver::remove_contradictory_objective_assumptions() {
         for (int l : *lits) {
             if (l > 0 || !active.contains(l) || !active.contains(-l))
                 continue;
-            const Weight minw = weight_min(wght_.at(l), wght_.at(-l));
+            const Weight minw = std::min(wght_.at(l), wght_.at(-l));
             original_core_ = {l, -l};
             const auto c = new_consequence(minw);
             cost_ += minw;
@@ -739,7 +739,7 @@ Weight CoreTrailSolver::disable_old_consequences() {
             auto iw = wght_.find(l);
             if (iw != wght_.end()) {
                 iw->second -= delta;
-                max_weight = weight_max(max_weight, iw->second);
+                max_weight = std::max(max_weight, iw->second);
                 if (iw->second < 0) {
                     throw std::runtime_error(
                         "disable_old_consequences: negative weight after rollback");
@@ -755,7 +755,7 @@ Weight CoreTrailSolver::disable_old_consequences() {
                 }
                 wght_[l] = -delta;
                 weight_order.push_unique(l);
-                max_weight = weight_max(max_weight, wght_.at(l));
+                max_weight = std::max(max_weight, wght_.at(l));
             }
         }
 
@@ -1128,7 +1128,7 @@ void CoreTrailSolver::process_am1(std::vector<int> am1, std::unordered_set<int>&
     while (am1.size() > 1U) {
         minw_ = wght_.at(am1[0]);
         for (int l : am1)
-            minw_ = weight_min(minw_, wght_.at(l));
+            minw_ = std::min(minw_, wght_.at(l));
         int b = static_cast<int>(am1.size()) - 1;
 
         Weight penalty = minw_ * b;
@@ -2090,7 +2090,9 @@ void CoreTrailSolver::add_clause(const std::vector<int>& clause, std::optional<W
         throw std::invalid_argument("soft clause cannot be empty");
     }
 
-    objective_.validate_weight(0, *weight, false);
+    if (*weight < 0) {
+        throw std::invalid_argument("weight must be non-negative");
+    }
     std::vector<int> mapped;
     mapped.reserve(clause.size());
     for (int l : clause) {
@@ -2144,9 +2146,6 @@ void CoreTrailSolver::set_soft(int lit, Weight weight) {
     if (weight < 0) {
         throw std::invalid_argument("weight must be positive");
     }
-    const auto mapped = e2i_.find(std::abs(lit));
-    const int existing = mapped == e2i_.end() ? 0 : (lit > 0 ? mapped->second : -mapped->second);
-    objective_.validate_weight(existing, weight, true);
     int lint = map_extlit(lit);
     if (all_sels_.find(lint) != all_sels_.end()) {
         auto it = original_wght_.find(lint);

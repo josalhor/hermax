@@ -16,7 +16,6 @@ from hermax.core.time_limits import validate_time_limit
 from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
 
 _MAX_I32 = (1 << 31) - 1
-_MAX_I64 = (1 << 63) - 1
 
 
 class CoreTrailSolver(IPAMIRSolver):
@@ -81,8 +80,6 @@ class CoreTrailSolver(IPAMIRSolver):
             raise ValueError("Weight must be a positive integer or finite float.")
         if isinstance(weight, float) and not math.isfinite(weight):
             raise ValueError("Weight must be finite.")
-        if isinstance(weight, int) and weight > _MAX_I64:
-            raise OverflowError(f"Weight exceeds CoreTrail's int64 range: {weight}")
         return weight
 
     @staticmethod
@@ -91,8 +88,6 @@ class CoreTrailSolver(IPAMIRSolver):
             raise ValueError("Weight must be a non-negative integer or finite float.")
         if isinstance(weight, float) and not math.isfinite(weight):
             raise ValueError("Weight must be finite.")
-        if isinstance(weight, int) and weight > _MAX_I64:
-            raise OverflowError(f"Weight exceeds CoreTrail's int64 range: {weight}")
         return weight
 
     def _normalize_clause(self, clause: List[int]) -> List[int]:
