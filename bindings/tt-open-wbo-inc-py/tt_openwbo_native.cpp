@@ -125,7 +125,7 @@ uint64_t TTOpenWBOIncNative::cost() const {
 bool TTOpenWBOIncNative::value(int v) const {
     if (!impl_->solver)
         throw std::runtime_error("solver has not been run");
-    if (v > 0 && v <= impl_->formula->nVars())
+    if (v > 0 && v <= impl_->model().size())
         return impl_->model()[v - 1] == l_True;
     return false;
 }

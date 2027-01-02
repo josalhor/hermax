@@ -4,14 +4,20 @@ import abc
 import math
 from dataclasses import dataclass
 from typing import List, Optional
-from itertools import chain
 
 from hermax.formula import WCNF
 
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.core.ipamir_state_mixin import IPAMIRStateMixin
 from hermax.core.formula_journal import FormulaJournal
-from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
+from hermax.core.utils import (
+    extract_wcnf_data,
+    merged_wcnf_soft_units,
+    normalize_wcnf_formula,
+    soft_cost,
+)
+from hermax.internal._clause_storage import is_native
+from hermax.internal.pysat_execution import pysat_keyboard_interrupts
 
 
 @dataclass(frozen=True)
@@ -19,6 +25,8 @@ class ReplaySolveResult:
     status: SolveStatus
     model: Optional[List[int]]
     cost: Optional[int | float]
+    # Raised again once the result is recorded.
+    interrupt: Optional[BaseException] = None
 
 
 class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
@@ -70,6 +78,14 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
             return
 
         raise ValueError(f"Unknown nonunit_soft_policy: {self.nonunit_soft_policy}")
+
+    def add_clauses(self, clauses) -> None:
+        if not is_native(clauses):
+            super().add_clauses(clauses)
+            return
+        self._require_open()
+        self._journal.add_hards(clauses)
+        self._invalidate_solution()
 
     def set_soft(self, lit: int, weight: int | float) -> None:
         self._require_open()
@@ -149,31 +165,21 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
         return [self._normalize_lit(a) for a in assumptions] if assumptions else []
 
     def _compute_wrapper_cost(self, model: List[int]) -> int | float:
-        asg = {abs(int(m)): int(m) > 0 for m in model}
-        total = 0
+        return soft_cost(model, self._soft_unit_by_lit, self._soft_nonunit)
 
-        for lit, w in self._soft_unit_by_lit.items():
-            v = abs(int(lit))
-            val = asg.get(v, False)
-            lit_true = val if lit > 0 else (not val)
-            if not lit_true:
-                total += w
+    def _load_native(self, native, assumptions: List[int] = (), softs=None) -> int:
+        """Load the formula into a native solver, with assumptions as hard units.
 
-        for cl, w in self._soft_nonunit:
-            sat = False
-            for l in cl:
-                lv = abs(int(l))
-                val = asg.get(lv, False)
-                if (int(l) > 0 and val) or (int(l) < 0 and not val):
-                    sat = True
-                    break
-            if not sat:
-                total += w
-
-        return total
-
-    def _snapshot(self, assumptions_as_hard_units: Optional[List[int]] = None) -> Dict[str, object]:
-        return self._journal.snapshot(assumptions_as_hard_units)
+        Returns the variable count. ``softs`` replaces the soft units.
+        """
+        count = max(self._num_vars, max(map(abs, assumptions), default=0))
+        softs = self._soft_unit_by_lit if softs is None else softs
+        native.load(count, self._hard_clauses._storage, softs)
+        for clause, weight in self._soft_nonunit:
+            native.addClause(clause, weight)
+        for lit in assumptions:
+            native.addClause([lit], None)
+        return count
 
     def solve(
         self,
@@ -196,7 +202,11 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
     ) -> bool:
         assumps = self._normalize_assumptions(assumptions)
 
-        result = self._run_replay_solve(assumps)
+        try:
+            with pysat_keyboard_interrupts():
+                result = self._run_replay_solve(assumps)
+        except KeyboardInterrupt as exc:
+            result = ReplaySolveResult(SolveStatus.INTERRUPTED, None, None, exc)
         if is_feasible(result.status) and result.model is None:
             self._set_result(status=SolveStatus.ERROR, model=None, cost=None)
             return False
@@ -209,6 +219,8 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
         if self._model is not None and is_feasible(self._status):
             self._last_cost = self._compute_wrapper_cost(self._model)
 
+        if result.interrupt is not None:
+            raise result.interrupt
         self._maybe_raise_on_abnormal(raise_on_abnormal)
         return is_feasible(self._status)
 
@@ -218,13 +230,8 @@ class ReplayFormulaSolverBase(IPAMIRStateMixin, IPAMIRSolver, abc.ABC):
 
     def _load_initial_formula(self, formula: WCNF) -> None:
         data = extract_wcnf_data(formula)
-        max_var = data.num_vars
-        for clause in chain(data.hard, (cl for cl, _ in data.soft)):
-            for lit in clause:
-                max_var = max(max_var, abs(self._normalize_lit(lit)))
-        self._journal.ensure_var(max_var)
-        for cl in data.hard:
-            self.add_clause(list(cl))
+        self._journal.ensure_var(data.num_vars)
+        self.add_clauses(data.hard)
         for cl, w in merged_wcnf_soft_units(data.soft):
             self.add_clause(list(cl), w)
 

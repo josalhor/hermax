@@ -1520,6 +1520,7 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                 env_uwr = env.copy()
                 env_uwr["MAXPRE"] = ""
                 env_uwr["USESCIP"] = ""
+                env_uwr["CXXFLAGS"] = (f"{env_uwr.get('CXXFLAGS', '')} -DHERMAX_EMBEDDED=1").strip()
                 self._make(["clean"], cwd=uwr_dir, env=env_uwr)
                 self._make(
                     ["build/release/lib/libuwrmaxsat.a", "-j", "LDFLAG_STATIC="],
@@ -1612,7 +1613,7 @@ class CMakeBuildURMaxSAT(CMakeBuild):
                     config.write("BUILD_DIR=build\nMAXPRE=\nUSESCIP=\nBIGWEIGHTS=\n")
                     config.write(
                         f"MINISATP_REL={env.get('CXXFLAGS', '-std=gnu++17')} -O3 -D NDEBUG "
-                        "-Wno-strict-aliasing -D COMINISATPS -U_ISOC23_SOURCE "
+                        "-Wno-strict-aliasing -D COMINISATPS -D HERMAX_EMBEDDED -U_ISOC23_SOURCE "
                         "-D_DEFAULT_SOURCE -D_GNU_SOURCE\n"
                     )
                     config.write("MINISATP_FPIC=-fPIC\n")
@@ -2013,12 +2014,16 @@ CMAKE_NATIVE_CORE_SPECS = {
     "hermax.core.nuwls_c_ibr": {
         "component": "nuwls-c-ibr",
         "target": "nuwls_c_ibr_core",
-        "source_roots": ["bindings/nuwls-c-ibr-py", "solvers/NuWLS-c-IBR/code"],
+        "source_roots": ["bindings/common", "bindings/nuwls-c-ibr-py", "solvers/NuWLS-c-IBR/code"],
     },
     "hermax.core.spb_maxsat_c_fps": {
         "component": "spb-maxsat-c-fps",
         "target": "spb_maxsat_c_fps_core",
-        "source_roots": ["bindings/spb-maxsat-c-fps-py", "solvers/SPB-MaxSAT-c-FPS/code"],
+        "source_roots": [
+            "bindings/common",
+            "bindings/spb-maxsat-c-fps-py",
+            "solvers/SPB-MaxSAT-c-FPS/code",
+        ],
     },
     "hermax.core.wmaxcdcl": {
         "component": "wmaxcdcl",

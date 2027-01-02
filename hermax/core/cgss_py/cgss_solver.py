@@ -6,6 +6,7 @@ from hermax.formula import WCNF
 
 from hermax.core.ipamir_replay_base import ReplayFormulaSolverBase, ReplaySolveResult
 from hermax.core.ipamir_solver_interface import SolveStatus
+from hermax.internal.pysat_execution import pysat_keyboard_interrupts
 
 
 def _load_cgss_backend():
@@ -60,7 +61,8 @@ class _CGSSBaseSolver(ReplayFormulaSolverBase):
                 pmres=bool(self._pmres_default),
                 verbose=0,
             )
-            model = backend.compute()
+            with pysat_keyboard_interrupts():
+                model = backend.compute()
             if model is None:
                 return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
             return ReplaySolveResult(

@@ -42,7 +42,6 @@ def test_portfolio_add_clause_validation_is_atomic():
         solver.add_clause([3, 0])
 
     assert solver._num_vars == 0
-    assert solver._ops == []
     assert solver._hard_clauses == []
     solver.close()
 
@@ -74,7 +73,6 @@ def test_portfolio_add_soft_relaxed_validation_is_atomic():
         solver.add_soft_relaxed([3, 0], 3, relax_var=4)
 
     assert solver._num_vars == 0
-    assert solver._ops == []
     assert solver._hard_clauses == []
     assert solver._softs == []
     solver.close()

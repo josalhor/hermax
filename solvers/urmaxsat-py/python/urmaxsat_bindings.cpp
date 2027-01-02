@@ -9,7 +9,8 @@
 #include <stdexcept>
 #include <cstdlib>
 #include "../uwrmaxsat/ipamir.h"
-#include "hermax_ctrlc_guard.h"
+#include "hermax_interrupt.h"
+#include "hermax_formula.h"
 typedef struct {
     PyObject_HEAD void *solver;
     PyObject *callback;
@@ -17,7 +18,7 @@ typedef struct {
     PyObject *exc_value;
     PyObject *exc_tb;
     int num_vars;
-    hermax_ctrlc_guard ctrlc_guard;
+    int last_result;
 } PyUWr;
 static PyTypeObject UWrType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate() {
@@ -64,13 +65,11 @@ static bool restore_callback_error(PyUWr *s) {
 }
 static int callback(void *state) {
     auto *s = (PyUWr *)state;
-    if (!s)
+    if (hermax::InterruptScope::pending())
+        return 1;
+    if (!s->callback)
         return 0;
     PyGILState_STATE gil = PyGILState_Ensure();
-    if (!s->callback) {
-        PyGILState_Release(gil);
-        return 0;
-    }
     PyObject *r = PyObject_CallNoArgs(s->callback);
     int out = 0;
     if (!r) {
@@ -99,10 +98,12 @@ static PyObject *construct(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
     s->callback = nullptr;
     s->exc_type = s->exc_value = s->exc_tb = nullptr;
     s->num_vars = 0;
+    s->last_result = 0;
     try {
         s->solver = ipamir_init();
         if (!s->solver)
             throw std::runtime_error("Failed to initialize UWrMaxSAT solver.");
+        ipamir_set_terminate(s->solver, s, callback);
     } catch (...) {
         Py_DECREF((PyObject *)s);
         translate();
@@ -121,7 +122,7 @@ static void dealloc(PyUWr *s) {
 }
 static void ensure(PyUWr *s) {
     if (!s->solver)
-        throw std::runtime_error("UWrMaxSAT native state was released after Ctrl-C interruption.");
+        throw std::runtime_error("UWrMaxSAT native state is released.");
 }
 static int ints(PyObject *o, std::vector<int> &v, const char *msg) {
     PyObject *q = PySequence_Fast(o, msg);
@@ -161,6 +162,26 @@ static PyObject *newvar(PyUWr *s, PyObject *) {
         return nullptr;
     }
 }
+static void add(PyUWr *s, const std::vector<int> &clause, bool soft, long long weight) {
+    ensure(s);
+    int maxv = s->num_vars;
+    for (int lit : clause)
+        if (std::abs(lit) > maxv)
+            maxv = std::abs(lit);
+    if (!soft || clause.size() != 1) {
+        for (int lit : clause)
+            ipamir_add_hard(s->solver, lit);
+        if (soft) {
+            int aux = ++maxv;
+            ipamir_add_hard(s->solver, aux);
+            ipamir_add_hard(s->solver, 0);
+            ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
+        } else
+            ipamir_add_hard(s->solver, 0);
+    } else
+        ipamir_add_soft_lit(s->solver, -clause[0], (uint64_t)weight);
+    s->num_vars = maxv;
+}
 static PyObject *addclause(PyUWr *s, PyObject *args, PyObject *kw) {
     static const char *n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
@@ -181,24 +202,7 @@ static PyObject *addclause(PyUWr *s, PyObject *args, PyObject *kw) {
         }
     }
     try {
-        ensure(s);
-        int maxv = s->num_vars;
-        for (int lit : v)
-            if (std::abs(lit) > maxv)
-                maxv = std::abs(lit);
-        if (!soft || v.size() != 1) {
-            for (int lit : v)
-                ipamir_add_hard(s->solver, lit);
-            if (soft) {
-                int aux = ++maxv;
-                ipamir_add_hard(s->solver, aux);
-                ipamir_add_hard(s->solver, 0);
-                ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
-            } else
-                ipamir_add_hard(s->solver, 0);
-        } else
-            ipamir_add_soft_lit(s->solver, -v[0], (uint64_t)weight);
-        s->num_vars = maxv;
+        add(s, v, soft, weight);
         Py_RETURN_NONE;
     } catch (...) {
         translate();
@@ -219,8 +223,8 @@ static PyObject *assume(PyUWr *s, PyObject *arg) {
         return nullptr;
     }
 }
-// The Ctrl-C guard uses longjmp: retain the GIL so interruption cannot
-// bypass restoration of Python thread state.
+// The solver keeps global state, so the GIL stays held to keep solves from
+// running in parallel.
 static PyObject *solve(PyUWr *s, PyObject *) {
     try {
         ensure(s);
@@ -228,42 +232,17 @@ static PyObject *solve(PyUWr *s, PyObject *) {
         translate();
         return nullptr;
     }
-    int gr = hermax_ctrlc_guard_enter(&s->ctrlc_guard, nullptr);
-    if (gr == HERMAX_CTRLC_ENTERED) {
-        int result = 0;
-        std::exception_ptr error;
+    s->last_result = 40; // ERROR, unless the solver returns
+    std::exception_ptr error;
+    {
+        hermax::InterruptScope interrupt;
         try {
-            result = ipamir_solve(s->solver);
+            s->last_result = ipamir_solve(s->solver);
         } catch (...) {
             error = std::current_exception();
         }
-        hermax_ctrlc_guard_leave(&s->ctrlc_guard);
-        if (restore_callback_error(s))
-            return nullptr;
-        if (error) {
-            try {
-                std::rethrow_exception(error);
-            } catch (...) {
-                translate();
-                return nullptr;
-            }
-        }
-        return PyLong_FromLong(result);
     }
-    if (gr == HERMAX_CTRLC_INTERRUPTED) {
-        hermax_ctrlc_guard_leave(&s->ctrlc_guard);
-        release_solver(s);
-        PyErr_SetNone(PyExc_KeyboardInterrupt);
-        return nullptr;
-    }
-    int result = 0;
-    std::exception_ptr error;
-    try {
-        result = ipamir_solve(s->solver);
-    } catch (...) {
-        error = std::current_exception();
-    }
-    if (restore_callback_error(s))
+    if (restore_callback_error(s) || PyErr_CheckSignals() < 0)
         return nullptr;
     if (error) {
         try {
@@ -273,8 +252,10 @@ static PyObject *solve(PyUWr *s, PyObject *) {
             return nullptr;
         }
     }
-    return PyLong_FromLong(result);
+    return PyLong_FromLong(s->last_result);
 }
+// The result of the last solve, also when solve() raised.
+static PyObject *lastresult(PyUWr *s, PyObject *) { return PyLong_FromLong(s->last_result); }
 static PyObject *cost(PyUWr *s, PyObject *) {
     try {
         ensure(s);
@@ -315,8 +296,6 @@ static PyObject *setterm(PyUWr *s, PyObject *arg) {
         Py_XINCREF(arg == Py_None ? nullptr : arg);
         Py_XDECREF(s->callback);
         s->callback = arg == Py_None ? nullptr : arg;
-        ipamir_set_terminate(s->solver, s->callback ? s : nullptr,
-                             s->callback ? callback : nullptr);
         Py_RETURN_NONE;
     } catch (...) {
         translate();
@@ -327,18 +306,41 @@ static PyObject *signature(PyUWr *, PyObject *) {
     const char *x = ipamir_signature();
     return PyUnicode_FromString(x ? x : "");
 }
+static PyObject *load(PyUWr *s, PyObject *args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { ++s->num_vars; },
+            [s](const std::vector<int> &clause, bool soft, long long weight) {
+                add(s, clause, soft, weight);
+            });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
+static PyObject *model(PyUWr *s, PyObject *args) {
+    try {
+        ensure(s);
+        return hermax::read_model(args, [s](int var) { return ipamir_val_lit(s->solver, var) == var; });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)newvar, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))addclause, METH_VARARGS | METH_KEYWORDS, nullptr},
     {"assume", (PyCFunction)assume, METH_O, nullptr},
     {"solve", (PyCFunction)solve, METH_NOARGS, nullptr},
+    {"lastResult", (PyCFunction)lastresult, METH_NOARGS, nullptr},
     {"getCost", (PyCFunction)cost, METH_NOARGS, nullptr},
     {"getValue", (PyCFunction)value, METH_O, nullptr},
     {"set_terminate", (PyCFunction)setterm, METH_O, nullptr},
     {"signature", (PyCFunction)signature, METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
-static PyModuleDef module = {PyModuleDef_HEAD_INIT, "urmaxsat_py", "UWrMaxSAT native binding", -1,
-                             methods};
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, "urmaxsat_py", "UWrMaxSAT native binding", -1, nullptr};
 PyMODINIT_FUNC PyInit_urmaxsat_py() {
     UWrType.tp_name = "urmaxsat_py.UWrMaxSAT";
     UWrType.tp_basicsize = sizeof(PyUWr);

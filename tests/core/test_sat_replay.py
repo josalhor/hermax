@@ -19,7 +19,7 @@ def test_pysat_replay_solver_uses_journaled_hard_clauses_and_assumptions():
     result = solver.solve(assumptions=[-2])
 
     assert result.status == "unsat"
-    assert solver._journal.snapshot()["hard_clauses"] == [[1, 2], [-1]]
+    assert solver._journal.hard_clauses == [[1, 2], [-1]]
 
 
 def test_pysat_replay_solver_returns_a_sat_model():

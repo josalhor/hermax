@@ -1,7 +1,7 @@
 import pytest
 
+from hermax.core import urmaxsat_comp_py
 from hermax.core.ipamir_native_incremental_base import NativeIncrementalSolverBase
-from hermax.core.formula_journal import FormulaJournal
 from hermax.core.ipamir_solver_interface import SolveStatus
 from hermax.core.uwrmaxsat_comp_py.urmaxsat_solver import UWrMaxSATCompSolver
 
@@ -39,12 +39,8 @@ class _NativeProbe(NativeIncrementalSolverBase):
     def _backend_new_var(self, var_id):
         self.backend.new_var(var_id)
 
-    def add_clause(self, clause):
-        self._require_open()
-        normalized = self._normalize_clause(clause)
-        self.backend.add_clause(normalized)
-        self._record_hard_clause(normalized)
-        self._invalidate_solution()
+    def _backend_add_clause(self, clause):
+        self.backend.add_clause(clause)
 
     def set_soft(self, lit, weight):
         self._require_open()
@@ -52,8 +48,7 @@ class _NativeProbe(NativeIncrementalSolverBase):
         normalized_weight = self._normalize_positive_weight(weight)
         self._ensure_var(abs(normalized))
         self.backend.set_soft(normalized, normalized_weight)
-        self._record_soft_unit(normalized, normalized_weight)
-        self._invalidate_solution()
+        self._record_soft(normalized, normalized_weight)
 
     def add_soft_unit(self, lit, weight):
         self.set_soft(lit, weight)
@@ -93,7 +88,6 @@ def test_native_clause_failure_does_not_leave_phantom_variables():
         solver.add_clause([3])
 
     assert solver.num_vars == 0
-    assert solver._journal.hard_clauses == []
 
 
 def test_native_soft_failure_does_not_leave_phantom_variables():
@@ -104,7 +98,7 @@ def test_native_soft_failure_does_not_leave_phantom_variables():
         solver.set_soft(4, 2)
 
     assert solver.num_vars == 0
-    assert solver._journal.soft_units == {}
+    assert solver._soft_by_lit == {}
 
 
 def test_native_variable_allocation_failure_does_not_leave_phantom_variables():
@@ -123,36 +117,47 @@ def test_native_solver_assumptions_do_not_extend_persistent_formula():
     solver._normalize_assumptions([5])
 
     assert solver.num_vars == 0
-    assert solver._journal.hard_clauses == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="UWrMaxSATComp zero-weight removal mutates formula state before rebuild succeeds",
-)
-def test_uwr_comp_zero_weight_rebuild_failure_is_atomic():
-    solver = object.__new__(UWrMaxSATCompSolver)
-    solver._closed = False
-    solver._status = SolveStatus.UNKNOWN
-    solver._model = None
-    solver._last_cost = None
-    solver._journal = FormulaJournal()
-    solver.solver = object()
-    solver._anon_soft_by_lit = {-1: 7}
-    solver._id_soft_b_weight = {}
-    solver._soft_ids = {}
-    solver._hard_only_guard_installed = False
-    solver._hard_clauses = []
+def test_uwr_comp_zero_weight_rebuild_failure_is_atomic(monkeypatch):
+    solver = UWrMaxSATCompSolver()
+    solver.set_soft(-1, 7)
+    backend = solver.solver
 
-    solver._journal.set_soft(-1, 7)
-
-    def fail_rebuild():
+    def fail():
         raise RuntimeError("synthetic rebuild failure")
 
-    solver._rebuild_backend = fail_rebuild
+    with monkeypatch.context() as patch:
+        patch.setattr(urmaxsat_comp_py, "UWrMaxSAT", fail)
+        with pytest.raises(RuntimeError, match="synthetic rebuild failure"):
+            solver.set_soft(-1, 0)
 
-    with pytest.raises(RuntimeError, match="synthetic rebuild failure"):
-        solver.set_soft(-1, 0)
+    assert solver._soft_by_lit == {-1: 7}
+    assert solver.solver is backend
+    solver.add_clause([1])
+    assert solver.solve() and solver.get_cost() == 7
+    solver.close()
 
-    assert solver._anon_soft_by_lit == {-1: 7}
-    assert solver._journal.soft_units == {-1: 7}
+
+def test_uwr_comp_objective_ignores_its_internal_soft_variable():
+    """Hard-only formulas get a soft variable, whose number the user may take later."""
+    solver = UWrMaxSATCompSolver()
+    solver.add_clause([1])
+    assert solver.solve() and solver.get_cost() == 0
+    solver.add_clause([-2])
+    solver.set_soft(-1, 3)
+    assert solver.solve()
+    assert solver.get_model() == [1, -2]
+    assert solver.get_cost() == 3
+    solver.close()
+
+
+def test_uwr_comp_internal_soft_variable_avoids_assumptions():
+    solver = UWrMaxSATCompSolver()
+    solver.add_clause([1])
+    assert solver.solve() and solver.get_cost() == 0
+    solver.set_soft(-1, 5)
+    # Variable 2 is new to the solver, and is the one it used internally.
+    assert solver.solve(assumptions=[-2])
+    assert solver.get_cost() == 5
+    solver.close()

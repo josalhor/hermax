@@ -43,7 +43,7 @@ set(NUWLS_SOURCES
     "${NUWLS_ROOT}/clusterings/SequenceStatistic.cc"
     "${NUWLS_ROOT}/solvers/glucose4.1/core/Solver.cc"
     "${NUWLS_ROOT}/solvers/glucose4.1/utils/System.cc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/nuwls_native.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/nuwls_family_native.cpp"
 )
 
 if(HERMAX_CORE_ARCHIVE)
@@ -85,7 +85,8 @@ if(NOT PYTHON_EXTENSION_SUFFIX)
   message(FATAL_ERROR "Could not determine the Python extension suffix")
 endif()
 
-add_library(nuwls_c_ibr MODULE python/nuwls_c_ibr_bindings.cpp)
+add_library(nuwls_c_ibr MODULE ../common/nuwls_family_bindings.cpp)
+target_compile_definitions(nuwls_c_ibr PRIVATE HERMAX_MODULE=nuwls_c_ibr HERMAX_CLASS=NuWLSCIBR)
 set_target_properties(nuwls_c_ibr PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
 target_link_libraries(nuwls_c_ibr PRIVATE Python3::Module nuwls_c_ibr_core)
 

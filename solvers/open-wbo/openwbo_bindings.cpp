@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include "openwbo_native.h"
+#include "../../bindings/common/hermax_formula.h"
 #include <new>
 #include <vector>
 #include <stdexcept>
@@ -41,23 +42,12 @@ static PyObject *make_solver(PyTypeObject *type, openwbo_native::Solver::Kind ki
     }
     return (PyObject *)self;
 }
-static PyObject *oll_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
+template <openwbo_native::Solver::Kind kind>
+static PyObject *solver_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
     static const char *names[] = {nullptr};
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
         return nullptr;
-    return make_solver(t, openwbo_native::Solver::Kind::OLL);
-}
-static PyObject *part_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
-        return nullptr;
-    return make_solver(t, openwbo_native::Solver::Kind::PartMSU3);
-}
-static PyObject *auto_new(PyTypeObject *t, PyObject *args, PyObject *kwargs) {
-    static const char *names[] = {nullptr};
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "", const_cast<char **>(names)))
-        return nullptr;
-    return make_solver(t, openwbo_native::Solver::Kind::Auto);
+    return make_solver(t, kind);
 }
 static void solver_dealloc(PySolver *self) {
     delete self->solver;
@@ -130,12 +120,12 @@ static PyObject *solver_solve(PySolver *s, PyObject *args, PyObject *kwargs) {
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:solve", (char **)names, &assumptions))
         return nullptr;
     std::vector<int> a;
-    bool has = assumptions != Py_None;
-    if (has && sequence_ints(assumptions, a, "assumptions must be an iterable of integers") < 0)
+    if (assumptions != Py_None &&
+        sequence_ints(assumptions, a, "assumptions must be an iterable of integers") < 0)
         return nullptr;
     bool result = false;
     std::exception_ptr error;
-    Py_BEGIN_ALLOW_THREADS try { result = s->solver->solve(a, has); } catch (...) {
+    Py_BEGIN_ALLOW_THREADS try { result = s->solver->solve(a); } catch (...) {
         error = std::current_exception();
     }
     Py_END_ALLOW_THREADS if (error) {
@@ -171,7 +161,29 @@ static PyObject *solver_get_value(PySolver *s, PyObject *arg) {
         return nullptr;
     }
 }
+static PyObject *solver_load(PySolver *s, PyObject *args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->solver->new_var(); },
+            [s](const std::vector<int> &clause, bool soft, long long weight) {
+                s->solver->add_clause(clause, soft, weight);
+            });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
+static PyObject *solver_model(PySolver *s, PyObject *args) {
+    try {
+        return hermax::read_model(args, [s](int var) { return s->solver->get_value(var); });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)solver_load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)solver_model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)solver_new_var, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))solver_add_clause, METH_VARARGS | METH_KEYWORDS,
      nullptr},
@@ -189,8 +201,7 @@ static int ready_type(PyTypeObject *t, const char *name, newfunc ctor) {
     return PyType_Ready(t);
 }
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "openwbo",
-                             "Open-WBO (OLL, PartMSU3/MSU3, Auto) — rebuild-on-solve + "
-                             "unit-by-literal last-wins + assumptions",
+                             "Open-WBO (OLL, PartMSU3/MSU3, Auto)",
                              -1, nullptr};
 static int add_type(PyObject *m, const char *name, PyTypeObject *type) {
     Py_INCREF(type);
@@ -204,9 +215,9 @@ PyMODINIT_FUNC PyInit_openwbo(void) {
     PyObject *m = PyModule_Create(&module);
     if (!m)
         return nullptr;
-    if (ready_type(&OLLType, "openwbo.OLL", oll_new) < 0 ||
-        ready_type(&PartType, "openwbo.PartMSU3", part_new) < 0 ||
-        ready_type(&AutoType, "openwbo.Auto", auto_new) < 0 || add_type(m, "OLL", &OLLType) < 0 ||
+    if (ready_type(&OLLType, "openwbo.OLL", solver_new<openwbo_native::Solver::Kind::OLL>) < 0 ||
+        ready_type(&PartType, "openwbo.PartMSU3", solver_new<openwbo_native::Solver::Kind::PartMSU3>) < 0 ||
+        ready_type(&AutoType, "openwbo.Auto", solver_new<openwbo_native::Solver::Kind::Auto>) < 0 || add_type(m, "OLL", &OLLType) < 0 ||
         add_type(m, "PartMSU3", &PartType) < 0 || add_type(m, "Auto", &AutoType) < 0) {
         Py_DECREF(m);
         return nullptr;

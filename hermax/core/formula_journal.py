@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 
-from typing import Callable, Dict, List, Optional
+from typing import Dict, List
 
 from hermax.formula import WCNF
 from hermax.core.utils import _SoftTerms
+from hermax.internal._clause_storage import ClauseStorage
 
 
 class FormulaJournal:
@@ -77,6 +78,10 @@ class FormulaJournal:
         self._formula.append(normalized)
         self.ensure_var(max(map(abs, normalized), default=0))
 
+    def add_hards(self, clauses: ClauseStorage) -> None:
+        self._formula.hard.extend(clauses)
+        self.ensure_var(clauses.max_var)
+
     def set_soft(self, lit: int, weight: int | float) -> None:
         lit = self._normalize_literal(lit)
         weight = self._normalize_weight(weight, allow_zero=True)
@@ -106,51 +111,6 @@ class FormulaJournal:
         result.soft.extend(self._formula.soft)
         result.wght.extend(self._formula.wght)
         return result
-
-    def snapshot(self, assumptions_as_hard_units: Optional[List[int]] = None) -> Dict[str, object]:
-        """Materialize independent Python values only for the process boundary."""
-        assumptions = [self._normalize_literal(lit) for lit in assumptions_as_hard_units or ()]
-        hard = self.hard_clauses.to_lists()
-        hard.extend([[lit] for lit in assumptions])
-        return {
-            "num_vars": max(self.num_vars, max(map(abs, assumptions), default=0)),
-            "hard_clauses": hard,
-            "soft_units": list(self.soft_units.items()),
-            "soft_nonunit": [(list(clause), weight) for clause, weight in self.soft_nonunit],
-        }
-
-    @classmethod
-    def from_snapshot(cls, snapshot: Dict[str, object]) -> "FormulaJournal":
-        journal = cls()
-        journal.num_vars = snapshot["num_vars"]
-        for clause in snapshot["hard_clauses"]:
-            journal.add_hard(clause)
-        for lit, weight in snapshot["soft_units"]:
-            journal.set_soft(lit, weight)
-        for clause, weight in snapshot["soft_nonunit"]:
-            journal.add_soft_nonunit(clause, weight)
-        return journal
-
-    def replay(
-        self,
-        *,
-        new_var: Callable[[int], None],
-        add_hard: Callable[[List[int]], None],
-        set_soft: Callable[[int, int], None],
-        add_soft_nonunit: Callable[[List[int], int], None],
-        add_hards=None,
-    ) -> None:
-        for var in range(1, self.num_vars + 1):
-            new_var(var)
-        if add_hards is not None:
-            add_hards(self.hard_clauses)
-        else:
-            for clause in self.hard_clauses:
-                add_hard(list(clause))
-        for lit, weight in self.soft_units.items():
-            set_soft(lit, weight)
-        for clause, weight in self.soft_nonunit:
-            add_soft_nonunit(list(clause), weight)
 
     def clear(self) -> None:
         self._formula = WCNF()

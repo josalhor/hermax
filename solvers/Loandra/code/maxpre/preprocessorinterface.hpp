@@ -18,8 +18,8 @@ private:
 	bool preprocessed;
 	bool useBVEGateExtraction;
 	bool useLabelMatching;
-	int BVElocalGrow;
-	int BVEglobalGrow;
+	int BVElocalGrow = 0;
+	int BVEglobalGrow = 0;
 
 	Preprocessor::Options opt;
 

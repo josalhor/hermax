@@ -20,7 +20,7 @@ def test_incomplete_namespace_openwboinc_alias_imports():
 
 def test_spb_basic_weighted_smoke():
     _require_spb()
-    s = SPBMaxSATCFPS()
+    s = SPBMaxSATCFPS(default_time_limit=3)
     s.add_clause([1])  # hard: x1 must be true
     s.add_soft_unit(-1, 3)  # penalize x1 = True
     ok = s.solve()
@@ -37,7 +37,7 @@ def test_spb_basic_weighted_smoke():
 
 def test_spb_assumptions_emulated_by_hard_units():
     _require_spb()
-    s = SPBMaxSATCFPS()
+    s = SPBMaxSATCFPS(default_time_limit=3)
     s.add_clause([1, 2])  # hard
     s.add_soft_unit(-1, 5)  # cost if x1=True
     s.add_soft_unit(-2, 7)  # cost if x2=True

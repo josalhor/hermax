@@ -45,11 +45,12 @@ if(NOT PYTHON_EXTENSION_SUFFIX)
 endif()
 
 add_library(wmaxcdcl MODULE python/wmaxcdcl_bindings.cpp)
-set_target_properties(wmaxcdcl PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
+set_target_properties(wmaxcdcl PROPERTIES
+    SUFFIX "${PYTHON_EXTENSION_SUFFIX}"
+    CXX_STANDARD 17)
 target_link_libraries(wmaxcdcl PRIVATE Python3::Module wmaxcdcl_core ZLIB::ZLIB)
 
 set_target_properties(wmaxcdcl PROPERTIES
   PREFIX ""
   OUTPUT_NAME "wmaxcdcl"
 )
-set_target_properties(wmaxcdcl PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)

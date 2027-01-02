@@ -282,3 +282,33 @@ def test_selective_with_literal_preserves_rows_and_cow():
     for invalid in ((4,), (-1,), (2, 1), (2, 2)):
         with pytest.raises((ValueError, OverflowError)):
             storage.with_literal(4, rows=invalid)
+
+
+@pytest.mark.parametrize("rows", [[], [[]], [[1, -2], [], [3]], [[1], [2**40, -5]]])
+def test_storage_pickles(rows):
+    import pickle
+
+    copied = pickle.loads(pickle.dumps(ClauseStorage(rows), protocol=5))
+    assert copied.to_lists() == rows
+    copied.append([7])
+    assert copied.to_lists() == [*rows, [7]]
+
+
+@pytest.mark.parametrize(
+    "literals,ends",
+    [
+        ([0], [0, 1]),
+        ([-(2**31)], [0, 1]),
+        ([1], [0, 2]),
+        ([1], [1, 1]),
+        ([1, 2], [0, 2, 1, 2]),
+        ([], []),
+    ],
+)
+def test_storage_rejects_malformed_buffers(literals, ends):
+    from array import array
+
+    from hermax.internal._clauses import Storage
+
+    with pytest.raises(ValueError):
+        Storage(array("i", literals).tobytes(), array("Q", ends).tobytes())

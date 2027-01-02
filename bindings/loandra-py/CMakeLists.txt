@@ -26,17 +26,43 @@ file(GLOB_RECURSE GLUCOSE_SOURCES
 )
 
 list(FILTER SOURCES EXCLUDE REGEX "/Main\\.cc$")
-list(FILTER SOURCES EXCLUDE REGEX "/algorithms/Alg_CBLIN\\.cc$")
 list(FILTER SOURCES EXCLUDE REGEX "/algorithms/Alg_OLL_ITER\\.cc$")
 list(FILTER GLUCOSE_SOURCES EXCLUDE REGEX "solvers/glucose4\\.1/simp/Main\\.cc$")
 list(APPEND SOURCES ${GLUCOSE_SOURCES})
 list(APPEND SOURCES loandra_native.cpp)
 
+# MaxPre, the preprocessor Loandra's own algorithm needs, with its Glucose 3.0.
+set(MAXPRE_ROOT "${LOANDRA_ROOT}/maxpre")
+set(MAXPRE_SOURCES)
+foreach(name preprocessor inputreader outputreader preprocessedinstance trace utility
+        probleminstance timer clause log AMSLEX touchedlist preprocessorinterface
+        cardinalityconstraint satlikeinterface)
+    list(APPEND MAXPRE_SOURCES "${MAXPRE_ROOT}/${name}.cpp")
+endforeach()
+set(MAXPRE_GLUCOSE "${MAXPRE_ROOT}/satsolver/solvers/glucose-3.0")
+list(APPEND MAXPRE_SOURCES
+    "${MAXPRE_GLUCOSE}/core/Solver.cc"
+    "${MAXPRE_GLUCOSE}/utils/Options.cc"
+    "${MAXPRE_GLUCOSE}/utils/System.cc"
+)
+
 if(HERMAX_CORE_ARCHIVE)
     add_library(loandra_core STATIC IMPORTED GLOBAL)
     set_target_properties(loandra_core PROPERTIES IMPORTED_LOCATION "${HERMAX_CORE_ARCHIVE}")
 else()
-    add_library(loandra_core STATIC ${SOURCES})
+    # An object library, because its Glucose must not see the headers or share
+    # the namespace of Loandra's Glucose 4.1.
+    add_library(loandra_maxpre OBJECT ${MAXPRE_SOURCES})
+    set_target_properties(loandra_maxpre PROPERTIES INCLUDE_DIRECTORIES "${MAXPRE_GLUCOSE}")
+    target_compile_definitions(loandra_maxpre PRIVATE
+        __STDC_LIMIT_MACROS
+        __STDC_FORMAT_MACROS
+        Glucose=MaxPreGlucose
+    )
+    # MaxPre relies on headers that newer compilers no longer include for it.
+    target_compile_options(loandra_maxpre PRIVATE
+        "SHELL:-include string" "SHELL:-include cstdint")
+    add_library(loandra_core STATIC ${SOURCES} $<TARGET_OBJECTS:loandra_maxpre>)
 endif()
 if(NOT HERMAX_CORE_ARCHIVE)
     target_compile_definitions(loandra_core PRIVATE
@@ -65,7 +91,9 @@ if(NOT PYTHON_EXTENSION_SUFFIX)
 endif()
 
 add_library(loandra MODULE python/loandra_bindings.cpp)
-set_target_properties(loandra PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
+set_target_properties(loandra PROPERTIES
+    SUFFIX "${PYTHON_EXTENSION_SUFFIX}"
+    CXX_STANDARD 17)
 target_link_libraries(loandra PRIVATE Python3::Module loandra_core)
 
 find_library(GMP_LIBRARY gmp)

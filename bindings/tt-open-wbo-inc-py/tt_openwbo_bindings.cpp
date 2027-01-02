@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <new>
 #include <exception>
+#include "../common/hermax_exit_hook.h"
+#include "../common/hermax_formula.h"
 #include "tt_openwbo_native.h"
 
 typedef struct {
@@ -82,7 +84,7 @@ static PyObject* tt_add(PyTTOpenWBOInc* s, PyObject* args, PyObject* kw) {
             }
             v.push_back((int)x);
         }
-        Py_DECREF(q);
+        Py_CLEAR(q);
         long long weight = 0;
         bool soft = w != Py_None;
         if (soft) {
@@ -97,20 +99,14 @@ static PyObject* tt_add(PyTTOpenWBOInc* s, PyObject* args, PyObject* kw) {
         s->native->add_clause(v, soft, weight);
         Py_RETURN_NONE;
     } catch (...) {
-        Py_DECREF(q);
+        Py_XDECREF(q);
         tt_translate();
         return nullptr;
     }
 }
-static PyObject* tt_solve(PyTTOpenWBOInc* s, PyObject*) {
+static PyObject* tt_solve(PyTTOpenWBOInc* s, PyObject* args) {
     try {
-        bool r = false;
-        std::exception_ptr e;
-        Py_BEGIN_ALLOW_THREADS try { r = s->native->solve(); } catch (...) {
-            e = std::current_exception();
-        }
-        Py_END_ALLOW_THREADS if (e) std::rethrow_exception(e);
-        return PyBool_FromLong(r);
+        return hermax::solve_with_exit_hook(args, [s] { return s->native->solve(); });
     } catch (...) {
         tt_translate();
         return nullptr;
@@ -139,10 +135,32 @@ static PyObject* tt_value(PyTTOpenWBOInc* s, PyObject* o) {
         return nullptr;
     }
 }
+static PyObject* tt_load(PyTTOpenWBOInc* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->native->new_var(); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                s->native->add_clause(clause, soft, weight);
+            });
+    } catch (...) {
+        tt_translate();
+        return nullptr;
+    }
+}
+static PyObject* tt_model(PyTTOpenWBOInc* s, PyObject* args) {
+    try {
+        return hermax::read_model(args, [s](int var) { return s->native->value(var); });
+    } catch (...) {
+        tt_translate();
+        return nullptr;
+    }
+}
 static PyMethodDef tt_methods[] = {
+    {"load", (PyCFunction)tt_load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)tt_model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)tt_newvar, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))tt_add, METH_VARARGS | METH_KEYWORDS, nullptr},
-    {"solve", (PyCFunction)tt_solve, METH_NOARGS, nullptr},
+    {"solve", (PyCFunction)tt_solve, METH_VARARGS, nullptr},
     {"getCost", (PyCFunction)tt_cost, METH_NOARGS, nullptr},
     {"getValue", (PyCFunction)tt_value, METH_O, nullptr},
     {nullptr, nullptr, 0, nullptr}};

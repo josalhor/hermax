@@ -31,7 +31,6 @@ IN THE SOFTWARE.
 #include "Main_utils.h"
 #include "Debug.h"
 #include "ipamir.h"
-#include <signal.h>
 
 extern bool opt_satisfiable_out;
 
@@ -71,17 +70,6 @@ struct MySolver {
     int solving_count;
 };
 
-namespace
-{
-void restore_ipamir_signal_handlers()
-{
-    signal(SIGINT, SIG_DFL);
-#ifdef SIGXCPU
-    signal(SIGXCPU, SIG_DFL);
-#endif
-}
-}
-
 extern "C" {
 
 /**
@@ -119,7 +107,6 @@ IPAMIR_API void * ipamir_init ()
  */
 IPAMIR_API void ipamir_release (void * solver)
 {
-    restore_ipamir_signal_handlers();
     pb_solver = nullptr;
     if (solver == nullptr) return;
 
@@ -292,7 +279,6 @@ IPAMIR_API int ipamir_solve (void * solver)
     clear_shared_formulas();
 
     s->solver->maxsat_solve(PbSolver::sc_Minimize);
-    restore_ipamir_signal_handlers();
     s->assumptions.clear();
     s->nomodel = true;
     s->solving_count++;

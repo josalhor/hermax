@@ -11,7 +11,6 @@ from hermax.core.ipamir_subprocess_replay_base import OneShotSubprocessReplaySol
 class OpenWBOInc(OneShotSubprocessReplaySolverBase):
     """Open-WBO-Inc fake-incremental wrapper with one-shot subprocess isolation."""
 
-    pass_assumptions_to_worker = False
     nonunit_soft_policy = "store"
 
     @property

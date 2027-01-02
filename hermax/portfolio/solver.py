@@ -4,29 +4,32 @@ import inspect
 import importlib
 import math
 import os
+import pickle
 import tempfile
 import time
 import warnings
 from enum import Enum
 from itertools import chain
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Type
+from typing import Any, Callable, Dict, List, Optional, Sequence, Type
 
 from hermax.core.ipamir_solver_interface import IPAMIRSolver, SolveStatus, is_feasible
 from hermax.core.time_limits import validate_time_limit
 from hermax.core.formula_journal import FormulaJournal
 from hermax.core.utils import extract_wcnf_data, normalize_wcnf_formula, merged_wcnf_soft_units
+from hermax.internal._clause_storage import ClauseStorage
 from hermax.internal.maxsat_cli_parse import parse_maxsat_cli_output
 from hermax.internal.model_check import check_model, maxsat_cost_of_model
 from hermax.internal.subprocess_oneshot import (
-    _dumps_frame,
     _HEADER_STRUCT,
     _interrupt_process,
     _kill_process,
     _loads_frame_from_bytes,
     _worker_cmd,
     _popen_kwargs,
+    complete_exit_response,
     is_usable_response_after_time_limit,
+    send_request,
 )
 
 
@@ -59,13 +62,13 @@ _INCOMPLETE_CLASS_PATH_MAP: Dict[str, str] = {
     "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_solver.TTOpenWBOIncSolver": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
     "hermax.core.openwbo_inc_py.openwbo_inc_solver.OpenWBOIncSolver": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
     "hermax.core.loandra_py.loandra_solver.LoandraSolver": "hermax.core.native_oneshot_worker.LoandraWorker",
-    "hermax.non_incremental.incomplete.SPBMaxSATCFPS": "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_solver.SPBMaxSATCFPSSolver",
-    "hermax.non_incremental.incomplete.NuWLSCIBR": "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_solver.NuWLSCIBRSolver",
+    "hermax.non_incremental.incomplete.SPBMaxSATCFPS": "hermax.core.native_oneshot_worker.SPBMaxSATCFPSWorker",
+    "hermax.non_incremental.incomplete.NuWLSCIBR": "hermax.core.native_oneshot_worker.NuWLSCIBRWorker",
     "hermax.non_incremental.incomplete.Loandra": "hermax.core.native_oneshot_worker.LoandraWorker",
     "hermax.non_incremental.incomplete.OpenWBOInc": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
     "hermax.non_incremental.incomplete.TTOpenWBOInc": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
-    "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_subprocess.SPBMaxSATCFPS": "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_solver.SPBMaxSATCFPSSolver",
-    "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_subprocess.NuWLSCIBR": "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_solver.NuWLSCIBRSolver",
+    "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_subprocess.SPBMaxSATCFPS": "hermax.core.native_oneshot_worker.SPBMaxSATCFPSWorker",
+    "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_subprocess.NuWLSCIBR": "hermax.core.native_oneshot_worker.NuWLSCIBRWorker",
     "hermax.core.loandra_py.loandra_subprocess.Loandra": "hermax.core.native_oneshot_worker.LoandraWorker",
     "hermax.core.openwbo_inc_py.openwbo_inc_subprocess.OpenWBOInc": "hermax.core.native_oneshot_worker.OpenWBOIncWorker",
     "hermax.core.tt_openwbo_inc_py.tt_openwbo_inc_subprocess.TTOpenWBOInc": "hermax.core.native_oneshot_worker.TTOpenWBOIncWorker",
@@ -306,6 +309,8 @@ class PortfolioSolver(IPAMIRSolver):
 
         self._closed = False
         self._journal = FormulaJournal()
+        # The formula as sent to workers, kept while a solve still has to start some.
+        self._pickled_formula: Optional[bytes] = None
 
         self._status = SolveStatus.UNKNOWN
         self._model: Optional[List[int]] = None
@@ -334,10 +339,6 @@ class PortfolioSolver(IPAMIRSolver):
     @property
     def _softs(self):
         return [([lit], weight) for lit, weight in self._journal.soft_units.items()]
-
-    @property
-    def _ops(self):
-        return self._ops_for_worker_replay()
 
     @classmethod
     def is_available(cls) -> bool:
@@ -421,6 +422,14 @@ class PortfolioSolver(IPAMIRSolver):
         self._journal.add_hard(cl)
         self._invalidate()
 
+    def add_clauses(self, clauses) -> None:
+        if not isinstance(clauses, ClauseStorage):
+            super().add_clauses(clauses)
+            return
+        self._require_open()
+        self._journal.add_hards(clauses)
+        self._invalidate()
+
     def set_soft(self, lit: int, weight: int | float) -> None:
         self._require_open()
         if isinstance(lit, bool) or not isinstance(lit, int):
@@ -493,28 +502,6 @@ class PortfolioSolver(IPAMIRSolver):
         if isinstance(weight, float) and not self.supports_float_weights:
             raise TypeError("All configured portfolio workers must support floating-point weights.")
 
-    def _launch_workers(self, assumptions: list[int]) -> list[_WorkerProc]:
-        workers: list[_WorkerProc] = []
-        now = time.monotonic()
-        for cls in self._solver_classes:
-            w = self._spawn_worker(cls, assumptions, now)
-            if w is not None:
-                workers.append(w)
-        return workers
-
-    def _ops_for_worker_replay(self) -> list[tuple]:
-        """Serialize canonical state, including final relaxation-literal weights.
-
-        Replaying operation history can reorder overlapping set_soft and
-        add_soft_relaxed updates. The journal is the single source of truth.
-        Zero-weight removals are already absent, so workers need no special
-        support for resetting a previously installed weight to zero.
-        """
-        out = [("new_var",) for _ in range(self._num_vars)]
-        out.extend(("add_clause", list(clause)) for clause in self._hard_clauses)
-        out.extend(("set_soft", lit, weight) for lit, weight in self._journal.soft_units.items())
-        return out
-
     def _spawn_worker(
         self, cls: type, assumptions: list[int], now: Optional[float] = None
     ) -> Optional[_WorkerProc]:
@@ -530,13 +517,8 @@ class PortfolioSolver(IPAMIRSolver):
             prefix="hermax-incumbent-", delete=False
         ) as incumbent_file:
             incumbent_path = incumbent_file.name
-        req = {
-            "solver_class_path": worker_class_path,
-            "snapshot": self._journal.snapshot(),
-            "assumptions": [int(a) for a in assumptions],
-            "incumbent_path": incumbent_path,
-        }
-        req_bytes = _dumps_frame(req)
+        if self._pickled_formula is None:
+            self._pickled_formula = pickle.dumps(self._journal, protocol=pickle.HIGHEST_PROTOCOL)
         stdout_f = stderr_f = proc = None
         try:
             stdout_f = tempfile.TemporaryFile()
@@ -545,10 +527,15 @@ class PortfolioSolver(IPAMIRSolver):
             kwargs["stdout"] = stdout_f
             kwargs["stderr"] = stderr_f
             proc = __import__("subprocess").Popen(_worker_cmd(), **kwargs)
-            assert proc.stdin is not None
-            proc.stdin.write(req_bytes)
-            proc.stdin.flush()
-            proc.stdin.close()
+            send_request(
+                proc,
+                {
+                    "solver_class_path": worker_class_path,
+                    "formula": self._pickled_formula,
+                    "assumptions": assumptions,
+                    "incumbent_path": incumbent_path,
+                },
+            )
         except BaseException:
             if proc is not None and proc.poll() is None:
                 _kill_process(proc)
@@ -580,11 +567,15 @@ class PortfolioSolver(IPAMIRSolver):
         now: Optional[float] = None,
     ) -> Optional[_WorkerProc]:
         """Start the next available solver, skipping unavailable candidates."""
-        while pending_classes:
-            worker = self._spawn_worker(pending_classes.pop(0), assumptions, now)
-            if worker is not None:
-                return worker
-        return None
+        try:
+            while pending_classes:
+                worker = self._spawn_worker(pending_classes.pop(0), assumptions, now)
+                if worker is not None:
+                    return worker
+            return None
+        finally:
+            if not pending_classes:
+                self._pickled_formula = None
 
     def _finalize_worker(self, w: _WorkerProc) -> None:
         if w.done:
@@ -608,7 +599,7 @@ class PortfolioSolver(IPAMIRSolver):
             try:
                 resp = _loads_frame_from_bytes(w.stderr_raw)
                 if isinstance(resp, dict):
-                    w.response = resp
+                    w.response = complete_exit_response(resp, w.exit_code)
             except Exception as e:
                 w.protocol_error = f"{type(e).__name__}: {e}"
         w.done = True
@@ -929,23 +920,10 @@ class PortfolioSolver(IPAMIRSolver):
         max_parallel = self._max_workers if self._max_workers > 0 else len(self._solver_classes)
         pending_classes = list(self._solver_classes)
         workers: list[_WorkerProc] = []
-        while pending_classes and len(workers) < max_parallel:
-            w = self._spawn_next_available_worker(pending_classes, assumps)
-            if w is not None:
-                if overall_deadline is not None:
-                    w.deadline_s = min(float(w.deadline_s), float(overall_deadline))
-                workers.append(w)
-        if not workers:
-            self._status = SolveStatus.ERROR
-            self._last_error = "No available solver workers"
-            if raise_on_abnormal:
-                raise RuntimeError(self._last_error)
-            return False
-
         best: Optional[dict[str, Any]] = None
         saw_trusted_unsat = False
         saw_untrusted_unsat = False
-        active = set(range(len(workers)))
+        active: set[int] = set()
         next_callback_s = t0 + float(self.CALLBACK_HEARTBEAT_S)
         pending_incumbent_event: Optional[PortfolioEvent] = None
 
@@ -965,6 +943,20 @@ class PortfolioSolver(IPAMIRSolver):
                     )
 
         try:
+            while pending_classes and len(workers) < max_parallel:
+                w = self._spawn_next_available_worker(pending_classes, assumps)
+                if w is not None:
+                    if overall_deadline is not None:
+                        w.deadline_s = min(float(w.deadline_s), float(overall_deadline))
+                    workers.append(w)
+            if not workers:
+                self._status = SolveStatus.ERROR
+                self._last_error = "No available solver workers"
+                if raise_on_abnormal:
+                    raise RuntimeError(self._last_error)
+                return False
+            active.update(range(len(workers)))
+
             while active:
                 now = time.monotonic()
                 for i in list(active):
@@ -1082,7 +1074,16 @@ class PortfolioSolver(IPAMIRSolver):
                     next_callback_s = now2 + float(self.CALLBACK_HEARTBEAT_S)
                 if not progressed:
                     time.sleep(0.01)
+        except KeyboardInterrupt:
+            self._status = SolveStatus.INTERRUPTED
+            if best is not None and is_feasible(best["status"]):
+                self._status = SolveStatus.INTERRUPTED_SAT
+                self._model = list(best["model"])
+                self._last_cost = best["cost"]
+                self._last_solver_name = str(best["solver"])
+            raise
         finally:
+            self._pickled_formula = None
             for w in workers:
                 try:
                     if w.proc.poll() is None:
@@ -1189,12 +1190,8 @@ class PortfolioSolver(IPAMIRSolver):
 
     def _load_initial_formula(self, formula) -> None:
         data = extract_wcnf_data(formula)
-        max_hard = max((abs(int(lit)) for clause in data.hard for lit in clause), default=0)
-        max_soft = max((abs(int(lit)) for clause, _ in data.soft for lit in clause), default=0)
-        for _ in range(max(data.num_vars, max_hard, max_soft)):
-            self.new_var()
-        for cl in data.hard:
-            self.add_clause(list(map(int, cl)))
+        self._journal.ensure_var(data.num_vars)
+        self.add_clauses(data.hard)
         for cl, w in merged_wcnf_soft_units(data.soft):
             cl2 = list(map(int, cl))
             if len(cl2) == 1:

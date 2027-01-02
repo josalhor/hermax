@@ -8,18 +8,16 @@
 #include <stdexcept>
 #include <cstdlib>
 #include "../../../solvers/CASHWMaxSAT/uwrmaxsat/ipamir.h"
-struct CallbackState {
-    PyObject* callback;
-    PyObject* owner;
-};
+#include "hermax_interrupt.h"
+#include "hermax_formula.h"
 typedef struct {
     PyObject_HEAD void* solver;
     PyObject* callback;
-    CallbackState cb;
     PyObject* exc_type;
     PyObject* exc_value;
     PyObject* exc_tb;
     int num_vars;
+    int last_result;
 } PyCASHWMaxSAT;
 static PyTypeObject SolverType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate() {
@@ -69,29 +67,27 @@ static bool restore_callback_error(PyCASHWMaxSAT* s) {
     return true;
 }
 static int callback(void* state) {
-    auto* c = (CallbackState*)state;
-    if (!c)
+    auto* s = (PyCASHWMaxSAT*)state;
+    if (hermax::InterruptScope::pending())
+        return 1;
+    if (!s->callback)
         return 0;
-    PyGILState_STATE g = PyGILState_Ensure();
-    if (!c->callback) {
-        PyGILState_Release(g);
-        return 0;
-    }
-    PyObject* r = PyObject_CallNoArgs(c->callback);
+    PyGILState_STATE gil = PyGILState_Ensure();
+    PyObject* r = PyObject_CallNoArgs(s->callback);
     int out = 0;
     if (!r) {
-        fetch_callback_error((PyCASHWMaxSAT*)c->owner);
+        fetch_callback_error(s);
         out = 1;
     } else {
-        long x = PyLong_AsLong(r);
-        if (x == -1 && PyErr_Occurred()) {
-            fetch_callback_error((PyCASHWMaxSAT*)c->owner);
+        long v = PyLong_AsLong(r);
+        if (v == -1 && PyErr_Occurred()) {
+            fetch_callback_error(s);
             out = 1;
         } else
-            out = (int)x;
+            out = (int)v;
         Py_DECREF(r);
     }
-    PyGILState_Release(g);
+    PyGILState_Release(gil);
     return out;
 }
 static PyObject* construct(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
@@ -103,14 +99,14 @@ static PyObject* construct(PyTypeObject* t, PyObject* args, PyObject* kwargs) {
         return nullptr;
     s->solver = nullptr;
     s->callback = nullptr;
-    s->cb.callback = nullptr;
-    s->cb.owner = (PyObject*)s;
     s->exc_type = s->exc_value = s->exc_tb = nullptr;
     s->num_vars = 0;
+    s->last_result = 0;
     try {
         s->solver = ipamir_init();
         if (!s->solver)
             throw std::runtime_error("Failed to initialize solver.");
+        ipamir_set_terminate(s->solver, s, callback);
     } catch (...) {
         Py_DECREF((PyObject*)s);
         translate();
@@ -164,6 +160,25 @@ static PyObject* newvar(PyCASHWMaxSAT* s, PyObject*) {
         return nullptr;
     }
 }
+static void add(PyCASHWMaxSAT* s, const std::vector<int>& clause, bool soft, long long weight) {
+    ensure(s);
+    int maxv = s->num_vars;
+    for (int x : clause)
+        maxv = std::max(maxv, std::abs(x));
+    if (!soft || clause.size() != 1) {
+        for (int x : clause)
+            ipamir_add_hard(s->solver, x);
+        if (soft) {
+            int aux = ++maxv;
+            ipamir_add_hard(s->solver, aux);
+            ipamir_add_hard(s->solver, 0);
+            ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
+        } else
+            ipamir_add_hard(s->solver, 0);
+    } else
+        ipamir_add_soft_lit(s->solver, -clause[0], (uint64_t)weight);
+    s->num_vars = maxv;
+}
 static PyObject* addclause(PyCASHWMaxSAT* s, PyObject* a, PyObject* k) {
     static const char* n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
@@ -184,23 +199,7 @@ static PyObject* addclause(PyCASHWMaxSAT* s, PyObject* a, PyObject* k) {
         }
     }
     try {
-        ensure(s);
-        int maxv = s->num_vars;
-        for (int x : v)
-            maxv = std::max(maxv, std::abs(x));
-        if (!soft || v.size() != 1) {
-            for (int x : v)
-                ipamir_add_hard(s->solver, x);
-            if (soft) {
-                int aux = ++maxv;
-                ipamir_add_hard(s->solver, aux);
-                ipamir_add_hard(s->solver, 0);
-                ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
-            } else
-                ipamir_add_hard(s->solver, 0);
-        } else
-            ipamir_add_soft_lit(s->solver, -v[0], (uint64_t)weight);
-        s->num_vars = maxv;
+        add(s, v, soft, weight);
         Py_RETURN_NONE;
     } catch (...) {
         translate();
@@ -231,23 +230,39 @@ static PyObject* setNoScip(PyCASHWMaxSAT* s, PyObject*) {
         return nullptr;
     }
 }
+// The solver keeps global state, so the GIL stays held to keep solves from
+// running in parallel.
 static PyObject* solve(PyCASHWMaxSAT* s, PyObject*) {
     try {
         ensure(s);
-        int r = 0;
-        std::exception_ptr e;
-        Py_BEGIN_ALLOW_THREADS try { r = ipamir_solve(s->solver); } catch (...) {
-            e = std::current_exception();
-        }
-        Py_END_ALLOW_THREADS if (restore_callback_error(s)) return nullptr;
-        if (e)
-            std::rethrow_exception(e);
-        return PyLong_FromLong(r);
     } catch (...) {
         translate();
         return nullptr;
     }
+    s->last_result = 40; // ERROR, unless the solver returns
+    std::exception_ptr error;
+    {
+        hermax::InterruptScope interrupt;
+        try {
+            s->last_result = ipamir_solve(s->solver);
+        } catch (...) {
+            error = std::current_exception();
+        }
+    }
+    if (restore_callback_error(s) || PyErr_CheckSignals() < 0)
+        return nullptr;
+    if (error) {
+        try {
+            std::rethrow_exception(error);
+        } catch (...) {
+            translate();
+            return nullptr;
+        }
+    }
+    return PyLong_FromLong(s->last_result);
 }
+// The result of the last solve, also when solve() raised.
+static PyObject* lastresult(PyCASHWMaxSAT* s, PyObject*) { return PyLong_FromLong(s->last_result); }
 static PyObject* cost(PyCASHWMaxSAT* s, PyObject*) {
     try {
         ensure(s);
@@ -289,30 +304,53 @@ static PyObject* setterm(PyCASHWMaxSAT* s, PyObject* o) {
         Py_XINCREF(n);
         Py_XDECREF(s->callback);
         s->callback = n;
-        s->cb.callback = n;
-        ipamir_set_terminate(s->solver, n ? &s->cb : nullptr, n ? callback : nullptr);
         Py_RETURN_NONE;
     } catch (...) {
         translate();
         return nullptr;
     }
 }
-static PyObject* signature(PyCASHWMaxSAT*, PyObject*) {
+static PyObject* signature(PyObject*, PyObject*) {
     return PyUnicode_FromString(ipamir_signature());
 }
+static PyObject* load(PyCASHWMaxSAT* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { ++s->num_vars; },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                add(s, clause, soft, weight);
+            });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
+static PyObject* model(PyCASHWMaxSAT* s, PyObject* args) {
+    try {
+        ensure(s);
+        return hermax::read_model(args,
+                                  [s](int var) { return ipamir_val_lit(s->solver, var) != -var; });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)newvar, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))addclause, METH_VARARGS | METH_KEYWORDS, nullptr},
     {"assume", (PyCFunction)assume, METH_O, nullptr},
     {"solve", (PyCFunction)solve, METH_NOARGS, nullptr},
+    {"lastResult", (PyCFunction)lastresult, METH_NOARGS, nullptr},
     {"getCost", (PyCFunction)cost, METH_NOARGS, nullptr},
     {"getValue", (PyCFunction)value, METH_O, nullptr},
     {"set_terminate", (PyCFunction)setterm, METH_O, nullptr},
-    {"signature", (PyCFunction)signature, METH_NOARGS, nullptr},
+    {"signature", signature, METH_NOARGS | METH_STATIC, nullptr},
     {"setNoScip", (PyCFunction)setNoScip, METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "cashwmaxsat", "CASHWMaxSAT native binding", -1,
-                             methods};
+                             nullptr};
 PyMODINIT_FUNC PyInit_cashwmaxsat() {
     SolverType.tp_name = "cashwmaxsat.CASHWMaxSAT";
     SolverType.tp_basicsize = sizeof(PyCASHWMaxSAT);

@@ -11,12 +11,11 @@ from hermax.core.ipamir_subprocess_replay_base import OneShotSubprocessReplaySol
 class NuWLSCIBR(OneShotSubprocessReplaySolverBase):
     """NuWLS-c-IBR fake-incremental wrapper with one-shot subprocess isolation."""
 
-    pass_assumptions_to_worker = True
     nonunit_soft_policy = "relax"
 
     @property
     def worker_solver_class_path(self) -> str:
-        return "hermax.core.nuwls_c_ibr_py.nuwls_c_ibr_solver.NuWLSCIBRSolver"
+        return "hermax.core.native_oneshot_worker.NuWLSCIBRWorker"
 
     @property
     def default_signature(self) -> str:

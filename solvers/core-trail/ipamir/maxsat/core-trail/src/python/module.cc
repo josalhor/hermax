@@ -5,14 +5,13 @@
 #include <exception>
 #include <optional>
 #include <cmath>
-#include <csignal>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
 
 #include "coretrail/coretrail_solver.hpp"
+#include "hermax_interrupt.h"
 
 #if __has_include("clause_read_api.hpp")
 #include "clause_read_api.hpp"
@@ -24,42 +23,6 @@ typedef struct {
     coretrail::CoreTrailSolver* solver;
     bool solving;  // protected by the GIL
 } PyCoreTrail;
-
-namespace {
-
-volatile std::sig_atomic_t sigint_requested = 0;
-std::mutex sigint_relay_mutex;
-
-void coretrail_sigint_handler(int) {
-    sigint_requested = 1;
-}
-
-bool coretrail_sigint_pending() noexcept {
-    return sigint_requested != 0;
-}
-
-class SigintRelay {
-public:
-    explicit SigintRelay(coretrail::CoreTrailSolver* solver)
-        : solver_(solver), lock_(sigint_relay_mutex) {
-        sigint_requested = 0;
-        previous_handler_ = PyOS_setsig(SIGINT, coretrail_sigint_handler);
-        solver_->set_interrupt_probe(coretrail_sigint_pending);
-    }
-
-    ~SigintRelay() {
-        solver_->set_interrupt_probe(nullptr);
-        PyOS_setsig(SIGINT, previous_handler_);
-        sigint_requested = 0;
-    }
-
-private:
-    coretrail::CoreTrailSolver* solver_;
-    std::unique_lock<std::mutex> lock_;
-    PyOS_sighandler_t previous_handler_{nullptr};
-};
-
-}  // namespace
 
 static int py_to_literal(PyObject* value, int* out) {
     if (!PyLong_Check(value) || PyBool_Check(value)) {
@@ -514,15 +477,20 @@ static PyObject* m_solve(PyCoreTrail* self, PyObject* args, PyObject* kwargs) {
         bool sat = false;
         std::exception_ptr solve_eptr;
         self->solving = true;
-        Py_BEGIN_ALLOW_THREADS
-        try {
-            SigintRelay sigint_relay(s);
-            sat = s->solve(assumptions, raise_on_abnormal != 0, time_limit);
-        } catch (...) {
-            solve_eptr = std::current_exception();
+        {
+            hermax::InterruptScope interrupt;
+            s->set_interrupt_probe(hermax::InterruptScope::pending);
+            Py_BEGIN_ALLOW_THREADS
+            try {
+                sat = s->solve(assumptions, raise_on_abnormal != 0, time_limit);
+            } catch (...) {
+                solve_eptr = std::current_exception();
+            }
+            Py_END_ALLOW_THREADS
+            s->set_interrupt_probe(nullptr);
         }
-        Py_END_ALLOW_THREADS
         self->solving = false;
+        if (PyErr_CheckSignals() < 0) return nullptr;
         if (solve_eptr) {
             std::rethrow_exception(solve_eptr);
         }

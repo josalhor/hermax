@@ -49,8 +49,7 @@ class RC2Reentrant(ReplayFormulaSolverBase):
             # Reserve original IDs before introducing relaxation variables.
             for _ in range(num_vars):
                 portfolio.new_var()
-            for clause in self._hard_clauses:
-                portfolio.add_clause(list(clause))
+            portfolio.add_clauses(self._hard_clauses)
             for lit, weight in self._soft_unit_by_lit.items():
                 if weight > 0:
                     portfolio.add_soft_unit(lit, weight)

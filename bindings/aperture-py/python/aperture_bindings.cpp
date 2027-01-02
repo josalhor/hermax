@@ -5,6 +5,7 @@
 #include <limits>
 #include <exception>
 #include <stdexcept>
+#include "../../common/hermax_formula.h"
 #include "../aperture_native.h"
 
 namespace {
@@ -170,6 +171,29 @@ static PyObject* ap_signature(PyAperture* self, PyObject*) {
         return nullptr;
     }
 }
+static PyObject* ap_load(PyAperture* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->backend->new_var(); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                if (soft)
+                    s->backend->set_soft(-clause[0], weight);
+                else
+                    s->backend->add_clause(clause);
+            });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
+static PyObject* ap_model(PyAperture* s, PyObject* args) {
+    try {
+        return hermax::read_model(args, [s](int var) { return s->backend->value(var) == var; });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
 static PyMethodDef ap_methods[] = {{"new_var", (PyCFunction)ap_newvar, METH_NOARGS, nullptr},
                                    {"add_clause", (PyCFunction)ap_add_clause, METH_O, nullptr},
                                    {"set_soft", (PyCFunction)ap_set_soft, METH_VARARGS, nullptr},
@@ -178,6 +202,8 @@ static PyMethodDef ap_methods[] = {{"new_var", (PyCFunction)ap_newvar, METH_NOAR
                                    {"objective_value", (PyCFunction)ap_cost, METH_NOARGS, nullptr},
                                    {"value", (PyCFunction)ap_value, METH_O, nullptr},
                                    {"signature", (PyCFunction)ap_signature, METH_NOARGS, nullptr},
+                                   {"load", (PyCFunction)ap_load, METH_VARARGS, nullptr},
+                                   {"getModel", (PyCFunction)ap_model, METH_VARARGS, nullptr},
                                    {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef ap_module = {PyModuleDef_HEAD_INIT, "_aperture_native",
                                 "Hermax native bridge for Aperture's IPAMIR implementation", -1,

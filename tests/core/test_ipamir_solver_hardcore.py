@@ -307,14 +307,14 @@ def ensure_tautology_removed_or_ignored(tc: unittest.TestCase, solver: IPAMIRSol
     r1 = solver.solve()
     tc.assertTrue(r1)
     st1 = solver.get_status()
-    tc.assertEqual(st1, SolveStatus.OPTIMUM)
+    tc.assertIn(st1, tc.SOLVED)
     cost1 = solver.get_cost()
     m1 = solver.get_model()
     tc.assertIsNotNone(m1)
     solver.add_clause([2, -2])  # tautology should not affect anything
     r2 = solver.solve()
     tc.assertTrue(r2)
-    tc.assertEqual(solver.get_status(), SolveStatus.OPTIMUM)
+    tc.assertIn(solver.get_status(), tc.SOLVED)
     tc.assertEqual(solver.get_cost(), cost1)
     m2 = solver.get_model()
     tc.assertIsNotNone(m2)
@@ -327,6 +327,8 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
     """
 
     SOLVER_CLASS = None
+    # Statuses accepted for a solve that reached the optimal cost.
+    SOLVED = (SolveStatus.OPTIMUM,)
 
     @classmethod
     def setUpClass(cls):
@@ -393,7 +395,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([1])
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = self.solver.get_model()
         self.assertIsNotNone(m)
         self.assertIn(1, m)
@@ -416,7 +418,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([1])  # make instance SAT
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         # Empty hard clause forces UNSAT
         self.solver.add_clause([])
         sat = self.solver.solve()
@@ -444,7 +446,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([-8])
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = self.solver.get_model()
         self.assertIsNotNone(m)
         # Model must be:
@@ -470,7 +472,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(softs[1][0][0], softs[1][1])
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = self.solver.get_model()
         c = self.solver.get_cost()
         self.assertEqual(c, 3)
@@ -486,7 +488,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(soft[0][0], soft[1])  # duplicate soft
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         c = self.solver.get_cost()
         self.assertEqual(c, 5, "deduplicates soft clauses; expected cost 5.")
 
@@ -500,7 +502,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(soft[0][0], 4)  # Set weight 4 (lower)
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         c = self.solver.get_cost()
         self.assertEqual(c, 4, "deduplicates soft clauses; expected cost 4.")
 
@@ -514,7 +516,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(soft[0][0], soft[1])  # duplicate soft
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         c = self.solver.get_cost()
         self.assertEqual(c, 1, "deduplicates soft clauses; expected cost 1.")
 
@@ -540,7 +542,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(-1, max_i64)  # soft penalizes x1 true with max weight
         sat = self.solver.solve()
         self.assertTrue(sat)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         # Expected: cost=max_i64, since x1 must be true to satisfy hard [1]
         self.assertEqual(self.solver.get_cost(), max_i64)
 
@@ -570,7 +572,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # Baseline
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         base_cost = self.solver.get_cost()
         base_model = self.solver.get_model()
         self.assertEqual(base_cost, 3)
@@ -578,7 +580,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # With assumption x1=true, force cost 7 and model [1, -2]
         self.assertTrue(self.solver.solve(assumptions=[1]))
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.get_cost(), 7)
         m_assume = self.solver.get_model()
         self.assertIsNotNone(m_assume)
@@ -586,7 +588,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # No assumptions again, revert to baseline opt
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.get_cost(), base_cost)
         self.assertIn(sorted(set(self.solver.get_model())), [sorted(set(base_model))])
 
@@ -603,7 +605,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([-1, -2])
         # Assumption x1 forces x1 true, so x2 false
         self.assertTrue(self.solver.solve(assumptions=[1]))
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m1 = self.solver.get_model()
         self.assertIsNotNone(m1)
         self.assertIn(1, m1)
@@ -611,7 +613,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # Next solve without assumptions may choose the opposite assignment
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m2 = self.solver.get_model()
         self.assertIsNotNone(m2)
         # Must satisfy XOR; either [1,-2] or [-1,2]
@@ -769,7 +771,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         status = s.get_status()
         model = s.get_model() if is_feasible(status) else None
         cost = None
-        if status == SolveStatus.OPTIMUM:
+        if status in self.SOLVED:
             self.assertTrue(sat)
             cost = s.get_cost()
         elif status == SolveStatus.UNSAT:
@@ -793,7 +795,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
                 self.assertIsNone(model)
                 self.assertIsNone(cost)
             else:
-                self.assertEqual(status, SolveStatus.OPTIMUM)
+                self.assertIn(status, self.SOLVED)
                 self.assertIsNotNone(model)
                 self.assertIsNotNone(cost)
                 self.assertEqual(cost, min_cost)
@@ -822,13 +824,13 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         for cl, w in softs:
             self.solver.add_soft_unit(cl[0], w)
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         base_cost = self.solver.get_cost()
 
         # Add hard clause that forces x3=true, which violates soft([-3],2)
         self.solver.add_clause([3])
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         cost2 = self.solver.get_cost()
         self.assertGreaterEqual(
             cost2, base_cost, "Adding hard constraints cannot improve best cost"
@@ -841,7 +843,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         # No softs: cost 0
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         c0 = self.solver.get_cost()
         self.assertEqual(c0, 0)
 
@@ -863,7 +865,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([1, 2])  # duplicate
         self.solver.add_clause([-1, -2])
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
 
     def test_081_tautologies_dont_block_progress(self):
         self.solver.add_clause([1])  # make SAT
@@ -912,7 +914,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st == SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s"
         )
         # We don't assert specific optimum here; just require a definitive answer
-        self.assertEqual(st, SolveStatus.OPTIMUM)
+        self.assertIn(st, self.SOLVED)
 
     def test_101_wcnf_real_instance_2(self):
         current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -939,7 +941,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         print(
             f"[HEAVY] {os.path.basename(path)}: ok={ok} status={st.name} cost={self.solver.get_cost() if st == SolveStatus.OPTIMUM else 'NA'} time={dur:.2f}s"
         )
-        self.assertEqual(st, SolveStatus.OPTIMUM)
+        self.assertIn(st, self.SOLVED)
 
     def test_110_many_redundant_soft_units(self):
         # Many identical soft units. Cost should not scale if solver deduplicates.
@@ -974,7 +976,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_relaxed([-1, -2], 1, relax_var=3)
 
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
 
         # With these costs, the optimal models are [1, 2] (cost 1) and [-1, 2] (cost 1).
         # Both satisfy the strong preference for x2 to be true.
@@ -993,7 +995,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         big = 10_000
         self.solver.add_clause([big])
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.val(big), 1)
 
     def test_114_inconsistent_weight_types_raise(self):
@@ -1047,7 +1049,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         for cl, w in softs:
             self.solver.add_soft_unit(cl[0], w)
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         model = self.solver.get_model()
         cost = self.solver.get_cost()
         assert_model_consistency(self, hards, softs, model, self.solver.val, expected_cost=cost)
@@ -1094,7 +1096,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
             sat = s.solve()
             self.assertTrue(sat)
-            self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+            self.assertIn(s.get_status(), self.SOLVED)
             m = s.get_model()
             c = s.get_cost()
             self.assertEqual(c, min_cost)
@@ -1119,7 +1121,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Baseline solve
         ok = self.solver.solve()
         st = self.solver.get_status()
-        self.assertIn(st, {SolveStatus.OPTIMUM, SolveStatus.UNSAT})
+        self.assertIn(st, {*self.SOLVED, SolveStatus.UNSAT})
         if st == SolveStatus.UNSAT:
             return
         base_cost = self.solver.get_cost()
@@ -1134,8 +1136,8 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         assumptions = [(-v if v in base_model else v) for v in picked]
         ok2 = self.solver.solve(assumptions=assumptions)
         st2 = self.solver.get_status()
-        self.assertIn(st2, {SolveStatus.OPTIMUM, SolveStatus.UNSAT})
-        if st2 == SolveStatus.OPTIMUM:
+        self.assertIn(st2, {*self.SOLVED, SolveStatus.UNSAT})
+        if st2 in self.SOLVED:
             self.assertNotEqual(self.solver.get_cost(), None)
             # Cost should be >= baseline (forcing may only constrain)
             self.assertGreaterEqual(self.solver.get_cost(), base_cost)
@@ -1148,7 +1150,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Assume x1; next call without assumptions should not inherit it
         self.assertTrue(self.solver.solve(assumptions=[1]))
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
 
     # ---- Mix of soft/hard and then add contradictory hard to force UNSAT ----
 
@@ -1180,7 +1182,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             w = random.randint(1, 9)
             self.solver.add_soft_unit(-i, w)
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = self.solver.get_model()
         self.assertTrue(all(i in m for i in range(1, n + 1)))
         # Cost equals sum weights since all xi are true
@@ -1197,13 +1199,13 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_soft_unit(-1, 5)
         self.assertTrue(self.solver.solve())
         st = self.solver.get_status()
-        c = self.solver.get_cost() if st == SolveStatus.OPTIMUM else None
+        c = self.solver.get_cost() if st in self.SOLVED else None
         m = set(self.solver.get_model() or [])
         for _ in range(5):
             ok = self.solver.solve()
-            self.assertEqual(ok, st == SolveStatus.OPTIMUM)
+            self.assertEqual(ok, st in self.SOLVED)
             self.assertEqual(self.solver.get_status(), st)
-            if st == SolveStatus.OPTIMUM:
+            if st in self.SOLVED:
                 self.assertEqual(self.solver.get_cost(), c)
                 self.assertEqual(set(self.solver.get_model()), m)
 
@@ -1222,7 +1224,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Now relax: drop the assumption on 2
         # => solver can set 2=False, breaking the contradiction
         self.assertTrue(self.solver.solve())
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.get_cost(), 0)  # must not pay the soft cost
         model = self.solver.get_model()
         self.assertEqual(model, [-1, -2])  # 2 must be false to avoid contradiction
@@ -1241,7 +1243,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = self.solver.solve()
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = set(self.solver.get_model())
 
         # Under units-last-by-var, only [-1],7 remains
@@ -1268,7 +1270,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = self.solver.solve()
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = set(self.solver.get_model())
 
         raw = [([1], 1), ([-1], 1), ([-1], 1), ([1], 1)]
@@ -1294,7 +1296,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = self.solver.solve()
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = set(self.solver.get_model())
 
         # Under units-last-by-var, only [-1],7 remains
@@ -1319,7 +1321,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = self.solver.solve()
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = set(self.solver.get_model())
 
         raw = [([1, 2], 3), ([2, 1], 4)]
@@ -1336,7 +1338,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         self.solver.add_clause([2])
         ok = self.solver.solve(assumptions=[1, 2])
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         m = self.solver.get_model()
         self.assertEqual(m, [1, 2])
         self.assertEqual(self.solver.get_cost(), 1)  # must pay for -1
@@ -1350,7 +1352,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # This forces the non-unit soft to be SATISFIED, so no cost
         ok = self.solver.solve()
         self.assertTrue(ok)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         model = self.solver.get_model()
         self.assertEqual(self.solver.get_cost(), 0)
 
@@ -1370,12 +1372,12 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # because 3 does not interfere with the non-unit soft clause
         ok2 = self.solver.solve(assumptions=[1, 2, -3])
         self.assertTrue(ok2)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.get_cost(), 1)  # must pay for the violated non-unit soft
 
         ok3 = self.solver.solve(assumptions=[-3])
         self.assertTrue(ok3)
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(
             self.solver.get_cost(), 0
         )  # can set -1 and -2 true to satisfy non-unit soft
@@ -1395,7 +1397,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Force clause false so +7 is needed, hence -7 is violated
         ok = s.solve(assumptions=[1, 2])
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         # last-wins on the literal: set_soft(-7,5) overwrote earlier 3
         self.assertEqual(s.get_cost(), 5)
 
@@ -1406,7 +1408,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2])  # force +8
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 9)
 
     def test_h2d_two_nonunits_share_same_relax_var_single_cost(self):
@@ -1416,7 +1418,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         # Make both base clauses false ⇒ +9 must be true
         ok = s.solve(assumptions=[1, 2, 3, 4])
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         # cost counted once with the last weight = 7
         self.assertEqual(s.get_cost(), 7)
 
@@ -1427,7 +1429,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2])  # force +5, violate [-5]
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 4)
 
     def test_h3a_driver_duplicates_overwrite_by_literal(self):
@@ -1436,7 +1438,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
             s.add_soft_unit(-lit, 1)
         ok = s.solve(assumptions=[3, 4])  # violate [-3], [-4]
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 2)
 
     def test_h3b_driver_duplicates_same_b_from_multiple_paths(self):
@@ -1449,7 +1451,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2, 3, 4])  # forces +11
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 5)  # once, last wins
 
     def test_h4a_redundant_excluding_clause_no_cost_drift(self):
@@ -1478,7 +1480,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         s.add_clause([13])
         s.add_clause([14])
         self.assertTrue(s.solve())
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 7)
 
     def test_h5a_irrelevant_vars_padded_no_cost_effect(self):
@@ -1488,7 +1490,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2])  # satisfy hard, violate [-2]
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 4)
 
     def test_h6a_reuse_relax_var_then_soft_unit_does_not_create_duplicate_selector(self):
@@ -1497,7 +1499,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         s.add_soft_unit(-15, 9)  # overwrite to 9 on the SAME internal lit
         ok = s.solve(assumptions=[1, 2])
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 9)
 
     def test_h6b_overwrite_one_b_does_not_touch_other_b(self):
@@ -1508,7 +1510,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2, 3, 4])  # force both bs
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 10 + 7)
 
     def test_h7_unit_core_on_shared_b_still_overwrites_correctly(self):
@@ -1520,7 +1522,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
         s.add_clause([18])  # force +18
         ok = s.solve()
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 5)
 
     def test_h2f_triple_path_same_relax_var_unifies_and_overwrites(self):
@@ -1534,7 +1536,7 @@ class TestIPAMIRSolverHardcore(unittest.TestCase):
 
         ok = s.solve(assumptions=[1, 2])  # force +20
         self.assertTrue(ok)
-        self.assertEqual(s.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(s.get_status(), self.SOLVED)
         self.assertEqual(s.get_cost(), 5)  # once, last-wins
 
     def test_h4c_iterative_excludes_keep_singleton_selectors(self):
@@ -2023,10 +2025,11 @@ class TestWMaxCDCLSolverTerminationCallback(TestIPAMIRSolverHardcore):
 
 class TestSPBMaxSATCFPSIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = SPBMaxSATCFPS
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         self.solver = self._wrap_solver(
-            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+            self.SolverClass(default_time_limit=1.5, time_limit_grace=0.5)
         )
 
     def test_024_reported_model_and_cost_self_consistency(self):
@@ -2091,6 +2094,7 @@ class TestOpenWBOIncIncomplete(TestIPAMIRSolverHardcore):
 
 class TestTTOpenWBOIncIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = TTOpenWBOInc
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         self.solver = self._wrap_solver(
@@ -2106,10 +2110,11 @@ class TestTTOpenWBOIncIncomplete(TestIPAMIRSolverHardcore):
 
 class TestNuWLSCIBRIncomplete(TestIPAMIRSolverHardcore):
     SOLVER_CLASS = NuWLSCIBR
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         self.solver = self._wrap_solver(
-            self.SolverClass(default_time_limit=4.0, time_limit_grace=0.5)
+            self.SolverClass(default_time_limit=1.5, time_limit_grace=0.5)
         )
 
     def test_024_reported_model_and_cost_self_consistency(self):

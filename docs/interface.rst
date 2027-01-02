@@ -26,6 +26,18 @@ Time limits
 Some solver wrappers accept a finite positive per-call ``time_limit`` in
 seconds. Support is backend-dependent.
 
+Ctrl-C
+------
+
+Pressing Ctrl-C during ``solve()`` raises ``KeyboardInterrupt``. The solver
+stays usable: ``get_status()`` returns ``INTERRUPTED``, or ``INTERRUPTED_SAT``
+when a model is available from ``get_model()``, and ``solve()`` can be called
+again. Time limits and termination callbacks return a status instead of raising.
+
+``OpenWBO``, ``OpenWBOOLL``, ``OpenWBOPartMSU3``, ``WMaxCDCL``, ``Aperture``,
+``MaxHS`` and ``IMaxHS`` offer no way to stop a solve from outside. With these, Ctrl-C
+takes effect when the current solve ends.
+
 Status
 ----------------
 

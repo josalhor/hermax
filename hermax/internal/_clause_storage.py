@@ -83,6 +83,11 @@ class ClauseStorage:
         return self._storage.max_var
 
 
+def is_native(clauses) -> bool:
+    """Whether native solvers can read these clauses directly, as int32 arrays."""
+    return isinstance(clauses, ClauseStorage) and clauses.max_var < 2**31
+
+
 def to_cnf(clauses):
     from hermax.formula import CNF
 

@@ -10,7 +10,7 @@ class Solver {
     ~Solver();
     int new_var();
     void add_clause(const std::vector<int> &, bool, long long);
-    bool solve(const std::vector<int> &, bool);
+    bool solve(const std::vector<int> &);
     uint64_t get_cost() const;
     bool get_value(int) const;
 

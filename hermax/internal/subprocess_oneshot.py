@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import importlib
 import io
 import os
@@ -8,6 +9,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -46,6 +48,24 @@ def is_usable_response_after_time_limit(response: Optional[Dict[str, Any]]) -> b
     )
 
 
+def complete_exit_response(response: Any, exit_code: Optional[int]) -> Any:
+    """Add the status to a response sent while the solver was calling ``exit()``.
+
+    Only the exit code says what such a solver concluded.
+    """
+    if not isinstance(response, dict) or not response.pop("exited", False):
+        return response
+    status = exit_code if exit_code in _TIMED_TERMINAL_STATUSES else 40
+    if response.pop("unsat", False):
+        status = 20
+    if status == 10 and response.get("cost") == 0:
+        status = 30  # Nothing can be better.
+    elif status in (0, 20, 40):
+        response["model"] = response["cost"] = None
+    response["status"] = status
+    return response
+
+
 @dataclass
 class OneShotRunResult:
     ok: bool
@@ -75,6 +95,22 @@ class OneShotRunResult:
 
 def _worker_cmd() -> list[str]:
     return [sys.executable, "-m", "hermax.internal.solver_worker_main"]
+
+
+def send_request(proc: subprocess.Popen[bytes], request: Dict[str, Any]) -> None:
+    """Write the request from a thread of its own.
+
+    Deadlines then also cover the writing, and the thread frees the formula once
+    the worker has read it.
+    """
+    stdin, proc.stdin = proc.stdin, None
+
+    def write(frame: bytes) -> None:
+        # A worker that is gone cannot read. Its exit tells why.
+        with contextlib.suppress(OSError), stdin:
+            stdin.write(frame)
+
+    threading.Thread(target=write, args=(_dumps_frame(request),), daemon=True).start()
 
 
 def _popen_kwargs() -> Dict[str, Any]:
@@ -129,28 +165,31 @@ def run_oneshot_worker(
     env: Optional[Dict[str, str]] = None,
 ) -> OneShotRunResult:
     t0 = time.monotonic()
-    req_bytes = _dumps_frame(request)
     proc = subprocess.Popen(_worker_cmd(), cwd=cwd, env=env, **_popen_kwargs())
     timed_out = False
     interrupted = False
     killed = False
 
     try:
-        if time_limit is None:
-            stdout_b, stderr_b = proc.communicate(input=req_bytes)
-        else:
-            stdout_b, stderr_b = proc.communicate(
-                input=req_bytes,
-                timeout=max(0.0, float(time_limit)),
-            )
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        interrupted = _interrupt_process(proc)
+        send_request(proc, request)
+        del request
         try:
-            stdout_b, stderr_b = proc.communicate(timeout=max(0.0, float(grace_s)))
+            stdout_b, stderr_b = proc.communicate(
+                timeout=None if time_limit is None else max(0.0, float(time_limit)),
+            )
         except subprocess.TimeoutExpired:
-            killed = _kill_process(proc)
-            stdout_b, stderr_b = proc.communicate()
+            timed_out = True
+            interrupted = _interrupt_process(proc)
+            try:
+                stdout_b, stderr_b = proc.communicate(timeout=max(0.0, float(grace_s)))
+            except subprocess.TimeoutExpired:
+                killed = _kill_process(proc)
+                stdout_b, stderr_b = proc.communicate()
+    except BaseException:
+        # Ctrl-C does not reach the worker, which runs in its own session.
+        _kill_process(proc)
+        proc.wait()
+        raise
 
     elapsed = time.monotonic() - t0
     code = proc.returncode
@@ -163,6 +202,7 @@ def run_oneshot_worker(
         except Exception as e:
             protocol_error = f"{type(e).__name__}: {e}"
 
+    response = complete_exit_response(response, code)
     ok = bool(
         response
         and response.get("ok") is True

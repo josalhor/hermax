@@ -35,7 +35,6 @@ class IPAMIRStateMixin:
         model: Optional[List[int]] = None,
         cost: Optional[int | float] = None,
         num_vars: Optional[int] = None,
-        pad_missing_with_negative: bool = True,
     ) -> None:
         if not isinstance(status, SolveStatus):
             raise TypeError("status must be a SolveStatus.")
@@ -44,45 +43,37 @@ class IPAMIRStateMixin:
         if isinstance(cost, float) and not math.isfinite(cost):
             raise ValueError("cost must be finite or None.")
 
-        normalized_model: Optional[List[int]]
-        if model is None:
-            normalized_model = None
-        else:
-            out: List[int] = []
-            for literal in model:
-                if isinstance(literal, bool) or not isinstance(literal, int):
-                    raise TypeError("Model literals must be integers.")
-                out.append(int(literal))
-            if num_vars is not None:
-                n = int(num_vars)
-                if n < 0:
-                    raise ValueError("num_vars must be non-negative")
-                if any(lit == 0 or abs(lit) > n for lit in out):
-                    raise ValueError("Malformed model contains an invalid literal")
-                raw_vars: set[int] = set()
-                for lit in out:
-                    if abs(lit) in raw_vars:
-                        raise ValueError(
-                            "Malformed model contains duplicate or contradictory literals"
-                        )
-                    raw_vars.add(abs(lit))
-                if len(out) < n and not pad_missing_with_negative:
-                    raise ValueError("Model is shorter than num_vars")
-                if pad_missing_with_negative:
-                    by_var = {abs(lit): lit for lit in out}
-                    out = [by_var.get(i, -i) for i in range(1, n + 1)]
-                elif len(out) > n:
-                    raise ValueError("Model is longer than num_vars")
-            seen: set[int] = set()
-            for lit in out:
-                if lit == 0 or abs(lit) in seen or -lit in seen:
-                    raise ValueError("Malformed model contains duplicate or contradictory literals")
-                seen.add(abs(lit))
-            normalized_model = out
+        if model is not None and not self._is_complete(model, num_vars):
+            model = self._normalize_model(model, num_vars)
 
         self._status = status
-        self._model = normalized_model
+        self._model = model
         self._last_cost = cost
+
+    @staticmethod
+    def _is_complete(model: List[int], num_vars: Optional[int]) -> bool:
+        """Whether ``model`` already lists the variables 1, 2, ... in order."""
+        return (
+            type(model) is list
+            and (num_vars is None or len(model) == num_vars)
+            and set(map(type, model)) <= {int}
+            and list(map(abs, model)) == list(range(1, len(model) + 1))
+        )
+
+    @staticmethod
+    def _normalize_model(model: List[int], num_vars: Optional[int]) -> List[int]:
+        by_var: dict[int, int] = {}
+        for lit in model:
+            if isinstance(lit, bool) or not isinstance(lit, int):
+                raise TypeError("Model literals must be integers.")
+            if lit == 0 or (num_vars is not None and abs(lit) > num_vars):
+                raise ValueError("Malformed model contains an invalid literal")
+            if abs(lit) in by_var:
+                raise ValueError("Malformed model contains duplicate or contradictory literals")
+            by_var[abs(lit)] = int(lit)
+        if num_vars is None:
+            return list(by_var.values())
+        return [by_var.get(var, -var) for var in range(1, num_vars + 1)]
 
     def _maybe_raise_on_abnormal(self, raise_on_abnormal: bool) -> None:
         if raise_on_abnormal and self._status in self._ABNORMAL_STATUSES:

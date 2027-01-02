@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import abc
+import pickle
 import warnings
 from typing import List, Optional
 
 from hermax.formula import WCNF
-from hermax.core.rc2.rc2 import RC2
 
 from hermax.core.ipamir_replay_base import ReplayFormulaSolverBase, ReplaySolveResult
 from hermax.core.ipamir_solver_interface import SolveStatus, is_feasible
@@ -18,16 +18,6 @@ from hermax.internal.subprocess_oneshot import (
 
 class OneShotSubprocessReplaySolverBase(ReplayFormulaSolverBase, abc.ABC):
     """Replay wrapper that solves via one-shot worker subprocesses."""
-
-    # If False, assumptions are emulated as temporary hard units in snapshot.
-    pass_assumptions_to_worker: bool = True
-    compat_exit_code_status_map: dict[int, SolveStatus] = {
-        10: SolveStatus.INTERRUPTED_SAT,
-        20: SolveStatus.UNSAT,
-        30: SolveStatus.OPTIMUM,
-        40: SolveStatus.ERROR,
-        50: SolveStatus.UNKNOWN,
-    }
 
     @property
     @abc.abstractmethod
@@ -105,19 +95,19 @@ class OneShotSubprocessReplaySolverBase(ReplayFormulaSolverBase, abc.ABC):
         self._last_elapsed_s = 0.0
 
     def _run_replay_solve(self, assumptions: List[int]) -> ReplaySolveResult:
-        req_assumps = assumptions if self.pass_assumptions_to_worker else []
-        snapshot_assumps = assumptions if not self.pass_assumptions_to_worker else None
-
-        req = {
-            "solver_class_path": self.worker_solver_class_path,
-            "snapshot": self._snapshot(snapshot_assumps),
-            "assumptions": [int(a) for a in req_assumps],
-        }
-
         time_limit = (
             self._default_time_limit if self._active_time_limit is None else self._active_time_limit
         )
-        run = run_oneshot_worker(req, time_limit=time_limit, grace_s=self._time_limit_grace)
+        # No variable holds the request, so that it can be freed once sent.
+        run = run_oneshot_worker(
+            {
+                "solver_class_path": self.worker_solver_class_path,
+                "formula": pickle.dumps(self._journal, protocol=pickle.HIGHEST_PROTOCOL),
+                "assumptions": assumptions,
+            },
+            time_limit=time_limit,
+            grace_s=self._time_limit_grace,
+        )
         self._last_elapsed_s = run.elapsed_s
         self._last_protocol_error = run.protocol_error
         self._last_worker_stderr = run.stderr_diagnostics.decode("utf-8", errors="replace")
@@ -133,9 +123,8 @@ class OneShotSubprocessReplaySolverBase(ReplayFormulaSolverBase, abc.ABC):
             return ReplaySolveResult(status=SolveStatus.INTERRUPTED, model=None, cost=None)
 
         if run.response is None:
-            compat = self._compat_result_from_exit_code(run.exit_code, assumptions)
-            if compat is not None:
-                return compat
+            if run.exit_code == int(SolveStatus.UNSAT):
+                return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
             self._last_error = run.protocol_error or f"worker exited with code {run.exit_code}"
             return ReplaySolveResult(status=SolveStatus.ERROR, model=None, cost=None)
 
@@ -163,13 +152,14 @@ class OneShotSubprocessReplaySolverBase(ReplayFormulaSolverBase, abc.ABC):
         model = None
         if resp.get("model") is not None:
             raw_model = resp["model"]
-            if not isinstance(raw_model, list) or any(
-                isinstance(literal, bool) or not isinstance(literal, int) or literal == 0
-                for literal in raw_model
+            if (
+                not isinstance(raw_model, list)
+                or not set(map(type, raw_model)) <= {int}
+                or 0 in raw_model
             ):
                 self._last_error = "invalid worker model"
                 return ReplaySolveResult(status=SolveStatus.ERROR, model=None, cost=None)
-            model = list(raw_model)
+            model = raw_model
 
         cost = None
         if resp.get("cost") is not None:
@@ -194,37 +184,6 @@ class OneShotSubprocessReplaySolverBase(ReplayFormulaSolverBase, abc.ABC):
             return self._solve_replay(assumptions, raise_on_abnormal)
         finally:
             self._active_time_limit = None
-
-    def _compat_result_from_exit_code(
-        self,
-        exit_code: Optional[int],
-        assumptions: List[int],
-    ) -> Optional[ReplaySolveResult]:
-        if exit_code is None:
-            return None
-
-        st = self.compat_exit_code_status_map.get(int(exit_code))
-        if st is None:
-            return None
-
-        if not is_feasible(st):
-            return ReplaySolveResult(status=st, model=None, cost=None)
-
-        model, cost = self._reference_solve_from_snapshot(assumptions)
-        if model is None:
-            return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
-        return ReplaySolveResult(status=st, model=model, cost=cost)
-
-    def _reference_solve_from_snapshot(
-        self, assumptions: List[int]
-    ) -> tuple[Optional[List[int]], Optional[int]]:
-        wcnf = self._journal.to_formula(assumptions)
-        with RC2(wcnf) as rc2:
-            model = rc2.compute()
-            if model is None:
-                return None, None
-            out = [int(x) for x in model]
-            return out, int(rc2.cost)
 
     def signature(self) -> str:
         return f"{self._last_signature} [oneshot subprocess]"

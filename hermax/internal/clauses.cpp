@@ -297,11 +297,32 @@ int extend(Storage *self, PyObject *rows) {
     return PyErr_Occurred() ? -1 : 0;
 }
 
+// Restores what storage_reduce() saved.
+PyObject *from_buffers(PyTypeObject *type, PyObject *literals, PyObject *ends) {
+    char *bytes;
+    Py_ssize_t size;
+    if (PyBytes_AsStringAndSize(literals, &bytes, &size)) return nullptr;
+    auto data = empty_data();
+    data->literals.resize(size / sizeof(int32_t));
+    std::copy_n(bytes, data->literals.size() * sizeof(int32_t), reinterpret_cast<char *>(data->literals.data()));
+    data->ends.resize(PyBytes_GET_SIZE(ends) / sizeof(size_t));
+    std::copy_n(PyBytes_AS_STRING(ends), data->ends.size() * sizeof(size_t), reinterpret_cast<char *>(data->ends.data()));
+    const auto &values = data->literals;
+    if (data->ends.empty() || data->ends.front() || data->ends.back() != values.size()
+        || !std::is_sorted(data->ends.begin(), data->ends.end())
+        || std::any_of(values.begin(), values.end(), [](int32_t value) { return !value || value == INT32_MIN; })) {
+        PyErr_SetString(PyExc_ValueError, "Invalid clause buffers.");
+        return nullptr;
+    }
+    return wrap(type, std::move(data));
+}
+
 PyObject *storage_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
     return checked([&]() -> PyObject * {
-        PyObject *rows = nullptr;
-        static const char *names[] = {"clauses", nullptr};
-        if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O", const_cast<char **>(names), &rows)) return nullptr;
+        PyObject *rows = nullptr, *ends = nullptr;
+        static const char *names[] = {"clauses", "_ends", nullptr};
+        if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|OS", const_cast<char **>(names), &rows, &ends)) return nullptr;
+        if (ends) return from_buffers(type, rows, ends);
         if (rows && PyObject_TypeCheck(rows, &StorageType)) return wrap(type, reinterpret_cast<Storage *>(rows)->data);
         Ref self(wrap(type, empty_data()));
         if (!self) return nullptr;
@@ -622,7 +643,23 @@ PyObject *storage_realize_pending(Storage *self, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+// Pickles the buffers as they are. Rows outside int32 need Python integers.
+PyObject *storage_reduce(Storage *self, PyObject *) {
+    SharedData data = self->data;
+    PyObject *type = reinterpret_cast<PyObject *>(Py_TYPE(self));
+    if (!data->wide.empty()) {
+        Ref rows(storage_to_lists(self, nullptr));
+        return rows ? Py_BuildValue("(O(O))", type, rows.get()) : nullptr;
+    }
+    auto bytes = [](const auto &values) {
+        return PyBytes_FromStringAndSize(reinterpret_cast<const char *>(values.data()),
+                                         values.size() * sizeof(values[0]));
+    };
+    return Py_BuildValue("(O(NN))", type, bytes(data->literals), bytes(data->ends));
+}
+
 PyMethodDef methods[] = {
+    {"__reduce__", reinterpret_cast<PyCFunction>(storage_reduce), METH_NOARGS, nullptr},
     {"realize_pending", reinterpret_cast<PyCFunction>(storage_realize_pending), METH_VARARGS, nullptr},
     {"append", reinterpret_cast<PyCFunction>(storage_append), METH_O, nullptr},
     {"extend", reinterpret_cast<PyCFunction>(storage_extend), METH_O, nullptr},

@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include "../loandra_native.h"
+#include "../../common/hermax_formula.h"
 #include <exception>
 #include <limits>
 #include <new>
@@ -146,8 +147,11 @@ static PyObject* loandra_value(PyLoandra* self, PyObject* arg) {
         return nullptr;
     }
 }
-static PyObject* loandra_model(PyLoandra* self, PyObject*) {
+static PyObject* loandra_model(PyLoandra* self, PyObject* args) {
     try {
+        if (PyTuple_GET_SIZE(args))
+            return hermax::read_model(args,
+                                      [self](int var) { return self->solver->get_value(var); });
         auto model = self->solver->get_model();
         PyObject* list = PyList_New(model.size());
         if (!list)
@@ -166,16 +170,35 @@ static PyObject* loandra_model(PyLoandra* self, PyObject*) {
         return nullptr;
     }
 }
+static PyObject* loandra_load_unfinished(PyLoandra* s, PyObject*) {
+    s->solver->load_unfinished();
+    Py_RETURN_NONE;
+}
+static PyObject* loandra_load(PyLoandra* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->solver->new_var(); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                s->solver->add_clause(clause, soft, weight);
+            });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)loandra_load, METH_VARARGS, nullptr},
     {"newVar", reinterpret_cast<PyCFunction>(loandra_new_var), METH_NOARGS, nullptr},
     {"addClause", reinterpret_cast<PyCFunction>(loandra_add_clause), METH_VARARGS | METH_KEYWORDS,
      nullptr},
     {"solve", reinterpret_cast<PyCFunction>(loandra_solve), METH_NOARGS, nullptr},
+    {"loadUnfinished", reinterpret_cast<PyCFunction>(loandra_load_unfinished), METH_NOARGS,
+     nullptr},
     {"getCost", reinterpret_cast<PyCFunction>(loandra_cost), METH_NOARGS, nullptr},
     {"getValue", reinterpret_cast<PyCFunction>(loandra_value), METH_O, nullptr},
-    {"getModel", reinterpret_cast<PyCFunction>(loandra_model), METH_NOARGS, nullptr},
+    {"getModel", reinterpret_cast<PyCFunction>(loandra_model), METH_VARARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
-static PyModuleDef module = {PyModuleDef_HEAD_INIT, "loandra", "Loandra (OLL path)", -1, nullptr};
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, "loandra", "Loandra", -1, nullptr};
 PyMODINIT_FUNC PyInit_loandra() {
     LoandraType.tp_name = "loandra.Loandra";
     LoandraType.tp_basicsize = sizeof(PyLoandra);

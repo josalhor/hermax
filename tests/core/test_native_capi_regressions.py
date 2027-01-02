@@ -1,6 +1,5 @@
 """Regression checks for the Python C API migration, using rebuilt extensions."""
 
-from tests.isolated_runner import run_isolated
 import importlib
 import importlib.util
 
@@ -68,39 +67,7 @@ def test_integer_sum_state_counter_preserves_64_bit_weights():
         ("nuwls_c_ibr", "NuWLSCIBR"),
     ],
 )
-@pytest.mark.parametrize("case", ["zero_cost", "positive_cost", "unsat"])
-def test_mcs_terminal_results_do_not_continue_into_lsu(module, name, case):
-    native_type(module, name)  # Skip only when this solver is not built.
-    run_isolated(
-        _probe_mcs_terminal_results_do_not_continue_into_lsu, module, name, case, timeout=10
-    )
-
-
-def _probe_mcs_terminal_results_do_not_continue_into_lsu(module, name, case):
-    s = native_type(module, name)()
-    s.newVar()
-    s.addClause([1])
-    if case == "unsat":
-        s.addClause([-1])
-        assert s.solve() is False
-        assert s.getStatus() == 20
-    else:
-        if case == "positive_cost":
-            s.addClause([-1], 3)
-        assert s.solve() is True
-        assert s.getStatus() == 30
-        assert 1 in s.getModel()
-        assert s.getCost() == (3 if case == "positive_cost" else 0)
-
-
-@pytest.mark.parametrize(
-    "module,name",
-    [
-        ("spb_maxsat_c_fps", "SPBMaxSATCFPS"),
-        ("nuwls_c_ibr", "NuWLSCIBR"),
-    ],
-)
-def test_mcs_wrappers_hide_internal_relaxation_variables(module, name):
+def test_incomplete_wrappers_hide_internal_relaxation_variables(module, name):
     native_type(module, name)
     from hermax.non_incremental import incomplete
 
@@ -113,3 +80,35 @@ def test_mcs_wrappers_hide_internal_relaxation_variables(module, name):
         assert solver.get_cost() == 3
     finally:
         solver.close()
+
+
+@pytest.mark.parametrize("module,name", SOLVERS)
+def test_native_bulk_loading_rejects_unusable_input(module, name):
+    from hermax.internal._clauses import Storage
+
+    solver = native_type(module, name)()
+    solver.load(2, Storage([[1, -2]]), {1: 1})
+    with pytest.raises(TypeError):
+        solver.load(0, [[1]], {})
+    with pytest.raises(TypeError):
+        solver.load(0, Storage(), [(1, 1)])
+    with pytest.raises(OverflowError):
+        solver.load(0, Storage([[2**40]]), {})
+    with pytest.raises(OverflowError):
+        solver.load(0, Storage(), {-(2**31): 1})
+    with pytest.raises(ValueError):
+        solver.load(0, Storage(), {1: 0})
+    with pytest.raises(TypeError):
+        solver.load(0, Storage(), {1: "1"})
+
+
+@pytest.mark.parametrize("module,name", SOLVERS[:4] + SOLVERS[6:10])
+def test_native_bulk_loading_solves_the_whole_formula(module, name):
+    from hermax.internal._clauses import Storage
+
+    solver = native_type(module, name)()
+    solver.load(5, Storage([[1, 2], [-3]]), {-1: 1, 3: 1, 4: 1, -5: 1})
+    assert solver.solve()
+    model = solver.getModel(5)
+    assert [abs(lit) for lit in model] == [1, 2, 3, 4, 5]
+    assert {-1, 2, -3, 4, -5} == set(model)

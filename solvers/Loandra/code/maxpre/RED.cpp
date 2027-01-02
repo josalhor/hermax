@@ -1,16 +1,3 @@
-#include <algorithm>
-#include <cstdlib>
-
-namespace {
-template <typename RandomIt>
-void shuffle_with_rand(RandomIt first, RandomIt last) {
-	if (first == last) return;
-	for (auto i = (last - first) - 1; i > 0; --i) {
-		std::iter_swap(first + i, first + (std::rand() % (i + 1)));
-	}
-}
-} // namespace
-
 // Detecting redundancies
 
 

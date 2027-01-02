@@ -163,7 +163,7 @@ def test_coretrail_sigint_interrupts_and_restores_the_python_handler():
         assert solver.get_status() in {SolveStatus.INTERRUPTED, SolveStatus.INTERRUPTED_SAT}
         assert returned is (solver.get_status() == SolveStatus.INTERRUPTED_SAT)
         assert signal.getsignal(signal.SIGINT) is previous_handler
-        assert delivered == []
+        assert delivered == [signal.SIGINT]
 
         assert solver.solve()
         assert solver.get_status() == SolveStatus.OPTIMUM

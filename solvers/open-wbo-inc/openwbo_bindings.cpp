@@ -7,6 +7,8 @@
 #include <new>
 #include <exception>
 
+#include "../../bindings/common/hermax_exit_hook.h"
+#include "../../bindings/common/hermax_formula.h"
 #include "openwbo_inc_native.h"
 
 typedef struct {
@@ -84,7 +86,7 @@ static PyObject *ow_add(PyOpenWBOInc *s, PyObject *args, PyObject *kw) {
             }
             cl.push_back((int)x);
         }
-        Py_DECREF(q);
+        Py_CLEAR(q);
         bool soft = w != Py_None;
         long long weight = 0;
         if (soft) {
@@ -99,20 +101,14 @@ static PyObject *ow_add(PyOpenWBOInc *s, PyObject *args, PyObject *kw) {
         s->native->add_clause(cl, soft, weight);
         Py_RETURN_NONE;
     } catch (...) {
-        Py_DECREF(q);
+        Py_XDECREF(q);
         translate_openwbo();
         return nullptr;
     }
 }
-static PyObject *ow_solve(PyOpenWBOInc *s, PyObject *) {
+static PyObject *ow_solve(PyOpenWBOInc *s, PyObject *args) {
     try {
-        bool r = false;
-        std::exception_ptr e;
-        Py_BEGIN_ALLOW_THREADS try { r = s->native->solve(); } catch (...) {
-            e = std::current_exception();
-        }
-        Py_END_ALLOW_THREADS if (e) std::rethrow_exception(e);
-        return PyBool_FromLong(r);
+        return hermax::solve_with_exit_hook(args, [s] { return s->native->solve(); });
     } catch (...) {
         translate_openwbo();
         return nullptr;
@@ -125,6 +121,9 @@ static PyObject *ow_cost(PyOpenWBOInc *s, PyObject *) {
         translate_openwbo();
         return nullptr;
     }
+}
+static PyObject *ow_hasmodel(PyOpenWBOInc *s, PyObject *) {
+    return PyBool_FromLong(s->native->has_model());
 }
 static PyObject *ow_value(PyOpenWBOInc *s, PyObject *arg) {
     long x = PyLong_AsLong(arg);
@@ -141,11 +140,34 @@ static PyObject *ow_value(PyOpenWBOInc *s, PyObject *arg) {
         return nullptr;
     }
 }
+static PyObject *ow_load(PyOpenWBOInc *s, PyObject *args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->native->new_var(); },
+            [s](const std::vector<int> &clause, bool soft, long long weight) {
+                s->native->add_clause(clause, soft, weight);
+            });
+    } catch (...) {
+        translate_openwbo();
+        return nullptr;
+    }
+}
+static PyObject *ow_model(PyOpenWBOInc *s, PyObject *args) {
+    try {
+        return hermax::read_model(args, [s](int var) { return s->native->value(var); });
+    } catch (...) {
+        translate_openwbo();
+        return nullptr;
+    }
+}
 static PyMethodDef ow_methods[] = {
+    {"load", (PyCFunction)ow_load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)ow_model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)ow_newvar, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))ow_add, METH_VARARGS | METH_KEYWORDS, nullptr},
-    {"solve", (PyCFunction)ow_solve, METH_NOARGS, nullptr},
+    {"solve", (PyCFunction)ow_solve, METH_VARARGS, nullptr},
     {"getCost", (PyCFunction)ow_cost, METH_NOARGS, nullptr},
+    {"hasModel", (PyCFunction)ow_hasmodel, METH_NOARGS, nullptr},
     {"getValue", (PyCFunction)ow_value, METH_O, nullptr},
     {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef ow_module = {PyModuleDef_HEAD_INIT, "openwbo_inc", "Open-WBO-Inc native binding",

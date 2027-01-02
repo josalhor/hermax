@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from itertools import chain
 from typing import Any
 from collections.abc import Sequence
 
-from hermax.formula import WCNF, WCNFPlus
+from hermax.core.ipamir_solver_interface import SolveStatus
+from hermax.formula import WCNF
 
 
 @dataclass(frozen=True)
@@ -160,9 +162,10 @@ def extract_wcnf_data(formula: Any) -> WCNFData:
             soft.append((list(clause), weight))
 
     # ``nv`` is part of PySAT's WCNF API.  It is optional only for compatible
-    # third-party inputs, whose declared variable count is then inferred from
-    # the literals by the consuming adapter.
+    # third-party inputs, whose literals may also exceed it.
     num_vars = int(formula.nv) if hasattr(formula, "nv") else 0
+    for clause in chain(hard, (clause for clause, _ in soft)):
+        num_vars = max(num_vars, max(map(abs, clause), default=0))
     return WCNFData(hard=hard, soft=soft, num_vars=num_vars)
 
 
@@ -189,3 +192,37 @@ def merged_wcnf_soft_units(softs):
             yield clause, weight
         elif clause[0] in totals:
             yield clause, totals.pop(clause[0])
+
+
+def soft_cost(model, soft_units, soft_nonunit=()) -> int | float:
+    """Sum the weights that a model violates. Missing variables count as false."""
+    true_vars = {lit for lit in model if lit > 0}
+    cost = sum(w for lit, w in soft_units.items() if (abs(lit) in true_vars) != (lit > 0))
+    for clause, weight in soft_nonunit:
+        if not any((abs(lit) in true_vars) == (lit > 0) for lit in clause):
+            cost += weight
+    return cost
+
+
+def _solve_status(code) -> SolveStatus:
+    return SolveStatus(code) if code in (0, 10, 20, 30) else SolveStatus.ERROR
+
+
+def run_native_solve(solver) -> tuple[SolveStatus, BaseException | None]:
+    """Run a native solve and return its status with any exception it raised.
+
+    Adapters record the result first and re-raise afterwards, so that the
+    status and the best model stay available after Ctrl-C.
+    """
+    try:
+        return _solve_status(solver.solve()), None
+    except BaseException as exc:
+        last_result = getattr(solver, "lastResult", None)
+        if last_result is not None:
+            return _solve_status(last_result()), exc
+        if isinstance(exc, KeyboardInterrupt):
+            return (
+                SolveStatus.INTERRUPTED,
+                exc,
+            )  # The binding has no stop check and has lost its result.
+        raise

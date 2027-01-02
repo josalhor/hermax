@@ -20,43 +20,17 @@ class _OpenWBOSolverBase(ReplayFormulaSolverBase):
         if solver_backend is None:
             raise ValueError("solver_backend must be provided.")
         self._backend_ctor = solver_backend
-        self.solver = None
         super().__init__(formula=formula, *args, **kwargs)
-        self.solver = self._backend_ctor()
-
-    def _rebuild_backend(self) -> None:
-        self.solver = self._backend_ctor()
-        for _ in range(self._num_vars):
-            self.solver.newVar()
-        for cl in self._hard_clauses:
-            self.solver.addClause([int(x) for x in cl], None)
-        for lit, w in self._soft_unit_by_lit.items():
-            self.solver.addClause([int(lit)], int(w))
 
     def _run_replay_solve(self, assumptions: List[int]) -> ReplaySolveResult:
-        self._rebuild_backend()
-        sat = bool(self.solver.solve(assumptions if assumptions else None))
-
-        if not sat:
+        solver = self._backend_ctor()
+        count = self._load_native(solver, assumptions)
+        if not solver.solve():
             return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
-
-        model: List[int] = []
-        for i in range(1, self._num_vars + 1):
-            model.append(i if self.solver.getValue(i) else -i)
-
-        for a in assumptions:
-            vi = abs(int(a))
-            if 1 <= vi <= self._num_vars:
-                model[vi - 1] = vi if int(a) > 0 else -vi
-
-        return ReplaySolveResult(status=SolveStatus.OPTIMUM, model=model, cost=None)
+        return ReplaySolveResult(SolveStatus.OPTIMUM, solver.getModel(count), None)
 
     def signature(self) -> str:
         return "Open-WBO (base)"
-
-    def close(self) -> None:
-        self.solver = None
-        super().close()
 
 
 class OLLSolver(_OpenWBOSolverBase):

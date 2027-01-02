@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <cstdlib>
 #include "../../../solvers/incremental-maxhs/src/ipamir/ipamir.h"
+#include "../../common/hermax_formula.h"
 struct CallbackState {
     PyObject* callback;
     PyObject* owner;
@@ -164,6 +165,25 @@ static PyObject* newvar(PyIMaxHS* s, PyObject*) {
         return nullptr;
     }
 }
+static void add(PyIMaxHS* s, const std::vector<int>& clause, bool soft, long long weight) {
+    ensure(s);
+    int maxv = s->num_vars;
+    for (int x : clause)
+        maxv = std::max(maxv, std::abs(x));
+    if (!soft || clause.size() != 1) {
+        for (int x : clause)
+            ipamir_add_hard(s->solver, x);
+        if (soft) {
+            int aux = ++maxv;
+            ipamir_add_hard(s->solver, aux);
+            ipamir_add_hard(s->solver, 0);
+            ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
+        } else
+            ipamir_add_hard(s->solver, 0);
+    } else
+        ipamir_add_soft_lit(s->solver, -clause[0], (uint64_t)weight);
+    s->num_vars = maxv;
+}
 static PyObject* addclause(PyIMaxHS* s, PyObject* a, PyObject* k) {
     static const char* n[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
@@ -184,23 +204,7 @@ static PyObject* addclause(PyIMaxHS* s, PyObject* a, PyObject* k) {
         }
     }
     try {
-        ensure(s);
-        int maxv = s->num_vars;
-        for (int x : v)
-            maxv = std::max(maxv, std::abs(x));
-        if (!soft || v.size() != 1) {
-            for (int x : v)
-                ipamir_add_hard(s->solver, x);
-            if (soft) {
-                int aux = ++maxv;
-                ipamir_add_hard(s->solver, aux);
-                ipamir_add_hard(s->solver, 0);
-                ipamir_add_soft_lit(s->solver, aux, (uint64_t)weight);
-            } else
-                ipamir_add_hard(s->solver, 0);
-        } else
-            ipamir_add_soft_lit(s->solver, -v[0], (uint64_t)weight);
-        s->num_vars = maxv;
+        add(s, v, soft, weight);
         Py_RETURN_NONE;
     } catch (...) {
         translate();
@@ -290,7 +294,31 @@ static PyObject* setterm(PyIMaxHS* s, PyObject* o) {
 static PyObject* signature(PyIMaxHS*, PyObject*) {
     return PyUnicode_FromString(ipamir_signature());
 }
+static PyObject* load(PyIMaxHS* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { ++s->num_vars; },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                add(s, clause, soft, weight);
+            });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
+static PyObject* model(PyIMaxHS* s, PyObject* args) {
+    try {
+        ensure(s);
+        return hermax::read_model(args,
+                                  [s](int var) { return ipamir_val_lit(s->solver, var) == var; });
+    } catch (...) {
+        translate();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)newvar, METH_NOARGS, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))addclause, METH_VARARGS | METH_KEYWORDS, nullptr},
     {"assume", (PyCFunction)assume, METH_O, nullptr},
@@ -301,7 +329,7 @@ static PyMethodDef methods[] = {
     {"signature", (PyCFunction)signature, METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "imaxhs_py", "IMaxHS native binding", -1,
-                             methods};
+                             nullptr};
 PyMODINIT_FUNC PyInit_imaxhs_py() {
     SolverType.tp_name = "imaxhs_py.IMaxHS";
     SolverType.tp_basicsize = sizeof(PyIMaxHS);

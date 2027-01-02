@@ -243,17 +243,33 @@ def test_portfolio_replay_preserves_weight_overwrite_order_for_relaxation_litera
         p.set_soft(-2, 3)
         p.add_soft_relaxed([1], 7, relax_var=2)  # replaces the earlier weight on -2
         p.set_soft(-1, 5)
-        from hermax.internal.solver_worker_main import _ops_replay_to_solver
-
-        replayed = RC2Reentrant()
-        try:
-            _ops_replay_to_solver(replayed, p._ops_for_worker_replay())
-            assert replayed.solve()
-            assert replayed.get_cost() == 5
-        finally:
-            replayed.close()
         assert p.solve()
         assert p.get_cost() == 5
         assert 1 in p.get_model()
+    finally:
+        p.close()
+
+
+def test_portfolio_serializes_the_current_formula_once_per_solve(monkeypatch):
+    from hermax.core import RC2Reentrant
+    from hermax.core.formula_journal import FormulaJournal
+
+    pickled = []
+
+    def reduce(journal, protocol):
+        pickled.append(journal.hard_clauses.to_lists())
+        return object.__reduce_ex__(journal, protocol)
+
+    monkeypatch.setattr(FormulaJournal, "__reduce_ex__", reduce)
+    # One worker at a time, so the first answer leaves another one unused.
+    p = PortfolioSolver([RC2Reentrant, RC2Reentrant], max_workers=1)
+    try:
+        p.set_soft(1, 2)
+        assert p.solve() and p.get_model() == [1]
+        p.add_clause([-1])
+        assert p.solve() and p.get_model() == [-1]
+        assert p.get_cost() == 2
+        assert pickled == [[], [[-1]]]
+        assert p._pickled_formula is None
     finally:
         p.close()

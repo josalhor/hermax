@@ -38,19 +38,23 @@ def test_hard_clause_replay_owns_input_and_rejects_invalid_updates_atomically():
     import pytest
 
     solver = RC2Reentrant()
+
+    def formula():
+        return solver.num_vars, solver._hard_clauses.to_lists()
+
     clause = [1, -2]
     try:
         solver.add_clause(clause)
         clause[:] = [-1]
-        before = solver._snapshot()
+        before = formula()
         for invalid in ([3, 0], [3, True], [3, 2**31]):
             with pytest.raises((TypeError, ValueError)):
                 solver.add_clause(invalid)
-            assert solver._snapshot() == before
+            assert formula() == before
         assert solver.solve(assumptions=[-1])
         assert -2 in solver.get_model()
-        assert solver._snapshot() == before
+        assert formula() == before
         assert solver.solve(assumptions=[1, 2])
-        assert solver._snapshot() == before
+        assert formula() == before
     finally:
         solver.close()

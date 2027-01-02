@@ -44,7 +44,7 @@ set(SPB_SOURCES
     "${SPB_ROOT}/clusterings/SequenceStatistic.cc"
     "${SPB_ROOT}/solvers/glucose4.1/core/Solver.cc"
     "${SPB_ROOT}/solvers/glucose4.1/utils/System.cc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/spb_native.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/nuwls_family_native.cpp"
 )
 
 if(HERMAX_CORE_ARCHIVE)
@@ -68,6 +68,7 @@ if(NOT HERMAX_CORE_ARCHIVE)
         __STDC_LIMIT_MACROS
         __STDC_FORMAT_MACROS
         NSPACE=Glucose
+        HERMAX_SPB
         SOLVERNAME="Glucose4.1"
         VERSION=core
     )
@@ -86,7 +87,8 @@ if(NOT PYTHON_EXTENSION_SUFFIX)
   message(FATAL_ERROR "Could not determine the Python extension suffix")
 endif()
 
-add_library(spb_maxsat_c_fps MODULE python/spb_maxsat_c_fps_bindings.cpp)
+add_library(spb_maxsat_c_fps MODULE ../common/nuwls_family_bindings.cpp)
+target_compile_definitions(spb_maxsat_c_fps PRIVATE HERMAX_MODULE=spb_maxsat_c_fps HERMAX_CLASS=SPBMaxSATCFPS)
 set_target_properties(spb_maxsat_c_fps PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
 target_link_libraries(spb_maxsat_c_fps PRIVATE Python3::Module spb_maxsat_c_fps_core)
 

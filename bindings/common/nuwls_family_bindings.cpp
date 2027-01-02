@@ -1,13 +1,14 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
-#include "../spb_native.h"
-#include <exception>
-#include <limits>
+#include "hermax_exit_hook.h"
+#include "hermax_formula.h"
+#include "nuwls_family_native.h"
+#include <cstdint>
 #include <new>
 #include <stdexcept>
 #include <vector>
 typedef struct {
-    PyObject_HEAD spb_native::Solver* solver;
+    PyObject_HEAD nuwls_family::Solver* solver;
 } PySolver;
 static PyTypeObject SolverType = {PyVarObject_HEAD_INIT(nullptr, 0)};
 static void translate() {
@@ -31,7 +32,7 @@ static PyObject* create(PyTypeObject* t) {
         return nullptr;
     s->solver = nullptr;
     try {
-        s->solver = new spb_native::Solver();
+        s->solver = new nuwls_family::Solver();
     } catch (...) {
         Py_DECREF(reinterpret_cast<PyObject*>(s));
         translate();
@@ -86,22 +87,6 @@ static PyObject* newvar(PySolver* s, PyObject*) {
         return nullptr;
     }
 }
-static PyObject* setvars(PySolver* s, PyObject* o) {
-    unsigned long n = PyLong_AsUnsignedLong(o);
-    if (n == (unsigned long)-1 && PyErr_Occurred())
-        return nullptr;
-    if (n > UINT32_MAX) {
-        PyErr_SetString(PyExc_OverflowError, "n does not fit in unsigned int");
-        return nullptr;
-    }
-    try {
-        s->solver->set_n_input_vars((unsigned)n);
-        Py_RETURN_NONE;
-    } catch (...) {
-        translate();
-        return nullptr;
-    }
-}
 static PyObject* addclause(PySolver* s, PyObject* a, PyObject* k) {
     static const char* names[] = {"clause", "weight", nullptr};
     PyObject *c, *w = Py_None;
@@ -125,32 +110,9 @@ static PyObject* addclause(PySolver* s, PyObject* a, PyObject* k) {
         return nullptr;
     }
 }
-static PyObject* solve(PySolver* s, PyObject* a, PyObject* k) {
-    static const char* names[] = {"assumptions", nullptr};
-    PyObject* o = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(a, k, "|O:solve", const_cast<char**>(names), &o))
-        return nullptr;
-    std::vector<int> v;
-    if (o != Py_None && ints(o, v, "assumptions must be an iterable of integers") < 0)
-        return nullptr;
-    bool result = false;
-    std::exception_ptr error;
-    Py_BEGIN_ALLOW_THREADS try { result = s->solver->solve(v, o != Py_None); } catch (...) {
-        error = std::current_exception();
-    }
-    Py_END_ALLOW_THREADS if (error) {
-        try {
-            std::rethrow_exception(error);
-        } catch (...) {
-            translate();
-            return nullptr;
-        }
-    }
-    return PyBool_FromLong(result);
-}
-static PyObject* cost(PySolver* s, PyObject*) {
+static PyObject* solve(PySolver* s, PyObject* args) {
     try {
-        return PyLong_FromUnsignedLongLong(s->solver->get_cost());
+        return hermax::solve_with_exit_hook(args, [s] { return s->solver->solve(); });
     } catch (...) {
         translate();
         return nullptr;
@@ -165,54 +127,49 @@ static PyObject* value(PySolver* s, PyObject* o) {
         return nullptr;
     }
     try {
-        return PyBool_FromLong(s->solver->get_value((int)v));
+        return PyBool_FromLong(s->solver->value((int)v));
     } catch (...) {
         translate();
         return nullptr;
     }
 }
-static PyObject* model(PySolver* s, PyObject*) {
+static PyObject* load(PySolver* s, PyObject* args) {
     try {
-        auto v = s->solver->get_model();
-        PyObject* l = PyList_New(v.size());
-        if (!l)
-            return nullptr;
-        for (size_t i = 0; i < v.size(); ++i) {
-            PyObject* x = PyLong_FromLong(v[i]);
-            if (!x) {
-                Py_DECREF(l);
-                return nullptr;
-            }
-            PyList_SET_ITEM(l, i, x);
-        }
-        return l;
+        return hermax::load_formula(
+            args, [s] { s->solver->new_var(); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                s->solver->add_clause(clause, soft, weight);
+            });
     } catch (...) {
         translate();
         return nullptr;
     }
 }
-static PyObject* status(PySolver* s, PyObject*) {
+static PyObject* model(PySolver* s, PyObject* args) {
     try {
-        return PyLong_FromLong(s->solver->get_status());
+        return hermax::read_model(args, [s](int var) { return s->solver->value(var); });
     } catch (...) {
         translate();
         return nullptr;
     }
 }
 static PyMethodDef methods[] = {
-    {"getStatus", (PyCFunction)status, METH_NOARGS, nullptr},
+    {"load", (PyCFunction)load, METH_VARARGS, nullptr},
+    {"getModel", (PyCFunction)model, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)newvar, METH_NOARGS, nullptr},
-    {"setNInputVars", (PyCFunction)setvars, METH_O, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))addclause, METH_VARARGS | METH_KEYWORDS, nullptr},
-    {"solve", (PyCFunction)(void (*)(void))solve, METH_VARARGS | METH_KEYWORDS, nullptr},
-    {"getCost", (PyCFunction)cost, METH_NOARGS, nullptr},
+    {"solve", (PyCFunction)solve, METH_VARARGS, nullptr},
     {"getValue", (PyCFunction)value, METH_O, nullptr},
-    {"getModel", (PyCFunction)model, METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
-static PyModuleDef module = {PyModuleDef_HEAD_INIT, "spb_maxsat_c_fps",
-                             "SPB-MaxSAT-c-FPS BLS native bindings", -1, nullptr};
-PyMODINIT_FUNC PyInit_spb_maxsat_c_fps() {
-    SolverType.tp_name = "spb_maxsat_c_fps.SPBMaxSATCFPS";
+// The build defines HERMAX_MODULE and HERMAX_CLASS, the names seen by Python.
+#define STRING_(x) #x
+#define STRING(x) STRING_(x)
+#define INIT_(x) PyInit_##x
+#define INIT(x) INIT_(x)
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, STRING(HERMAX_MODULE), "MaxSAT solver binding",
+                             -1, nullptr};
+PyMODINIT_FUNC INIT(HERMAX_MODULE)() {
+    SolverType.tp_name = STRING(HERMAX_MODULE) "." STRING(HERMAX_CLASS);
     SolverType.tp_basicsize = sizeof(PySolver);
     SolverType.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
     SolverType.tp_new = construct;
@@ -224,7 +181,7 @@ PyMODINIT_FUNC PyInit_spb_maxsat_c_fps() {
     if (!m)
         return nullptr;
     Py_INCREF(&SolverType);
-    if (PyModule_AddObject(m, "SPBMaxSATCFPS", (PyObject*)&SolverType) < 0) {
+    if (PyModule_AddObject(m, STRING(HERMAX_CLASS), (PyObject*)&SolverType) < 0) {
         Py_DECREF(&SolverType);
         Py_DECREF(m);
         return nullptr;

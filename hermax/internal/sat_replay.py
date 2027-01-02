@@ -57,9 +57,8 @@ class PySATReplaySolver:
         for lit in normalized_assumptions:
             self._journal.ensure_var(abs(lit))
 
-        snapshot = self._journal.snapshot()
         with PySATSolver(name=self._solver_name) as solver:
-            solver.append_formula(snapshot["hard_clauses"])
+            solver.append_formula(self._journal.hard_clauses.to_lists())
             sat = solve_pysat_with_time_limit(
                 solver,
                 assumptions=normalized_assumptions,

@@ -23,8 +23,8 @@ class _InterruptedWithIncumbent:
     def solve(self):
         return int(SolveStatus.INTERRUPTED_SAT)
 
-    def getValue(self, var):
-        return var == 1
+    def getModel(self, count):
+        return [1, *range(-2, -count - 1, -1)]
 
     def getCost(self):
         return 7
@@ -52,6 +52,15 @@ class _KeyboardInterruptingNative:
 
     def solve(self):
         raise KeyboardInterrupt
+
+    def lastResult(self):
+        return int(SolveStatus.INTERRUPTED_SAT)
+
+    def getModel(self, count):
+        return [1, *range(-2, -count - 1, -1)]
+
+    def getCost(self):
+        return 0
 
     def signature(self):
         return "fake-uwr"
@@ -88,23 +97,19 @@ def test_uwr_rejects_boolean_soft_weights(solver_class):
         solver_class._normalize_nonnegative_weight(False)
 
 
-def test_uwr_is_discarded_after_ctrl_c_during_solve(monkeypatch):
-    monkeypatch.setattr(urmaxsat_py, "UWrMaxSAT", _KeyboardInterruptingNative)
-    solver = UWrMaxSATSolver()
-    solver.add_clause([1])
+@pytest.mark.parametrize(
+    ("module", "solver_class"),
+    [(urmaxsat_py, UWrMaxSATSolver), (urmaxsat_comp_py, UWrMaxSATCompSolver)],
+)
+def test_uwr_keeps_the_incumbent_when_ctrl_c_raises(monkeypatch, module, solver_class):
+    monkeypatch.setattr(module, "UWrMaxSAT", _KeyboardInterruptingNative)
+    solver = solver_class()
+    solver.set_soft(1, 7)
 
     with pytest.raises(KeyboardInterrupt):
         solver.solve()
 
-    assert solver.get_status() == SolveStatus.INTERRUPTED
-    with pytest.raises(RuntimeError, match="cannot be used after Ctrl-C"):
-        solver.add_clause([2])
-    with pytest.raises(RuntimeError, match="cannot be used after Ctrl-C"):
-        solver.solve()
-    with pytest.raises(RuntimeError, match="cannot be used after Ctrl-C"):
-        solver.set_terminate(None)
-    with pytest.raises(RuntimeError, match="cannot be used after Ctrl-C"):
-        solver.get_model()
-
-    solver.close()
+    assert solver.get_status() == SolveStatus.INTERRUPTED_SAT
+    assert solver.get_model() == [1]
+    solver.add_clause([2])
     solver.close()

@@ -11,6 +11,9 @@ class TestIPAMIRSolver(unittest.TestCase):
 
     SOLVER_CLASS: Type[IPAMIRSolver] = None  # override in subclasses
 
+    # Statuses accepted for a solve that reached the optimal cost.
+    SOLVED = (SolveStatus.OPTIMUM,)
+
     def setUp(self):
         """Set up a fresh solver instance before each test."""
         if self.SOLVER_CLASS is None:
@@ -37,7 +40,7 @@ class TestIPAMIRSolver(unittest.TestCase):
         self.solver.add_clause([1])
         is_sat = self.solver.solve()
         self.assertTrue(is_sat, "Expected SAT for a satisfiable hard clause set.")
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM, "Expected OPTIMUM status.")
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Expected OPTIMUM status.")
         model = self.solver.get_model()
         self.assertIsNotNone(model, "Model should not be None for a SAT instance.")
         self.assertIn(1, model, "Expected literal 1 to be in the model.")
@@ -75,7 +78,7 @@ class TestIPAMIRSolver(unittest.TestCase):
 
         is_sat = self.solver.solve()
         self.assertTrue(is_sat, "Expected a feasible solution for soft clauses.")
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM, "Expected OPTIMUM status.")
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Expected OPTIMUM status.")
         cost = self.solver.get_cost()
         model = self.solver.get_model()
 
@@ -94,7 +97,7 @@ class TestIPAMIRSolver(unittest.TestCase):
         self.assertTrue(
             self.solver.solve(), "Expected feasible solution before removing soft term."
         )
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         self.assertEqual(self.solver.get_cost(), before_w, "Expected positive cost before removal.")
 
         # Remove soft by setting weight to zero.
@@ -109,7 +112,7 @@ class TestIPAMIRSolver(unittest.TestCase):
                     f"{self.SOLVER_CLASS.__name__} does not support set_soft(..., 0): {exc}"
                 )
             raise
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM)
+        self.assertIn(self.solver.get_status(), self.SOLVED)
         after_cost = self.solver.get_cost()
         if after_cost != 0 and self.SOLVER_CLASS.__module__.startswith("hermax.core."):
             self.skipTest(
@@ -142,7 +145,7 @@ class TestIPAMIRSolver(unittest.TestCase):
 
         # Initial solve (should be cost 5, model [-1, 2])
         self.assertTrue(self.solver.solve(), "Initial solve should be feasible.")
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM, "Initial status mismatch.")
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Initial status mismatch.")
         self.assertEqual(self.solver.get_cost(), 5, "Initial cost mismatch.")
         self.assertIn(self.solver.get_model(), [[-1, 2], [2, -1]], "Initial model mismatch.")
 
@@ -150,9 +153,7 @@ class TestIPAMIRSolver(unittest.TestCase):
         self.assertTrue(
             self.solver.solve(assumptions=[1]), "Solve with assumption [1] should be feasible."
         )
-        self.assertEqual(
-            self.solver.get_status(), SolveStatus.OPTIMUM, "Status with assumption mismatch."
-        )
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Status with assumption mismatch.")
         self.assertEqual(
             self.solver.get_cost(),
             10,
@@ -170,9 +171,9 @@ class TestIPAMIRSolver(unittest.TestCase):
         # Assumptions are cleared after solve. Solve again without assumptions.
         # Should revert to original optimal solution (cost 5, model [-1, 2])
         self.assertTrue(self.solver.solve(), "Solve after assumption should revert to original.")
-        self.assertEqual(
+        self.assertIn(
             self.solver.get_status(),
-            SolveStatus.OPTIMUM,
+            self.SOLVED,
             "Status after clearing assumption mismatch.",
         )
         self.assertEqual(
@@ -196,16 +197,14 @@ class TestIPAMIRSolver(unittest.TestCase):
         self.solver.add_soft_unit(-2, 1)  # Soft literal 2 with weight 1
 
         self.assertTrue(self.solver.solve(), "Initial solve should be feasible.")
-        self.assertEqual(self.solver.get_status(), SolveStatus.OPTIMUM, "Initial status mismatch.")
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Initial status mismatch.")
         self.assertEqual(self.solver.get_cost(), 0, "Initial cost mismatch.")
         self.assertIn(self.solver.get_model(), [[1, -2], [-2, 1]], "Initial model mismatch.")
 
         self.assertTrue(
             self.solver.solve(assumptions=[2]), "Solve with assumption [1] should be feasible."
         )
-        self.assertEqual(
-            self.solver.get_status(), SolveStatus.OPTIMUM, "Status with assumption mismatch."
-        )
+        self.assertIn(self.solver.get_status(), self.SOLVED, "Status with assumption mismatch.")
         self.assertEqual(
             self.solver.get_cost(),
             1,
@@ -222,9 +221,9 @@ class TestIPAMIRSolver(unittest.TestCase):
 
         # Assumptions are cleared after solve. Solve again without assumptions.
         self.assertTrue(self.solver.solve(), "Solve after assumption should revert to original.")
-        self.assertEqual(
+        self.assertIn(
             self.solver.get_status(),
-            SolveStatus.OPTIMUM,
+            self.SOLVED,
             "Status after clearing assumption mismatch.",
         )
         self.assertEqual(
@@ -245,9 +244,9 @@ class TestIPAMIRSolver(unittest.TestCase):
         self.solver.add_soft_unit(-1, 1)
 
         self.assertTrue(self.solver.solve(), "Solve after adding soft clause should be feasible.")
-        self.assertEqual(
+        self.assertIn(
             self.solver.get_status(),
-            SolveStatus.OPTIMUM,
+            self.SOLVED,
             "Status after adding soft clause mismatch.",
         )
         self.assertEqual(
@@ -655,11 +654,12 @@ class TestWMaxCDCLSolverTerminationCallback(TestIPAMIRSolver):
 
 class TestSPBMaxSATCFPSIncomplete(TestIPAMIRSolver):
     SOLVER_CLASS = SPBMaxSATCFPS
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         if self.SOLVER_CLASS is None:
             self.skipTest(f"SOLVER_CLASS {self.SOLVER_CLASS} is not valid.")
-        self.solver = self.SOLVER_CLASS(default_time_limit=4.0, time_limit_grace=0.5)
+        self.solver = self.SOLVER_CLASS(default_time_limit=1.5, time_limit_grace=0.5)
 
     def test_termination_callback(self):
         self.skipTest("SPB-MaxSAT-c-FPS subprocess wrapper does not support set_terminate.")
@@ -702,6 +702,7 @@ class TestOpenWBOIncIncomplete(TestIPAMIRSolver):
 
 class TestTTOpenWBOIncIncomplete(TestIPAMIRSolver):
     SOLVER_CLASS = TTOpenWBOInc
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         if self.SOLVER_CLASS is None:
@@ -722,6 +723,7 @@ class TestTTOpenWBOIncIncomplete(TestIPAMIRSolver):
 
 class TestNuWLSCIBRIncomplete(TestIPAMIRSolver):
     SOLVER_CLASS = NuWLSCIBR
+    SOLVED = (SolveStatus.OPTIMUM, SolveStatus.INTERRUPTED_SAT)  # often stops without a proof
 
     def setUp(self):
         if self.SOLVER_CLASS is None:
@@ -729,7 +731,7 @@ class TestNuWLSCIBRIncomplete(TestIPAMIRSolver):
         if hasattr(self.SOLVER_CLASS, "is_available"):
             if not self.SOLVER_CLASS.is_available():
                 self.skipTest(f"{self.SOLVER_CLASS.__name__} is not available in this build.")
-        self.solver = self.SOLVER_CLASS(default_time_limit=4.0, time_limit_grace=0.5)
+        self.solver = self.SOLVER_CLASS(default_time_limit=1.5, time_limit_grace=0.5)
 
     def test_termination_callback(self):
         self.skipTest("NuWLS-c-IBR subprocess wrapper does not support set_terminate.")

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import pickle
 import os
 
 import pytest
 
 from hermax.core.ipamir_solver_interface import SolveStatus
 from hermax.core.ipamir_subprocess_replay_base import OneShotSubprocessReplaySolverBase
+from hermax.core.formula_journal import FormulaJournal
 from hermax.internal.subprocess_oneshot import run_oneshot_worker
 from hermax.internal.subprocess_oneshot import is_usable_response_after_time_limit
 from hermax.model import Model
@@ -46,9 +48,11 @@ class _ErrorReplaySolver(OneShotSubprocessReplaySolverBase):
 
 
 def _request(cls):
+    journal = FormulaJournal()
+    journal.add_hard([1])
     return {
         "solver_class_path": f"{cls.__module__}.{cls.__qualname__}",
-        "snapshot": {"num_vars": 1, "hard_clauses": [[1]], "soft_units": [], "soft_nonunit": []},
+        "formula": pickle.dumps(journal),
         "assumptions": [],
     }
 

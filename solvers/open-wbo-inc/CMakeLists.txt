@@ -65,7 +65,9 @@ if(NOT PYTHON_EXTENSION_SUFFIX)
 endif()
 
 add_library(openwbo_inc MODULE openwbo_bindings.cpp)
-set_target_properties(openwbo_inc PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
+set_target_properties(openwbo_inc PROPERTIES
+    SUFFIX "${PYTHON_EXTENSION_SUFFIX}"
+    CXX_STANDARD 17)
 target_link_libraries(openwbo_inc PRIVATE Python3::Module openwbo_inc_core)
 
 # Link against GMP

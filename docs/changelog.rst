@@ -13,6 +13,8 @@ Version 1.4.1
 * Improved Model compilation capabilities.
 * Other improvements.
 * Better error messages
+* Ctrl-C is now more broadly supported.
+* CoreTrail solves in different threads now run in parallel.
 
 Version 1.4.0
 -------------

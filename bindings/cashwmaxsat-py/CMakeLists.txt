@@ -21,6 +21,7 @@ endif()
 
 add_library(cashwmaxsat MODULE python/cashwmaxsat_bindings.cpp)
 set_target_properties(cashwmaxsat PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
+target_include_directories(cashwmaxsat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 
 find_library(GMP_LIBRARY gmp REQUIRED)
 

@@ -252,6 +252,10 @@ class _IncrementalCoordinator:
                 assumptions=assumptions,
                 time_limit=time_limit,
             )
+        except KeyboardInterrupt:
+            # PySAT abandons the search midway; the next solve binds afresh.
+            self.close()
+            raise
         except NotImplementedError as exc:
             raise NotImplementedError(
                 f"PySAT backend {self.sat_solver_name!r} does not support live time-limited solving."

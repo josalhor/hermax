@@ -11,12 +11,11 @@ from hermax.core.ipamir_subprocess_replay_base import OneShotSubprocessReplaySol
 class SPBMaxSATCFPS(OneShotSubprocessReplaySolverBase):
     """SPB-MaxSAT-c-FPS fake-incremental wrapper with one-shot subprocess isolation."""
 
-    pass_assumptions_to_worker = True
     nonunit_soft_policy = "relax"
 
     @property
     def worker_solver_class_path(self) -> str:
-        return "hermax.core.spb_maxsat_c_fps_py.spb_maxsat_c_fps_solver.SPBMaxSATCFPSSolver"
+        return "hermax.core.native_oneshot_worker.SPBMaxSATCFPSWorker"
 
     @property
     def default_signature(self) -> str:

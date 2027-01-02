@@ -53,8 +53,9 @@ Time limits are enforced by the parent process. Use them per solve:
    if solver.solve(time_limit=10):
        print(solver.get_status(), solver.get_cost())
 
-If the worker returns a feasible incumbent before stopping, the status is
-``INTERRUPTED_SAT`` and its model and cost are available.
+If the solver has found a model by then, the status is ``INTERRUPTED_SAT`` and
+its best model and cost are available. This needs POSIX signals, so on Windows
+the solver has to finish within the limit.
 
 Portfolio reuse
 ---------------
@@ -65,8 +66,8 @@ parallel and applies result selection and validation policies on top of the
 shared one-shot worker mechanism.
 
 Portfolio execution still uses native Python bindings in the child workers. For
-public incomplete solvers, the portfolio targets the in-process worker wrapper
-classes (not the public subprocess wrappers) to avoid nested subprocesses.
+public incomplete solvers, the portfolio runs the worker classes directly (not
+the public subprocess wrappers) to avoid nested subprocesses.
 
 Assumptions And Incrementality
 -----------------------------------

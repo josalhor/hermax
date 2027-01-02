@@ -569,9 +569,11 @@ void MsSolver::maxsat_solve(solve_Command cmd)
         sat_solver.toDimacs(opt_cnf),
         exit(0);
 
+#ifndef HERMAX_EMBEDDED
     signal(SIGINT, SIGINT_interrupt);
 #ifdef SIGXCPU
     signal(SIGXCPU,SIGINT_interrupt);
+#endif
 #endif
 
     Map<int,int> assump_map(-1);

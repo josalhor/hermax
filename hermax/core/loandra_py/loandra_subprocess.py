@@ -15,8 +15,6 @@ class Loandra(OneShotSubprocessReplaySolverBase):
     def version(cls) -> str:
         return "1.0"
 
-    pass_assumptions_to_worker = False
-
     @property
     def worker_solver_class_path(self) -> str:
         return "hermax.core.native_oneshot_worker.LoandraWorker"

@@ -14,7 +14,7 @@ class WMaxCDCLSolver(ReplayFormulaSolverBase):
     """
     WMaxCDCL fake-incremental wrapper (rebuild-on-solve).
 
-    This wrapper caches hard clauses and unit soft literals in Python and creates
+    This wrapper caches the formula and creates
     a fresh WMaxCDCL backend instance on every `solve()` call.
     """
 
@@ -33,34 +33,14 @@ class WMaxCDCLSolver(ReplayFormulaSolverBase):
             raise RuntimeError("WMaxCDCL native module is not available in this build.")
         wmaxcdcl_native = importlib.import_module("hermax.core.wmaxcdcl")
         self._backend_ctor = wmaxcdcl_native.WMaxCDCL
-        self.solver = None
         super().__init__(formula=formula, *args, **kwargs)
 
-    def _rebuild_backend(self) -> None:
-        self.solver = self._backend_ctor()
-        for _ in range(self._num_vars):
-            self.solver.newVar()
-        self.solver.setNInputVars(self._num_vars)
-        for cl in self._hard_clauses:
-            self.solver.addClause([int(x) for x in cl], None)
-        for lit, w in self._soft_unit_by_lit.items():
-            self.solver.addClause([int(lit)], int(w))
-
     def _run_replay_solve(self, assumptions: List[int]) -> ReplaySolveResult:
-        self._rebuild_backend()
-        for lit in assumptions:
-            self.solver.addClause([int(lit)], None)
-
-        res = bool(self.solver.solve(None))
-        if res:
-            model = [int(x) for x in self.solver.getModel()]
-            return ReplaySolveResult(status=SolveStatus.OPTIMUM, model=model, cost=None)
-
-        return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
+        solver = self._backend_ctor()
+        count = self._load_native(solver, assumptions)
+        if not solver.solve(None):
+            return ReplaySolveResult(status=SolveStatus.UNSAT, model=None, cost=None)
+        return ReplaySolveResult(SolveStatus.OPTIMUM, solver.getModel(count), None)
 
     def signature(self) -> str:
         return "WMaxCDCL (plain, rebuild-per-solve)"
-
-    def close(self) -> None:
-        self.solver = None
-        super().close()

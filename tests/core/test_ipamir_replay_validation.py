@@ -80,4 +80,4 @@ def test_replay_solver_assumptions_do_not_extend_persistent_formula():
     solver.solve(assumptions=[5])
 
     assert solver._num_vars == 0
-    assert solver._journal.snapshot()["hard_clauses"] == []
+    assert solver._journal.hard_clauses == []

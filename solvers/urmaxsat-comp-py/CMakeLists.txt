@@ -41,6 +41,7 @@ endif()
 
 add_library(urmaxsat_comp_py MODULE python/urmaxsat_comp_bindings.cpp)
 set_target_properties(urmaxsat_comp_py PROPERTIES SUFFIX "${PYTHON_EXTENSION_SUFFIX}")
+target_include_directories(urmaxsat_comp_py PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../bindings/common")
 target_compile_features(urmaxsat_comp_py PRIVATE cxx_std_17)
 
 # --------------------------------------------------------

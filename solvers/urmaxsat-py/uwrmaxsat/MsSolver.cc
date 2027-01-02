@@ -508,9 +508,9 @@ void MsSolver::maxsat_solve(solve_Command cmd)
 
 #ifndef HERMAX_EMBEDDED
     signal(SIGINT, SIGINT_interrupt);
-#endif
 #ifdef SIGXCPU
     signal(SIGXCPU,SIGINT_interrupt);
+#endif
 #endif
 
     sat_solver.verbosity = opt_verbosity - 1;

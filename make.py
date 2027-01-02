@@ -271,9 +271,7 @@ def cmd_format(args: argparse.Namespace) -> int:
             )
         ):
             python_files.append(path)
-        if suffix in native_suffixes and (
-            path.startswith(native_dirs) or path == "tests/core/ctrlc_guard_probe.cpp"
-        ):
+        if suffix in native_suffixes and path.startswith(native_dirs):
             native_files.append(path)
     commands = []
     if python_files:

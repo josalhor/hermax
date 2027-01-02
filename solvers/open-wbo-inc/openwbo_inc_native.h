@@ -12,6 +12,7 @@ class OpenWBOIncNative {
     void add_clause(const std::vector<int> &clause, bool soft, long long weight);
     bool solve();
     uint64_t cost() const;
+    bool has_model() const;
     bool value(int var) const;
 
   private:

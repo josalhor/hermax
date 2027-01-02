@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include "../wmaxcdcl_native.h"
+#include "../../common/hermax_formula.h"
 #include <exception>
 #include <limits>
 #include <new>
@@ -182,8 +183,11 @@ static PyObject* wm_value(PyWMaxCDCL* self, PyObject* arg) {
         return nullptr;
     }
 }
-static PyObject* wm_model(PyWMaxCDCL* self, PyObject*) {
+static PyObject* wm_model(PyWMaxCDCL* self, PyObject* args) {
     try {
+        if (PyTuple_GET_SIZE(args))
+            return hermax::read_model(args,
+                                      [self](int var) { return self->solver->get_value(var); });
         auto model = self->solver->get_model();
         PyObject* list = PyList_New(model.size());
         if (!list)
@@ -202,7 +206,20 @@ static PyObject* wm_model(PyWMaxCDCL* self, PyObject*) {
         return nullptr;
     }
 }
+static PyObject* wm_load(PyWMaxCDCL* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->solver->new_var(true); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                s->solver->add_clause(clause, soft, weight);
+            });
+    } catch (...) {
+        translate_exception();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)wm_load, METH_VARARGS, nullptr},
     {"newVar", reinterpret_cast<PyCFunction>(wm_new_var), METH_VARARGS | METH_KEYWORDS, nullptr},
     {"addClause", reinterpret_cast<PyCFunction>(wm_add_clause), METH_VARARGS | METH_KEYWORDS,
      nullptr},
@@ -211,7 +228,7 @@ static PyMethodDef methods[] = {
     {"solve", reinterpret_cast<PyCFunction>(wm_solve), METH_VARARGS | METH_KEYWORDS, nullptr},
     {"getCost", reinterpret_cast<PyCFunction>(wm_cost), METH_NOARGS, nullptr},
     {"getValue", reinterpret_cast<PyCFunction>(wm_value), METH_O, nullptr},
-    {"getModel", reinterpret_cast<PyCFunction>(wm_model), METH_NOARGS, nullptr},
+    {"getModel", reinterpret_cast<PyCFunction>(wm_model), METH_VARARGS, nullptr},
     {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "wmaxcdcl", "WMaxCDCL native Python binding",
                              -1, nullptr};

@@ -1,40 +1,34 @@
-import sys
-import os
+import pytest
 
-# Removed path hacks, relying on pip installation
-from hermax.core.openwbo_inc import OpenWBOInc
+from hermax.core.ipamir_solver_interface import SolveStatus
+from hermax.non_incremental.incomplete import OpenWBOInc
 
 
-def test_openwbo():
+@pytest.fixture
+def solver():
+    if not OpenWBOInc.is_available():
+        pytest.skip("OpenWBOInc native module is not available in this build.")
     solver = OpenWBOInc()
-
-    # Create 3 variables
-    a = solver.newVar()
-    b = solver.newVar()
-    c = solver.newVar()
-
-    # Add hard clauses
-    solver.addClause([-a, -b])  # !a or !b
-
-    # Add soft clauses
-    solver.addClause([a, b], 1)  # a or b
-    solver.addClause([c], 1)  # c
-    solver.addClause([a, -c], 1)  # a or !c
-    solver.addClause([b, -c], 1)  # b or !c
-
-    print("------ Open-WBO-Inc Python Binding Test ------")
-    print(f"Variables created: a={a}, b={b}, c={c}")
-
-    if not solver.solve():
-        print("s UNSATISFIABLE")
-        return
-
-    print("s OPTIMUM FOUND")
-    print(f"o {solver.getCost()}")
-    print(f"a = {solver.getValue(a)}")
-    print(f"b = {solver.getValue(b)}")
-    print(f"c = {solver.getValue(c)}")
+    yield solver
+    solver.close()
 
 
-if __name__ == "__main__":
-    test_openwbo()
+@pytest.mark.parametrize("weights", [(1, 1, 1, 1), (4, 9, 2, 5)])
+def test_openwbo_inc_proves_the_optimum(solver, weights):
+    for _ in range(3):
+        solver.new_var()
+    solver.add_clause([-1, -2])
+    for clause, weight in zip(([1, 2], [3], [1, -3], [2, -3]), weights):
+        solver.add_soft_relaxed(clause, weight, solver.new_var())
+    assert solver.solve()
+    assert solver.get_status() == SolveStatus.OPTIMUM
+    assert solver.get_cost() == min(weights[1:])
+
+
+def test_openwbo_inc_recognizes_unsatisfiable_formulas(solver):
+    # Its default search ends with an encoding error on these.
+    for clause in ([1, 2], [1, -2], [-1, 2], [-1, -2]):
+        solver.add_clause(clause)
+    solver.add_soft_unit(1, 3)
+    assert not solver.solve()
+    assert solver.get_status() == SolveStatus.UNSAT

@@ -124,8 +124,8 @@ These solvers may return a feasible solution that is not proven optimal
 it on each solve. Current implementations use subprocess isolation around
 native bindings; see :doc:`incomplete_subprocess`.
 
-``SPBMaxSATCFPS`` and ``NuWLSCIBR`` may keep searching indefinitely without a
-time limit, even on small formulas. Always pass ``time_limit``.
+``SPBMaxSATCFPS`` and ``NuWLSCIBR`` run a local search that can take 15 seconds
+or more even on small formulas. Always pass ``time_limit``.
 
 .. autoclass:: hermax.non_incremental.incomplete.OpenWBOInc
    :no-members:

@@ -45,3 +45,26 @@ def test_tt_openwbo_inc_assumptions_emulated_by_hard_units():
     assert s.val(2) == -1
     assert s.get_cost() == 5
     s.close()
+
+
+@pytest.mark.parametrize("weights", [(1, 1, 1), (5, 7, 3)])
+def test_tt_openwbo_inc_returns_its_own_model(weights):
+    """The solver ends by calling exit(); its last model must still arrive."""
+    _require_tt_openwbo_inc()
+    s = TTOpenWBOInc()
+    for clause in ([-1, -2], [-2, -3], [-1, -3]):
+        s.add_clause(clause)
+    for var, weight in enumerate(weights, 1):
+        s.add_soft_unit(var, weight)
+    try:
+        assert s.solve()
+        assert s.get_status() in (SolveStatus.INTERRUPTED_SAT, SolveStatus.OPTIMUM)
+        assert s.get_cost() == sum(weights) - max(weights)
+        assert sum(lit > 0 for lit in s.get_model()) == 1
+        s.add_clause([1, 2])
+        s.add_clause([-1])
+        s.add_clause([-2])
+        assert not s.solve()
+        assert s.get_status() == SolveStatus.UNSAT
+    finally:
+        s.close()

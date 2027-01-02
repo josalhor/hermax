@@ -5,6 +5,7 @@
 #include <new>
 #include <stdexcept>
 #include <exception>
+#include "../../common/hermax_formula.h"
 #include "../maxhs_native.h"
 typedef struct {
     PyObject_HEAD MaxHSWrapperNative* native;
@@ -143,7 +144,21 @@ static PyObject* model(PyMaxHS* s, PyObject*) {
         return nullptr;
     }
 }
+static PyObject* load(PyMaxHS* s, PyObject* args) {
+    try {
+        return hermax::load_formula(
+            args, [s] { s->native->newVar(); },
+            [s](const std::vector<int>& clause, bool soft, long long weight) {
+                s->native->addClause(clause,
+                                     soft ? std::optional<long long>(weight) : std::nullopt);
+            });
+    } catch (...) {
+        tr();
+        return nullptr;
+    }
+}
 static PyMethodDef methods[] = {
+    {"load", (PyCFunction)load, METH_VARARGS, nullptr},
     {"newVar", (PyCFunction)newVar, METH_NOARGS, nullptr},
     {"setNInputVars", (PyCFunction)setN, METH_O, nullptr},
     {"addClause", (PyCFunction)(void (*)(void))add, METH_VARARGS | METH_KEYWORDS, nullptr},

@@ -58,85 +58,39 @@ class _LiveInterruptiblePySAT:
 
 
 class _FakeNativeSolver(NativeIncrementalSolverBase):
-    def __init__(self, *, interruptible: bool, reusable: bool):
-        self.interruptible = interruptible
-        self.reusable = reusable
-        self.backend = []
-        self.rebuilds = 0
+    def __init__(self):
+        self.rebuild_on_interrupt = None
         super().__init__()
 
     def signature(self):
         return "fake-native"
 
-    def add_clause(self, clause):
-        cl = self._normalize_clause(clause)
-        self.backend.append(("hard", cl))
-        self._record_hard_clause(cl)
+    def _backend_add_clauses(self, clauses):
+        pass
 
     def set_soft(self, lit, weight):
-        self.backend.append(("soft", int(lit), int(weight)))
-        self._record_soft_unit(int(lit), int(weight))
-
-    def add_soft_unit(self, lit, weight):
-        self.set_soft(lit, weight)
+        self._ensure_var(abs(lit))
+        self._record_soft(lit, weight)
 
     def solve(self, assumptions=None, raise_on_abnormal=False, time_limit=None):
-        self._prepare_live_time_limit(time_limit)
-        self._finish_live_time_limit(interrupted=time_limit is not None)
-        self._set_feasible_result(
-            list(range(1, self.num_vars + 1)),
-            0,
-            status=SolveStatus.OPTIMUM,
-        )
+        model = list(range(1, self.num_vars + 1))
+        self._set_result(status=SolveStatus.OPTIMUM, model=model, cost=0, num_vars=self.num_vars)
         return True
 
-    def _backend_new_var(self, var_id):
-        self.backend.append(("var", var_id))
 
-    def _reset_backend_for_rebuild(self):
-        self.backend = []
-        self.rebuilds += 1
-
-    def _can_interrupt(self):
-        return self.interruptible
-
-    def _can_reuse_after_interrupt(self):
-        return self.reusable
+class _RebuildingSolver(_FakeNativeSolver):
+    def set_rebuild_on_interrupt(self, enabled=True):
+        self.rebuild_on_interrupt = enabled
 
 
-def test_native_solver_without_interruption_rejects_live_limit():
-    solver = _FakeNativeSolver(interruptible=False, reusable=False)
+def test_bundled_native_solvers_reject_rebuilding_on_interrupt():
+    solver = _FakeNativeSolver()
+    solver.set_rebuild_on_interrupt(False)
 
     with pytest.raises(NotImplementedError, match="cannot be interrupted"):
-        solver.solve(time_limit=1.0)
-
-
-def test_interruptible_reusable_native_solver_needs_no_rebuild():
-    solver = _FakeNativeSolver(interruptible=True, reusable=True)
-    solver.add_clause([1])
-
-    assert solver.solve(time_limit=1.0)
-    assert solver.rebuilds == 0
-    assert solver.backend == [("var", 1), ("hard", [1])]
-
-
-def test_interruptible_nonreusable_native_solver_rebuilds_from_journal():
-    solver = _FakeNativeSolver(interruptible=True, reusable=False)
-    solver.add_clause([1, -2])
-    solver.set_soft(-2, 3)
-
-    with pytest.raises(RuntimeError, match="set_rebuild_on_interrupt"):
-        solver.solve(time_limit=1.0)
-
-    solver.set_rebuild_on_interrupt(True)
-    assert solver.solve(time_limit=1.0)
-    assert solver.rebuilds == 1
-    assert solver.backend == [
-        ("var", 1),
-        ("var", 2),
-        ("hard", [1, -2]),
-        ("soft", -2, 3),
-    ]
+        solver.set_rebuild_on_interrupt(True)
+    with pytest.raises(TypeError):
+        solver.set_rebuild_on_interrupt(1)
 
 
 @pytest.mark.parametrize("value", [0, -1, 0.0, -0.1, math.inf, -math.inf, math.nan])
@@ -267,10 +221,10 @@ def test_model_forwards_rebuild_setting_to_a_supplied_live_solver_instance():
     model = Model()
     x = model.bool("x")
     model.obj += x
-    solver = _FakeNativeSolver(interruptible=True, reusable=False)
+    solver = _RebuildingSolver()
 
     model.set_rebuild_on_interrupt(True)
     result = model.solve(solver=solver, backend="maxsat")
 
     assert result.ok
-    assert solver._rebuild_on_interrupt is True
+    assert solver.rebuild_on_interrupt is True
